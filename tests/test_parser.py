@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for todo_md parser, overview, headers, files budget, check validation, and table rendering."""
+"""Tests for todo parser, overview, headers, files budget, check validation, and table rendering."""
 
 from datetime import date
 import os
@@ -11,7 +11,6 @@ class TestParser(TodoMdTestCase):
     def test_init_summary_priority_smart_truncation_and_check(self):
         r_init = self._run([str(SCRIPT), "--init"], check=True)
         self.assertTrue((self.tmp / "TODO.md").is_file())
-        self.assertFalse((self.tmp / "TODO_PLAN.md").exists())
         self.assertTrue((self.tmp / "TODO_ARCHIVE.md").is_file())
 
         # Add 6 tasks using prefix / default auto-numbering; task P1 has a multi-line body
@@ -199,12 +198,12 @@ class TestParser(TodoMdTestCase):
             self.assertNotIn("Workdir:", r_ov.stdout, msg=f"cmd={cmd}")
             self.assertNotIn("Task:", r_ov.stdout, msg=f"cmd={cmd}")
             self.assertNotIn("Title:", r_ov.stdout, msg=f"cmd={cmd}")
-        r_ws = self._run([str(SCRIPT), "-w", "--overview"], cwd=str(ws), check=True)
+        r_ws = self._run([str(SCRIPT), "--overview"], cwd=str(ws), check=True)
         self.assertNotIn("Workdir:", r_ws.stdout)
         self.assertNotIn("Task:", r_ws.stdout)
         self.assertNotIn("Title:", r_ws.stdout)
 
-        # Backlog validation (`todo_md check`) rejects in-body Role: and Target files: lines
+        # Backlog validation (`todo --check`) rejects in-body Role: and Target files: lines
         # across both TODO.md and TODO_ARCHIVE.md (outside code fences)
         chk_dir = ws / "role_check_proj"
         chk_dir.mkdir()
@@ -345,7 +344,6 @@ class TestParser(TodoMdTestCase):
         self._run([str(SCRIPT), "--cancel", "F7", "-m", "canceled"], cwd=str(proj_a), check=True)
 
         (proj_b / ".todo_projects").write_text("proj_a\nproj_b\n", encoding="utf-8")
-        (proj_a / ".todo_projects.local").write_text("proj_a\nproj_b\n", encoding="utf-8")
         (ws / ".todo_projects").write_text("proj_a\nproj_b\n", encoding="utf-8")
         self._run(
             [str(SCRIPT), "--add", "Cross-project dependent task with a lengthy title for workspace views", "--next", "--depends", "proj_a:F2"],
@@ -395,9 +393,9 @@ class TestParser(TodoMdTestCase):
         for l in list_body_lines:
             self.assertLessEqual(disp_w(l), 78, msg=f"line overflowed 78 cols: {l!r}")
 
-        # 3. Wrapped columns in list -w (COLUMNS=80 -> avail_first = 80 - 48 = 32 >= 20)
+        # 3. Wrapped columns in multi-project list (COLUMNS=80 -> avail_first = 80 - 48 = 32 >= 20)
         r_ws_list_wrap = self._run(
-            [str(SCRIPT), "--list", "-w"],
+            [str(SCRIPT), "--list"],
             cwd=str(ws),
             env={**os.environ, "COLUMNS": "80"},
             check=True,
@@ -410,8 +408,8 @@ class TestParser(TodoMdTestCase):
         for l in ws_lines:
             self.assertLessEqual(disp_w(l), 80, msg=f"list -w overflowed 80 cols: {l!r}")
 
-        # 4. Wrapped columns in chain and chain -w (COLUMNS=68 -> avail_first = 68 - 44 = 24 >= 20)
-        for chain_args in ([], ["-w"]):
+        # 4. Wrapped columns in chain (COLUMNS=68 -> avail_first = 68 - 44 = 24 >= 20)
+        for chain_args in ([],):
             with self.subTest(args=chain_args):
                 r_ch = self._run(
                     [str(SCRIPT), *chain_args],
@@ -551,22 +549,22 @@ class TestParser(TodoMdTestCase):
         # Focused dimming (-f) and bold-yellow substring search highlighting (-s)
         ws = self.tmp / "ws_style"
         todo_flow = ws / "todo_flow"
-        run_block = ws / "run_block"
-        for d in (todo_flow, run_block):
+        child_rb = ws / "run-block"
+        for d in (todo_flow, child_rb):
             d.mkdir(parents=True)
             self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
-        (todo_flow / ".todo_projects").write_text("todo_flow\nrun_block\n", encoding="utf-8")
+        (todo_flow / ".todo_projects").write_text("todo_flow\nrun-block\n", encoding="utf-8")
 
-        self._run([str(SCRIPT), "--add", "D", "RB done design"], cwd=str(run_block), check=True)
-        self._run([str(SCRIPT), "--done", "D1", "-m", "done"], cwd=str(run_block), check=True)
-        self._run([str(SCRIPT), "--add", "F", "RB finale task", "--next", "--depends", "D1"], cwd=str(run_block), check=True)
-        self._run([str(SCRIPT), "--add", "F", "RB chain task", "--next"], cwd=str(run_block), check=True)
-        self._run([str(SCRIPT), "--add", "F", "RB canceled task", "--next"], cwd=str(run_block), check=True)
-        self._run([str(SCRIPT), "--cancel", "F3", "-m", "drop"], cwd=str(run_block), check=True)
+        self._run([str(SCRIPT), "--add", "D", "RB done design"], cwd=str(child_rb), check=True)
+        self._run([str(SCRIPT), "--done", "D1", "-m", "done"], cwd=str(child_rb), check=True)
+        self._run([str(SCRIPT), "--add", "F", "RB finale task", "--next", "--depends", "D1"], cwd=str(child_rb), check=True)
+        self._run([str(SCRIPT), "--add", "F", "RB chain task", "--next"], cwd=str(child_rb), check=True)
+        self._run([str(SCRIPT), "--add", "F", "RB canceled task", "--next"], cwd=str(child_rb), check=True)
+        self._run([str(SCRIPT), "--cancel", "F3", "-m", "drop"], cwd=str(child_rb), check=True)
 
         self._run([str(SCRIPT), "--add", "D", "Flow prereq", "--next"], cwd=str(todo_flow), check=True)
         self._run(
-            [str(SCRIPT), "--add", "F", "Flow goal", "--depends", "D1 -> run_block:F2"],
+            [str(SCRIPT), "--add", "F", "Flow goal", "--depends", "D1 -> run-block:F2"],
             cwd=str(todo_flow),
             check=True,
         )
@@ -577,20 +575,20 @@ class TestParser(TodoMdTestCase):
         # 1. Orchestrator default view (`todo` with no project filter) renders all .todo_projects tasks un-dimmed
         r_orch_def = self._run([str(SCRIPT)], cwd=str(todo_flow), env=color_env, check=True)
         for ln in r_orch_def.stdout.splitlines():
-            if "run_block:F1" in ln or "run_block:F2" in ln or "Flow prereq" in ln:
+            if "run-block:F1" in ln or "run-block:F2" in ln or "Flow prereq" in ln:
                 self.assertFalse(ln.startswith("\033[2"), msg=ln)
 
         # 2. `todo run_block -f` renders run_block tasks in normal styling and other projects dimmed in gray ([2;3m)
-        r_proj_f = self._run([str(SCRIPT), "run_block", "-f"], cwd=str(todo_flow), env=color_env, check=True)
+        r_proj_f = self._run([str(SCRIPT), "run-block", "-f"], cwd=str(todo_flow), env=color_env, check=True)
         for ln in r_proj_f.stdout.splitlines():
             if "RB finale task" in ln and "Chain " not in ln:
                 self.assertFalse(ln.startswith("\033[2"), msg=ln)
             elif "Flow prereq" in ln:
                 self.assertTrue(ln.startswith("\033[2;3m"), msg=ln)
 
-        # 3. `todo run_block:F1 -f` shows run_block:F1 in white and all other tasks in gray, plus Next actionable
-        r_task_f = self._run([str(SCRIPT), "run_block:F1", "-f"], cwd=str(todo_flow), env=color_env, check=True)
-        self.assertIn("Next actionable: run_block:F1", mod._strip_ansi(r_task_f.stdout))
+        # 3. `todo run-block:F1 -f` shows run-block:F1 in white and all other tasks in gray, plus Next actionable
+        r_task_f = self._run([str(SCRIPT), "run-block:F1", "-f"], cwd=str(todo_flow), env=color_env, check=True)
+        self.assertIn("Next actionable: run-block:F1", mod._strip_ansi(r_task_f.stdout))
         for ln in r_task_f.stdout.splitlines():
             if "RB finale task" in ln and "Chain " not in ln:
                 self.assertFalse(ln.startswith("\033[2"), msg=ln)
@@ -598,7 +596,7 @@ class TestParser(TodoMdTestCase):
                 self.assertTrue(ln.startswith("\033[2"), msg=ln)
 
         # 4. `todo -l --all` colors ✅ DONE green ([32m) and ❌ CANCELED red ([31m / [2;31m)
-        r_list_all = self._run([str(SCRIPT), "-l", "--all"], cwd=str(run_block), env=color_env, check=True)
+        r_list_all = self._run([str(SCRIPT), "-l", "--all"], cwd=str(child_rb), env=color_env, check=True)
         all_lines = r_list_all.stdout.splitlines()
         self.assertTrue(
             any(ln.startswith("\033[2;90m") and "\033[32m✅ DONE\033[0m" in ln and "D1" in ln for ln in all_lines),

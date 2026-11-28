@@ -5,12 +5,12 @@
   - Target selection & views: pass `-C <dir>` (directory relative to `PWD`) or
     `-p <project>` / `--project <name>` (`.todo_projects` name/alias) before
     commands (keeping `-p <P>` inside `--add` for ID prefix, or `<project>:<ID>`
-    on task refs; `-w`, `-p <project>`, positional `<project>`, and
+    on task refs; `-p <project>`, positional `<project>`, and
     `<project>:<ID>` require `.todo_projects`).
     Views & queries (combinable filters `[PROJECT|ID|STATUS...]`):
-    `{cmd:todo} [FILTER...] [-t|--tree] [-f|--focused] [-s <QUERY>] [-r|--ready] [--prefix <P>] [--archive] [--all] [-n N] [-w]`,
+    `{cmd:todo} [FILTER...] [-t|--tree] [-f|--focused] [-s <QUERY>] [-r|--ready] [--prefix <P>] [--archive] [--all] [-n N]`,
     `{cmd:todo} <ID>...` (or `--show <ID>...`), `{cmd:todo} -l|--list [FILTER...] [--full]`,
-    `{cmd:todo} --overview [--full] [-w]`, `{cmd:todo} --projects`,
+    `{cmd:todo} --overview [--full]`, `{cmd:todo} --projects`,
     `{cmd:todo} [FILTER...] --next-id|--next`, `{cmd:todo} [FILTER...] --last-id|--last`,
     `{cmd:todo} [FILTER...] [-B|--bundle]`. Do not run `{cmd:todo} --all --tree` without `<ID>` or `-n N`.
   - Mutate & validate: `{cmd:todo} --add [<PROJECT>] [<PREFIX>] "<title>" [-p <P>] [-q|--quiet] [--next] [--status <S>] [-m "<note>"] [-b '<body_md>'|-]... [--depends <spec>]`

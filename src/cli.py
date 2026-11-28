@@ -14,18 +14,7 @@ def _is_our_binary(path: Path) -> bool:
         head = path.read_text(encoding="utf-8", errors="ignore")[:2048]
     except OSError:
         return False
-    return REPO_MARKER in head or LEGACY_REPO_MARKER in head
-
-
-def _remove_legacy_binary(install_dir: Path, keep_path: Path | None = None) -> None:
-    legacy = install_dir / "todo_md"
-    if keep_path is not None and legacy.resolve() == keep_path.resolve():
-        return
-    if _is_our_binary(legacy):
-        try:
-            legacy.unlink()
-        except OSError:
-            pass
+    return REPO_MARKER in head
 
 
 def fetch_remote_script(url: str | None = None) -> str:
@@ -35,7 +24,7 @@ def fetch_remote_script(url: str | None = None) -> str:
     req = urllib.request.Request(target_url, headers={"User-Agent": f"todo-md/{VERSION}"})
     with urllib.request.urlopen(req, timeout=15) as resp:
         data = resp.read().decode("utf-8")
-    if REPO_MARKER not in data and LEGACY_REPO_MARKER not in data:
+    if REPO_MARKER not in data:
         raise ValueError(f"remote file at {target_url} is not a valid vitalio/todo-md script")
     return data
 
@@ -64,7 +53,7 @@ def cmd_update(force: bool = False, url: str | None = None, target_path: Path | 
         self_file = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else Path(__file__).resolve()
         if not self_file.is_file():
             self_file = Path(__file__).resolve()
-        dest = (self_file.parent / "todo") if self_file.name == "todo_md" else self_file
+        dest = self_file
     try:
         remote_src = fetch_remote_script(url)
     except Exception as exc:
@@ -72,7 +61,6 @@ def cmd_update(force: bool = False, url: str | None = None, target_path: Path | 
         return 1
     remote_ver = parse_version_from_source(remote_src) or "unknown"
     if not force and dest == self_file and version_tuple(remote_ver) <= version_tuple(VERSION):
-        _remove_legacy_binary(dest.parent, keep_path=dest)
         sys.stdout.write(f"{prog} {VERSION} is already up to date.\n")
         return 0
     try:
@@ -89,7 +77,6 @@ def cmd_update(force: bool = False, url: str | None = None, target_path: Path | 
     except Exception as exc:
         sys.stderr.write(f"{prog}: could not write updated binary to {dest}: {exc}\n")
         return 1
-    _remove_legacy_binary(dest.parent, keep_path=dest)
     sys.stdout.write(f"{prog}: updated {VERSION} -> {remote_ver} ({dest})\n")
     return 0
 
@@ -113,7 +100,7 @@ def cmd_uninstall(target_dir: Path | None = None) -> int:
 
     cmd_name = os.environ.get("TODO_MD_NAME") or "todo"
     names: list[str] = []
-    for n in (cmd_name, self_path.name if not is_repo_checkout else "", "todo", "todo_md"):
+    for n in (cmd_name, self_path.name if not is_repo_checkout else "", "todo"):
         if n and n not in names:
             names.append(n)
 
@@ -148,56 +135,6 @@ def cmd_uninstall(target_dir: Path | None = None) -> int:
     return 0
 
 
-LEGACY_BARE_COMMANDS: dict[str, str] = {
-    "show": "--show",
-    "list": "--list",
-    "overview": "--overview",
-    "projects": "--projects",
-    "ids": "--ids",
-    "next-id": "--next-id",
-    "next": "--promote",
-    "last-id": "--last-id",
-    "last": "--last",
-    "add": "--add",
-    "edit": "--edit",
-    "append": "--append",
-    "rename": "--rename",
-    "status": "--status",
-    "promote": "--promote",
-    "done": "--done",
-    "cancel": "--cancel",
-    "canceled": "--cancel",
-    "reopen": "--reopen",
-    "archive": "--archive",
-    "check": "--check",
-    "init": "--init",
-    "update": "--update",
-    "check-update": "--update --check",
-    "uninstall": "--uninstall",
-    "version": "--version",
-    "help": "--help",
-    "search": "--search",
-    "chain": "--tree",
-    "queue": "--focused",
-    "top": "--next-id",
-}
-
-REMOVED_FLAGS: dict[str, str] = {
-    "--check-update": "--update --check",
-    "--self-update": "--update",
-    "-H": "--focused",
-    "--highlight": "--focused",
-    "--top": "--next-id",
-    "--chain": "--tree",
-    "--queue": "--focused",
-}
-
-SYNTHETIC_STATUS_HINTS: dict[str, str] = {
-    "ARCHIVE": "--archive",
-    "ALL": "--all",
-    "ACTIVE": "--list",
-}
-
 STATUS_FILTER_KEYWORDS = (
     "WIP",
     "NEXT",
@@ -210,22 +147,12 @@ STATUS_FILTER_KEYWORDS = (
 )
 
 
-def _die_usage(msg: str, code: int = 2) -> int:
-    sys.stderr.write(f"{msg}\n")
-    raise SystemExit(code)
-
-
 def _validate_prefix_filter(raw_val: str) -> str:
     return _normalize_prefix_arg(raw_val)
 
 
 def _validate_status_filter(prog: str, raw_val: str) -> str:
     kw = raw_val.strip().upper()
-    if kw in SYNTHETIC_STATUS_HINTS:
-        hint = SYNTHETIC_STATUS_HINTS[kw]
-        _die_usage(
-            f"{prog}: synthetic status keyword {raw_val!r} is no longer supported; did you mean '{hint}'?"
-        )
     if kw not in STATUS_FILTER_KEYWORDS:
         raise SystemExit(
             f"{prog}: invalid status {raw_val!r}; expected one of {', '.join(STATUS_FILTER_KEYWORDS)}"
@@ -311,21 +238,10 @@ def _parse_quest_log_args(
                 o["include_hold"] = True
 
     def add_positional_token(tok: str) -> None:
-        raw = tok.strip()
-        low = raw.lower()
-        up = raw.upper()
-        if up in SYNTHETIC_STATUS_HINTS:
-            hint = SYNTHETIC_STATUS_HINTS[up]
-            _die_usage(f"{prog}: synthetic status keyword {tok!r} is not supported; did you mean '{hint}'?")
-        if raw in ("next", "done", "canceled"):
-            hint = LEGACY_BARE_COMMANDS[low]
-            _die_usage(f"{prog}: unknown bare command {tok!r}; did you mean '{hint}'?")
+        up = tok.strip().upper()
         if _is_status_keyword(up):
             add_status(up)
             return
-        if low in LEGACY_BARE_COMMANDS:
-            hint = LEGACY_BARE_COMMANDS[low]
-            _die_usage(f"{prog}: unknown bare command {tok!r}; did you mean '{hint}'?")
         ref_parts = _split_task_ref_arg(tok)
         if ref_parts is not None:
             o["tasks"].extend(ref_parts)  # type: ignore[attr-defined]
@@ -346,9 +262,6 @@ def _parse_quest_log_args(
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in REMOVED_FLAGS:
-            hint = REMOVED_FLAGS[a]
-            _die_usage(f"{prog}: unknown option {a}; did you mean '{hint}'?")
         if a in ("--limit", "-n"):
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an integer argument")
@@ -394,16 +307,8 @@ def _parse_quest_log_args(
         elif a.startswith("--status="):
             add_status(a.split("=", 1)[1])
             i += 1
-        elif a in ("-f", "--focused", "--focus", "--filter"):
+        elif a in ("-f", "--focused", "--focus"):
             o["focused"] = True
-            i += 1
-        elif a.startswith("--focused=") or a.startswith("--focus=") or a.startswith("--filter="):
-            flag_name, raw_val = a.split("=", 1)
-            if not raw_val.strip():
-                raise SystemExit(f"{prog}: {flag_name} requires a filter value")
-            o["focused"] = True
-            for part in [p.strip() for p in raw_val.split(",") if p.strip()]:
-                add_positional_token(part)
             i += 1
         elif a in ("--search", "-s"):
             if i + 1 >= len(argv) or not argv[i + 1].strip():
@@ -427,7 +332,7 @@ def _parse_quest_log_args(
         elif a == "--include-hold":
             o["include_hold"] = True
             i += 1
-        elif a in ("--archive", "-a"):
+        elif a == "--archive":
             o["archive"] = True
             i += 1
         elif a == "--all":
@@ -453,13 +358,12 @@ def _parse_quest_log_args(
 def _collect_filtered_tasks(
     base_dir: Path,
     explicit_dir: str | None,
-    workspace: bool,
     o: dict[str, object],
     multi_project: bool | None = None,
     single_dir: Path | None = None,
 ) -> list[tuple[Path, dict[str, object]]]:
     b_res = base_dir.resolve()
-    is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir).resolve()
     proj_filters: list[Path] = o["projects"]  # type: ignore[assignment]
     task_refs: list[str] = o["tasks"]  # type: ignore[assignment]
@@ -486,7 +390,7 @@ def _collect_filtered_tasks(
                 results.append((p_res, t))
         return results
 
-    use_multi = (workspace or is_orch) if multi_project is None else multi_project
+    use_multi = is_orch if multi_project is None else multi_project
     if use_multi:
         projects = resolve_workspace_chain_projects(base_dir, ws_root)
     else:
@@ -590,7 +494,6 @@ def _show_tasks(
 def _resolve_filtered_last_task(
     base_dir: Path,
     explicit_dir: str | None,
-    workspace: bool,
     o: dict[str, object],
 ) -> tuple[Path, str] | None:
     proj_filters: list[Path] = o["projects"]  # type: ignore[assignment]
@@ -643,8 +546,8 @@ def _resolve_filtered_last_task(
         )
         return (tdir, found) if found else None
 
-    is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
-    if proj_filters or workspace or (is_orch and not is_todo_project(b_res)):
+    is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    if proj_filters or (is_orch and not is_todo_project(b_res)):
         cand_dirs = proj_filters if proj_filters else [p for _, p in resolve_workspace_chain_projects(b_res, ws_root)]
         for p_dir in cand_dirs:
             found = resolve_last_task_id(
@@ -699,7 +602,6 @@ def _quest_log(
     prog: str,
     base_dir: Path,
     explicit_dir: str | None,
-    workspace: bool,
     full: bool,
     argv: list[str],
     cmd: str = "todo",
@@ -769,7 +671,6 @@ def _quest_log(
                     explicit_dir=explicit_dir,
                     prefix=wanted_prefix,
                     status=status_set,
-                    workspace=workspace,
                     project_filters=proj_set_q,
                     search=search,
                     include_hold=bool(o["include_hold"]),
@@ -787,7 +688,6 @@ def _quest_log(
             explicit_dir=explicit_dir,
             prefix=wanted_prefix,
             status=status_set,
-            workspace=workspace,
             project_filters=proj_set_q,
             search=search,
             include_hold=bool(o["include_hold"]),
@@ -796,7 +696,7 @@ def _quest_log(
 
     # 2. Handle --last-id and --last
     if last_id_flag or last_flag:
-        resolved_last = _resolve_filtered_last_task(base_dir, explicit_dir, workspace, o)
+        resolved_last = _resolve_filtered_last_task(base_dir, explicit_dir, o)
         if resolved_last is None:
             if statuses:
                 label = ",".join(statuses)
@@ -869,7 +769,7 @@ def _quest_log(
         and not overview_flag
         and not tree
     ):
-        matched_rev = _collect_filtered_tasks(base_dir, explicit_dir, workspace, o)
+        matched_rev = _collect_filtered_tasks(base_dir, explicit_dir, o)
         if not matched_rev:
             target_d = proj_filters[0] if len(proj_filters) == 1 else base_dir
             sys.stderr.write(f"{prog}: no matching REVIEW tasks found under {target_d}\n")
@@ -883,21 +783,15 @@ def _quest_log(
         for r in task_refs
     ]
     b_res = base_dir.resolve()
-    is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
-    use_ws = workspace
+    is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     ws_root = resolve_workspace_root(base_dir, explicit_dir=explicit_dir)
-    if not use_ws and not is_todo_project(base_dir) and not (base_dir / "TODO.md").is_file():
-        if has_todo_projects_config(base_dir, explicit_dir=explicit_dir):
-            use_ws = True
-
     proj_set = {p.resolve() for p in proj_filters} if proj_filters else None
-
     ws_res = ws_root.resolve()
 
     # 5. Handle Markdown sections view (--overview or --full)
     if overview_flag or (full and not list_flag):
         if full and not overview_flag and search is not None:
-            matched_s = _collect_filtered_tasks(base_dir, explicit_dir, use_ws, o)
+            matched_s = _collect_filtered_tasks(base_dir, explicit_dir, o)
             if not matched_s:
                 sys.stderr.write(f"{prog}: no tasks match {search!r}\n")
                 return 1
@@ -916,13 +810,10 @@ def _quest_log(
         eff_full = True if (full and not overview_flag) else full
         ov_single_proj = (
             next(iter(proj_set))
-            if (not focused and proj_set is not None and len(proj_set) == 1 and not use_ws)
+            if (not focused and proj_set is not None and len(proj_set) == 1)
             else None
         )
-        ov_multi = bool(
-            ov_single_proj is None
-            and (use_ws or (is_orch and (proj_set is not None or focused)))
-        )
+        ov_multi = bool(ov_single_proj is None and is_orch)
 
         def _render_ov() -> int:
             if ov_single_proj is not None:
@@ -976,7 +867,6 @@ def _quest_log(
                 _collect_filtered_tasks(
                     base_dir,
                     explicit_dir,
-                    use_ws,
                     o,
                     multi_project=ov_multi,
                     single_dir=ov_single_proj,
@@ -1010,22 +900,10 @@ def _quest_log(
 
         lst_single_proj = (
             next(iter(proj_set))
-            if (not focused and proj_set is not None and len(proj_set) == 1 and not use_ws)
+            if (not focused and proj_set is not None and len(proj_set) == 1)
             else None
         )
-        lst_multi = bool(
-            lst_single_proj is None
-            and (
-                use_ws
-                or (
-                    is_orch
-                    and (
-                        not list_flag
-                        or (proj_set is not None and (focused or len(proj_set) > 1))
-                    )
-                )
-            )
-        )
+        lst_multi = bool(lst_single_proj is None and is_orch)
 
         def _render_lst() -> int:
             if lst_single_proj is not None:
@@ -1076,7 +954,6 @@ def _quest_log(
                 _collect_filtered_tasks(
                     base_dir,
                     explicit_dir,
-                    use_ws,
                     o,
                     multi_project=lst_multi,
                     single_dir=lst_single_proj,
@@ -1096,7 +973,7 @@ def _quest_log(
     # 7. Default view: Quest-Log (flat by default, or tree with -t / --tree)
     if search is not None:
         b_res_s = base_dir.resolve()
-        if use_ws or is_orch:
+        if is_orch:
             search_projects = resolve_workspace_chain_projects(base_dir, ws_root)
         else:
             search_projects = [(project_display_name(b_res_s, ws_res, b_res_s), base_dir)]
@@ -1123,7 +1000,6 @@ def _quest_log(
             include_done=include_done,
             ready=ready,
             prefix=wanted_prefix,
-            workspace=use_ws,
             explicit_dir=explicit_dir,
             targets=None,
             tree=tree,
@@ -1137,7 +1013,7 @@ def _quest_log(
 
     if active_bundle.enabled:
         matched_ql = (
-            _collect_filtered_tasks(base_dir, explicit_dir, use_ws, o)
+            _collect_filtered_tasks(base_dir, explicit_dir, o)
             if has_any_filter
             else None
         )
@@ -1193,19 +1069,14 @@ STATUS_MODIFIER_FLAGS = frozenset({
     "--reopen",
     "-c",
     "--commit",
-    "--no-commit",
 })
 
 ADD_KNOWN_OPTIONS = frozenset({
     "-c",
     "--commit",
-    "--no-commit",
     "-q",
     "--quiet",
-    "--id-only",
     "--next",
-    "-n",
-    "--top",
     "-p",
     "--prefix",
     "--status",
@@ -1335,8 +1206,8 @@ def _is_mutating_status_invocation(
     view_query_flags = {
         "-l", "--list", "-t", "--tree", "--overview", "--show",
         "--next-id", "--next", "--last-id", "--last",
-        "-r", "--ready", "-f", "--focused", "--focus", "--filter",
-        "-s", "--search", "--archive", "-a", "--all", "-B", "--bundle",
+        "-r", "--ready", "-f", "--focused", "--focus",
+        "-s", "--search", "--archive", "--all", "-B", "--bundle",
         "--prefix", "-n", "--limit", "--numbered", "--include-hold",
     }
     view_prefixes = (
@@ -1344,9 +1215,6 @@ def _is_mutating_status_invocation(
         "--status=",
         "--prefix=",
         "--limit=",
-        "--focused=",
-        "--focus=",
-        "--filter=",
         "--numbered=",
     )
     for a, is_val in tokens:
@@ -1428,17 +1296,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
     if "-h" in top_flags or "--help" in top_flags:
         sys.stdout.write(usage_text())
         return 0
-    if initial_tokens and not initial_tokens[0][1] and initial_tokens[0][0].lower() == "help":
-        _die_usage(f"{prog}: unknown bare command {initial_tokens[0][0]!r}; did you mean '--help'?")
     if "-V" in top_flags or "--version" in top_flags:
         sys.stdout.write(f"{prog} {VERSION}\n")
         return 0
-    if initial_tokens and not initial_tokens[0][1] and initial_tokens[0][0].lower() == "version":
-        _die_usage(f"{prog}: unknown bare command {initial_tokens[0][0]!r}; did you mean '--version'?")
-
-    for a in top_flags:
-        if a in REMOVED_FLAGS:
-            _die_usage(f"{prog}: unknown option {a}; did you mean '{REMOVED_FLAGS[a]}'?")
 
     if "--update" in top_flags:
         rest = _strip_all_flags(initial_tokens, {"--update"})
@@ -1461,8 +1321,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
 
     full = False
     commit = False
-    no_commit = False
-    workspace = False
     bundle_flags: set[str] = set()
     dir_selector: str | None = None
     project_selector: str | None = None
@@ -1504,12 +1362,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
         elif a in ("--commit", "-c"):
             commit = True
             i += 1
-        elif a == "--no-commit":
-            no_commit = True
-            i += 1
-        elif a in ("--workspace", "-w"):
-            workspace = True
-            i += 1
         elif a in BUNDLE_FLAGS:
             bundle_flags.add(a)
             i += 1
@@ -1522,10 +1374,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
             full = True
         elif not is_val and a in ("--commit", "-c"):
             commit = True
-        elif not is_val and a == "--no-commit":
-            no_commit = True
-        elif not is_val and a in ("--workspace", "-w"):
-            workspace = True
         elif not is_val and a in BUNDLE_FLAGS:
             bundle_flags.add(a)
         else:
@@ -1545,18 +1393,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
         explicit_dir = None
 
     base_dir = resolve_target_dir(explicit_dir)
-    if workspace:
-        require_todo_projects_config(base_dir, "workspace mode (-w/--workspace)", explicit_dir=explicit_dir)
-
-    if rem_tokens and not rem_tokens[0][1] and rem_tokens[0][0].lower() in LEGACY_BARE_COMMANDS:
-        first_tok = rem_tokens[0][0]
-        cmd_low = first_tok.lower()
-        if not (
-            first_tok not in ("next", "done", "canceled")
-            and _is_status_keyword(first_tok)
-        ):
-            hint = LEGACY_BARE_COMMANDS[cmd_low]
-            _die_usage(f"{prog}: unknown bare command {first_tok!r}; did you mean '{hint}'?")
 
     bundle.role, args = _extract_session_role(prog, [a for a, _ in rem_tokens], classified=rem_tokens)
     tokens = _classify_cli_tokens(args)
@@ -1564,23 +1400,23 @@ def _dispatch(argv: list[str] | None = None) -> int:
 
     if "--init" in flag_tokens:
         rest = _strip_first_flag(tokens, "--init")
-        return cmd_init(base_dir, argv=rest, commit=commit, no_commit=no_commit)
+        return cmd_init(base_dir, argv=rest, commit=commit)
 
     if "--add" in flag_tokens:
         rest = _strip_first_flag(tokens, "--add")
-        return cmd_add(base_dir, rest, commit=commit, no_commit=no_commit, explicit_dir=explicit_dir)
+        return cmd_add(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
     if "--edit" in flag_tokens:
         rest = _strip_first_flag(tokens, "--edit")
-        return cmd_edit(base_dir, rest, commit=commit, no_commit=no_commit, explicit_dir=explicit_dir)
+        return cmd_edit(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
     if "--append" in flag_tokens:
         rest = _strip_first_flag(tokens, "--append")
-        return cmd_append(base_dir, rest, commit=commit, no_commit=no_commit, explicit_dir=explicit_dir)
+        return cmd_append(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
     if "--rename" in flag_tokens:
         rest = _strip_first_flag(tokens, "--rename")
-        return cmd_rename(base_dir, rest, commit=commit, no_commit=no_commit, explicit_dir=explicit_dir)
+        return cmd_rename(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
     if (
         "--reopen" in flag_tokens
@@ -1588,7 +1424,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
         and ("--status" not in flag_tokens or flag_tokens.index("--reopen") < flag_tokens.index("--status"))
     ):
         rest = _strip_first_flag(tokens, "--reopen")
-        return cmd_reopen(base_dir, rest, commit=commit, no_commit=no_commit, explicit_dir=explicit_dir)
+        return cmd_reopen(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
     if "--promote" in flag_tokens:
         rest = _strip_all_flags(tokens, {"--promote"})
@@ -1610,7 +1446,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
             promote_top=True,
             reopen=reopen,
             commit=commit,
-            no_commit=no_commit,
             base_dir=base_dir,
             explicit_dir=explicit_dir,
         )
@@ -1618,8 +1453,8 @@ def _dispatch(argv: list[str] | None = None) -> int:
     if "--done" in flag_tokens:
         rest = _strip_all_flags(tokens, {"--done"})
         pos, note = _parse_note_arg(rest)
-        force_archive = "--archive" in pos or "-a" in pos
-        pos = [p for p in pos if p not in ("--archive", "-a")]
+        force_archive = "--archive" in pos
+        pos = [p for p in pos if p != "--archive"]
         bad_flags = [p for p in pos if p.startswith("-")]
         if bad_flags:
             raise SystemExit(f"{prog}: unknown option for --done: {bad_flags[0]}")
@@ -1646,7 +1481,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
 
         if proj_dirs_for_review:
             scan_dirs = proj_dirs_for_review
-        elif workspace or is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
+        elif is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
             ws_root_rev = resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
             scan_dirs = [p_dir for _, p_dir in resolve_workspace_chain_projects(base_dir, ws_root_rev)] or [base_dir]
         else:
@@ -1669,7 +1504,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 note=note,
                 force_archive=True,
                 commit=commit,
-                no_commit=no_commit,
                 base_dir=base_dir,
                 explicit_dir=explicit_dir,
             )
@@ -1689,7 +1523,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
             note=note,
             force_archive=force_archive,
             commit=commit,
-            no_commit=no_commit,
             base_dir=base_dir,
             explicit_dir=explicit_dir,
         )
@@ -1710,7 +1543,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
             dest_file="TODO_ARCHIVE.md",
             note=note,
             commit=commit,
-            no_commit=no_commit,
             base_dir=base_dir,
             explicit_dir=explicit_dir,
         )
@@ -1731,11 +1563,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
         rest = _strip_all_flags(tokens, {"--check"})
         if rest:
             raise SystemExit(f"{prog}: usage: {prog} --check")
-        if workspace or (
-            not is_todo_project(base_dir)
-            and not (base_dir / "TODO.md").is_file()
-            and has_todo_projects_config(base_dir, explicit_dir=explicit_dir)
-        ):
+        if has_todo_projects_config(base_dir, explicit_dir=explicit_dir):
             return cmd_workspace_check(base_dir, explicit_dir=explicit_dir)
         return cmd_check(base_dir, explicit_dir=explicit_dir)
 
@@ -1762,12 +1590,11 @@ def _dispatch(argv: list[str] | None = None) -> int:
             promote_top=(st_up in ("WIP", "NEXT")),
             reopen=reopen,
             commit=commit,
-            no_commit=no_commit,
             base_dir=base_dir,
             explicit_dir=explicit_dir,
         )
 
-    return _quest_log(prog, base_dir, explicit_dir, workspace, full, args, bundle=bundle)
+    return _quest_log(prog, base_dir, explicit_dir, full, args, bundle=bundle)
 
 
 def main(argv: list[str] | None = None) -> int:

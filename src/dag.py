@@ -397,7 +397,6 @@ def _is_task_blocked(
 @_discovery_scoped
 def build_execution_chain_dag(
     base_dir: Path,
-    workspace: bool = False,
     explicit_dir: str | None = None,
     include_done: bool = False,
 ) -> dict[str, object]:
@@ -406,11 +405,11 @@ def build_execution_chain_dag(
     ws_resolved = ws_root.resolve()
     cwd_resolved = Path.cwd().resolve()
 
-    is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
-    disp_is_proj = (not workspace) and (b_res == cwd_resolved) and is_todo_project(cwd_resolved)
+    is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    disp_is_proj = (b_res == cwd_resolved) and is_todo_project(cwd_resolved)
     disp_resolved = cwd_resolved
 
-    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if (workspace or is_orch) else {}
+    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if is_orch else {}
     project_lookup: dict[str, Path] = dict(alias_lookup)
 
     seed_dirs: list[Path] = []
@@ -425,7 +424,7 @@ def build_execution_chain_dag(
             project_lookup.setdefault(project_label(p_res, ws_resolved), p_res)
             project_lookup.setdefault(p_res.name, p_res)
 
-    if workspace or is_orch:
+    if is_orch:
         if (b_res / "TODO.md").is_file() or (b_res / "TODO_ARCHIVE.md").is_file():
             _add_seed_dir(b_res)
         for _, proj_dir in resolve_workspace_chain_projects(b_res, ws_resolved):
@@ -472,7 +471,7 @@ def build_execution_chain_dag(
                     )
                     if ext_alias is not None and is_todo_project(ext_alias):
                         cand = ext_alias
-                    elif c_has_cfg and (workspace or is_orch) and proj_name in project_lookup:
+                    elif c_has_cfg and is_orch and proj_name in project_lookup:
                         cand = project_lookup[proj_name]
                     else:
                         cand = c_res / "__missing_project__" / proj_name
@@ -763,7 +762,7 @@ def build_execution_chain_dag(
                     cycle = [str(nodes[k]["ref"]) for k in found_cyc]
                     break
 
-    target_project = None if (workspace or is_orch) else b_res
+    target_project = None if is_orch else b_res
     scope_dirs = [target_project] if target_project is not None else list(seed_dirs)
     top_done_candidates: list[tuple[int, int, tuple[Path, str]]] = []
     for s_idx, p_res in enumerate(scope_dirs):

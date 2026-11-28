@@ -748,8 +748,6 @@ def validate_all(
     errors: list[str] = []
     seen_ids: dict[str, str] = {}
     has_archive = (base_dir / "TODO_ARCHIVE.md").is_file()
-    if (base_dir / "TODO_PLAN.md").is_file():
-        errors.append("TODO_PLAN.md: deprecated file exists (merge deferred tasks into TODO.md)")
     for fname in TASK_FILES:
         p = base_dir / fname
         if not p.is_file():

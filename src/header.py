@@ -24,7 +24,6 @@ from pathlib import Path
 
 VERSION = "__VERSION__"
 REPO_MARKER = "todo-md-repo: vitalio/todo-md"
-LEGACY_REPO_MARKER = "todo_md-repo: vitalio/todo_md"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/todo-md/main/todo"
 FENCE = chr(96) * 3
 EMBEDDED_RULE_TODO = "__EMBEDDED_RULE_TODO__"
@@ -110,7 +109,7 @@ HELP_GAP = 2
 HELP_MAX_LEFT = 34
 
 HELP_USAGE = (
-    "{prog} [-C DIR] [-p PROJ] [PROJECT|ID|STATUS...] [opts] [-w]",
+    "{prog} [-C DIR] [-p PROJ] [PROJECT|ID|STATUS...] [opts]",
     "{prog} [-C DIR] [-p PROJ] --<command> [args] [opts]",
     "{prog} <ID>... [-B]",
 )
@@ -131,7 +130,7 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
      "List tasks in a flat status table (auto-selected for REVIEW, DONE, CANCELED, and "
      "--archive). Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, "
      "-f/--focused, -n N/--limit N, --archive, --all, --full"),
-    ("--overview [--full] [-w]",
+    ("--overview [--full]",
      "Print the Markdown overview (full WIP/NEXT/QUESTION or first task, plus compact "
      "backlog; bare --full prints it expanded)"),
     ("--next-id [FILTER...]",
@@ -153,7 +152,7 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
 HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--add [<PROJ>] [<P>] <TITLE>",
      "Add a task with an auto-assigned ID; body comes from -b (repeatable, joined with "
-     "\\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet (--id-only), --next, "
+     "\\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet, --next, "
      "--status STATUS, -m NOTE, -b BODY|-, --depends SPEC"),
     ("--edit <ID>... [opts]",
      "Update task(s) <ID>.... Options: --next, --status STATUS, -t TITLE, -m NOTE, "
@@ -207,14 +206,10 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
      "Target .todo_projects project name/alias before commands "
      "(precedence: -C/-p/--project > TODO_MD_CWD > <project>:<ID> > cwd; inside '--add', "
      "-p PREFIX sets the task ID prefix)"),
-    ("-w, --workspace",
-     "Operate across all configured .todo_projects workspace projects"),
     ("--full",
      "Show full task sections without compacting NEW/HOLD/REVIEW"),
     ("-c, --commit",
      "Git-commit TODO*.md after mutating commands (opt-in; creates a git commit)"),
-    ("--no-commit",
-     "Accepted as a no-op alias (commits are disabled by default)"),
     ("-B, --bundle",
      "Emit a context-bundle-protocol v1 stream across any task ID, REVIEW, --next, --last, "
      "view filter, or --overview (read-only: never changes task status)"),

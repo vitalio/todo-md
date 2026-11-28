@@ -41,10 +41,6 @@ class TestDeps(TodoMdTestCase):
         self.assertNotIn("proj_a", r_standalone_projs.stdout)
         self.assertNotIn("sub_proj", r_standalone_projs.stdout)
         for bad_standalone in (
-            ["-w"],
-            ["-w", "--overview"],
-            ["-w", "--list"],
-            ["-w", "--check"],
             ["-p", "proj_a", "--list"],
             ["proj_a:F1"],
         ):
@@ -123,16 +119,16 @@ class TestDeps(TodoMdTestCase):
         self.assertNotIn(".hidden_proj", r_projs.stdout)
         self.assertNotIn("node_modules", r_projs.stdout)
 
-        # Workspace overview (-w from inside configured orchestrator, and auto-workspace from ws root with .todo_projects)
-        r_ws_flag = self._run([str(SCRIPT), "-w", "--overview"], cwd=str(proj_c), check=True)
+        # Multi-project overview, list, and check run automatically when .todo_projects is configured
+        r_ws_flag = self._run([str(SCRIPT), "--overview"], cwd=str(proj_c), check=True)
         self.assertIn("sub_proj:F1", r_ws_flag.stdout)
         r_ws_auto = self._run([str(SCRIPT), "--overview"], cwd=str(ws), check=True)
         self.assertIn("## parent_proj/sub_proj", r_ws_auto.stdout)
 
-        # Workspace list and check
-        r_ws_list = self._run([str(SCRIPT), "-w", "--list"], cwd=str(proj_c), check=True)
+        # Multi-project list and check
+        r_ws_list = self._run([str(SCRIPT), "--list"], cwd=str(proj_c), check=True)
         self.assertIn("sub_proj:F1", r_ws_list.stdout)
-        self._run([str(SCRIPT), "-w", "--check"], cwd=str(proj_c), check=True)
+        self._run([str(SCRIPT), "--check"], cwd=str(proj_c), check=True)
 
     def test_dependency_sequencing_queue_next_id_and_cycles(self):
         ws = self.tmp / "ws"
@@ -306,7 +302,7 @@ class TestDeps(TodoMdTestCase):
                 r_bad = self._run([str(SCRIPT), "--add", "Bad dep", "--depends", bad_dep], cwd=str(proj_a))
                 self.assertNotEqual(r_bad.returncode, 0, msg=r_bad.stderr)
 
-        # Transitive cycle detection in todo_md check, queue, and next-id
+        # Transitive cycle detection in todo --check, -f, and --next-id
         cyc_dir = ws / "cyc"
         cyc_dir.mkdir()
         self._run([str(SCRIPT), "--init"], cwd=str(cyc_dir), check=True)
@@ -402,7 +398,7 @@ class TestDeps(TodoMdTestCase):
         self.assertNotIn("F3", r_ready.stdout)
         self.assertNotIn("F5", r_ready.stdout)
 
-        # Cross-project dependency in proj_b + workspace list -w and -w --ready
+        # Cross-project dependency in proj_b + multi-project --list and --list --ready
         (proj_b / ".todo_projects").write_text("proj_a\nproj_b\n", encoding="utf-8")
         self._run([str(SCRIPT), "--add", "Cross ready", "--next"], cwd=str(proj_b), check=True)
         self._run(
@@ -410,7 +406,7 @@ class TestDeps(TodoMdTestCase):
             cwd=str(proj_b),
             check=True,
         )
-        r_ws = self._run([str(SCRIPT), "--list", "-w"], cwd=str(proj_b), check=True)
+        r_ws = self._run([str(SCRIPT), "--list"], cwd=str(proj_b), check=True)
         ws_rows = self._table_rows(r_ws.stdout)
         self.assertIn("⏳ NEXT", ws_rows["proj_a:F3"])
         self.assertIn("[blocked: F1 (NEXT) -> F2 (NEXT)]", ws_rows["proj_a:F3"])
@@ -418,7 +414,7 @@ class TestDeps(TodoMdTestCase):
         self.assertIn("[blocked: proj_a:F1 (NEXT) -> proj_a:F2 (NEXT) -> proj_a:F3 (NEXT)]", ws_rows["proj_b:F2"])
         self.assertIn("🎯 NEXT", ws_rows["proj_b:F1"])
 
-        r_ws_ready = self._run([str(SCRIPT), "-w", "--list", "NEXT", "--ready"], cwd=str(proj_b), check=True)
+        r_ws_ready = self._run([str(SCRIPT), "--list", "NEXT", "--ready"], cwd=str(proj_b), check=True)
         self.assertIn("proj_a:F1", r_ws_ready.stdout)
         self.assertIn("proj_a:F4", r_ws_ready.stdout)
         self.assertIn("proj_b:F1", r_ws_ready.stdout)
@@ -427,7 +423,7 @@ class TestDeps(TodoMdTestCase):
 
         # Completing F1 unblocks F2 -> F2 becomes ready with [deps: DONE] and moves before F3/F5
         self._run([str(SCRIPT), "--done", "F1", "-m", "d1"], cwd=str(proj_a), check=True)
-        r_after_done = self._run([str(SCRIPT), "--list", "-w"], cwd=str(proj_b), check=True)
+        r_after_done = self._run([str(SCRIPT), "--list"], cwd=str(proj_b), check=True)
         ws_after = self._table_rows(r_after_done.stdout)
         self.assertIn("🎯 NEXT", ws_after["proj_a:F2"])
         self.assertIn("[deps: DONE]", ws_after["proj_a:F2"])
@@ -474,7 +470,7 @@ class TestDeps(TodoMdTestCase):
         self.assertIn("[blocked: F1 (WIP) -> F2 (NEXT) -> F3 (WIP)]", wip_rows["F4"])
 
         (wip_ws / ".todo_projects").write_text("alpha\n", encoding="utf-8")
-        r_wip_ws = self._run([str(SCRIPT), "--list", "-w"], cwd=str(wip_ws), check=True)
+        r_wip_ws = self._run([str(SCRIPT), "--list"], cwd=str(wip_ws), check=True)
         wip_ws_rows = self._table_rows(r_wip_ws.stdout)
         self.assertIn("🔵 WIP", wip_ws_rows["alpha:F1"])
         self.assertIn("⏳ WIP", wip_ws_rows["alpha:F3"])
@@ -587,12 +583,12 @@ class TestDeps(TodoMdTestCase):
         canary = home / "chrome" / "canary"
         meta_orch = ws / "meta_orch"
         todo_flow = ws / "todo_flow"
-        todo_md_p = ws / "todo_md"
-        run_block = ws / "run_block"
-        for d in (meta_orch, todo_flow, todo_md_p, run_block, canary):
+        child_md = ws / "todo-md"
+        child_rb = ws / "run-block"
+        for d in (meta_orch, todo_flow, child_md, child_rb, canary):
             d.mkdir(parents=True)
             self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
-        (todo_flow / ".todo_projects").write_text("todo_md\nrun_block\n", encoding="utf-8")
+        (todo_flow / ".todo_projects").write_text("todo-md\nrun-block\n", encoding="utf-8")
         (meta_orch / ".todo_projects").write_text("todo_flow\n~/chrome/canary\n", encoding="utf-8")
         with mock.patch.dict(os.environ, {"HOME": str(home)}):
             for key in ("TODO_MD_PROJECTS", "TODO_MD_WORKSPACE", "TODO_MD_CWD"):
@@ -600,12 +596,12 @@ class TestDeps(TodoMdTestCase):
             cfg = mod.read_configured_todo_projects(meta_orch, ws, include_env=False)
             self.assertEqual(
                 {p.name for p in cfg},
-                {"meta_orch", "todo_flow", "todo_md", "run_block", "canary"},
+                {"meta_orch", "todo_flow", "todo-md", "run-block", "canary"},
             )
             flow_cfg = mod.read_configured_todo_projects(todo_flow, ws, include_env=False)
             self.assertEqual(
                 {p.name for p in flow_cfg},
-                {"todo_flow", "todo_md", "run_block"},
+                {"todo_flow", "todo-md", "run-block"},
             )
             self.assertEqual(mod.resolve_project_dir(meta_orch, "chrome/canary"), canary.resolve())
             self.assertEqual(mod.resolve_project_dir(meta_orch, "canary"), canary.resolve())
@@ -613,7 +609,7 @@ class TestDeps(TodoMdTestCase):
                 mod.resolve_project_dir(todo_flow, "chrome/canary")
 
             orig_flow_todo = (todo_flow / "TODO.md").read_text(encoding="utf-8")
-            orig_md_todo = (todo_md_p / "TODO.md").read_text(encoding="utf-8")
+            orig_md_todo = (child_md / "TODO.md").read_text(encoding="utf-8")
             orig_flow_cfg = (todo_flow / ".todo_projects").read_text(encoding="utf-8")
             try:
                 # Unresolved <project>:<ID> references format as <project>:<ID> without leaking __missing_project__
@@ -633,72 +629,72 @@ class TestDeps(TodoMdTestCase):
                 self.assertIn("blocked by ghost_proj:F9 (MISSING)", r_ghost_nid.stderr)
                 self.assertNotIn("__missing_project__", r_ghost_nid.stderr)
 
-                # TODO_MD_PROJECTS scoping: child repositories validated via todo -w --check or -C/-p do not inherit orchestrator status
-                (todo_md_p / "TODO.md").write_text(
-                    "# 🎯 [NEXT] F9: Illegal cross-project dep in child\n- Depends on: run_block:F1\n\n- Body.\n",
+                # TODO_MD_PROJECTS scoping: child repositories validated via todo --check or -C/-p do not inherit orchestrator status
+                (child_md / "TODO.md").write_text(
+                    "# 🎯 [NEXT] F9: Illegal cross-project dep in child\n- Depends on: run-block:F1\n\n- Body.\n",
                     encoding="utf-8",
                 )
                 (todo_flow / "TODO.md").write_text("# 🎯 [NEXT] F1: Clean orch task\n\n- Body.\n", encoding="utf-8")
                 (todo_flow / ".todo_projects").unlink()
-                env_with_projects = {**os.environ, "TODO_MD_PROJECTS": "todo_flow,todo_md,run_block"}
-                r_ws_chk = self._run([str(SCRIPT), "-w", "--check"], cwd=str(todo_flow), env=env_with_projects)
+                env_with_projects = {**os.environ, "TODO_MD_PROJECTS": "todo_flow,todo-md,run-block"}
+                r_ws_chk = self._run([str(SCRIPT), "--check"], cwd=str(todo_flow), env=env_with_projects)
                 self.assertNotEqual(r_ws_chk.returncode, 0, msg=r_ws_chk.stdout)
                 self.assertIn("non-orchestrator repository", r_ws_chk.stderr)
-                r_c_chk = self._run([str(SCRIPT), "-C", str(todo_md_p), "--check"], cwd=str(todo_flow), env=env_with_projects)
+                r_c_chk = self._run([str(SCRIPT), "-C", str(child_md), "--check"], cwd=str(todo_flow), env=env_with_projects)
                 self.assertNotEqual(r_c_chk.returncode, 0, msg=r_c_chk.stdout)
                 self.assertIn("non-orchestrator repository", r_c_chk.stderr)
-                r_p_chk = self._run([str(SCRIPT), "-p", "todo_md", "--check"], cwd=str(todo_flow), env=env_with_projects)
+                r_p_chk = self._run([str(SCRIPT), "-p", "todo-md", "--check"], cwd=str(todo_flow), env=env_with_projects)
                 self.assertNotEqual(r_p_chk.returncode, 0, msg=r_p_chk.stdout)
                 self.assertIn("non-orchestrator repository", r_p_chk.stderr)
             finally:
                 (todo_flow / "TODO.md").write_text(orig_flow_todo, encoding="utf-8")
-                (todo_md_p / "TODO.md").write_text(orig_md_todo, encoding="utf-8")
+                (child_md / "TODO.md").write_text(orig_md_todo, encoding="utf-8")
                 (todo_flow / ".todo_projects").write_text(orig_flow_cfg, encoding="utf-8")
             with self.assertRaises(SystemExit):
-                mod.resolve_project_dir(todo_md_p, "chrome/canary")
+                mod.resolve_project_dir(child_md, "chrome/canary")
             self.assertEqual(mod.project_label(canary.resolve(), ws), "chrome/canary")
-            self.assertEqual(mod.project_label(todo_md_p, ws), "todo_md")
+            self.assertEqual(mod.project_label(child_md, ws), "todo-md")
 
     def test_orchestrator_inbound_edges_in_queue_next_id_list_and_show(self):
         ws = self.tmp / "ws_inbound"
         todo_flow = ws / "todo_flow"
-        todo_md_p = ws / "todo_md"
-        for d in (todo_flow, todo_md_p):
+        child_md = ws / "todo-md"
+        for d in (todo_flow, child_md):
             d.mkdir(parents=True)
             self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
-        (todo_flow / ".todo_projects").write_text("todo_flow\ntodo_md\n", encoding="utf-8")
+        (todo_flow / ".todo_projects").write_text("todo_flow\ntodo-md\n", encoding="utf-8")
         self._run([str(SCRIPT), "--add", "F", "Flow prerequisite", "--next"], cwd=str(todo_flow), check=True)
-        self._run([str(SCRIPT), "--add", "F", "Md downstream", "--next"], cwd=str(todo_md_p), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Md downstream", "--next"], cwd=str(child_md), check=True)
         self._run(
-            [str(SCRIPT), "--add", "F", "Flow sequencing", "--next", "--depends", "F1 -> todo_md:F1"],
+            [str(SCRIPT), "--add", "F", "Flow sequencing", "--next", "--depends", "F1 -> todo-md:F1"],
             cwd=str(todo_flow),
             check=True,
         )
 
-        # Child todo_md_p is 100% self-contained (no reverse child-to-orchestrator coupling)
-        r_next_child = self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(todo_md_p), check=True)
+        # Child child_md is 100% self-contained (no reverse child-to-orchestrator coupling)
+        r_next_child = self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(child_md), check=True)
         self.assertEqual(r_next_child.stdout.strip(), "F1")
 
-        r_show_child = self._run([str(SCRIPT), "F1"], cwd=str(todo_md_p), check=True)
+        r_show_child = self._run([str(SCRIPT), "F1"], cwd=str(child_md), check=True)
         self.assertNotIn("Dependencies (blocked):", r_show_child.stdout)
         self.assertNotIn("todo_flow:F1", r_show_child.stdout)
 
-        r_list_child = self._run([str(SCRIPT), "--list"], cwd=str(todo_md_p), check=True)
+        r_list_child = self._run([str(SCRIPT), "--list"], cwd=str(child_md), check=True)
         self.assertNotIn("blocked:", self._flat_text(r_list_child.stdout))
 
         # From orchestrator todo_flow, cross-project stage edges and blockers are surfaced
         r_orch_next = self._run([str(SCRIPT), "--next-id", "F2"], cwd=str(todo_flow), check=True)
         self.assertEqual(r_orch_next.stdout.strip(), "F1")
 
-        r_orch_chain = self._run([str(SCRIPT), "-f", "todo_md:F1"], cwd=str(todo_flow), check=True)
+        r_orch_chain = self._run([str(SCRIPT), "-f", "todo-md:F1"], cwd=str(todo_flow), check=True)
         self.assertIn("🔒 blocked by: F1", self._flat_text(r_orch_chain.stdout))
 
-        r_ov = self._run([str(SCRIPT), "--overview", "-w"], cwd=str(todo_flow), check=True)
+        r_ov = self._run([str(SCRIPT), "--overview"], cwd=str(todo_flow), check=True)
         self.assertIn("## todo_flow ", r_ov.stdout)
-        self.assertIn("## todo_md ", r_ov.stdout)
+        self.assertIn("## todo-md ", r_ov.stdout)
 
         mod = self.todo_md_mod
-        md_tasks = [t for t in mod.collect_all_tasks(todo_md_p) if t["file"] == "TODO.md"]
+        md_tasks = [t for t in mod.collect_all_tasks(child_md) if t["file"] == "TODO.md"]
         flow_tasks = [t for t in mod.collect_all_tasks(todo_flow) if t["file"] == "TODO.md"]
         with unittest.mock.patch.object(
             mod, "collect_all_tasks", wraps=mod.collect_all_tasks
@@ -706,19 +702,19 @@ class TestDeps(TodoMdTestCase):
             with mod.discovery_session():
                 def _query_pass() -> None:
                     for t in md_tasks:
-                        mod._task_dag(todo_md_p, t)
-                        mod._is_task_blocked(todo_md_p, t)
-                        mod._task_dependency_info(todo_md_p, t)
+                        mod._task_dag(child_md, t)
+                        mod._is_task_blocked(child_md, t)
+                        mod._task_dependency_info(child_md, t)
                     for ft in flow_tasks:
                         mod._task_dag(todo_flow, ft)
-                    mod.resolve_dependency_statuses(todo_flow, ["F1", "todo_md:F1"])
-                    self.assertEqual(mod.resolve_top_task_id(todo_md_p), "F1")
+                    mod.resolve_dependency_statuses(todo_flow, ["F1", "todo-md:F1"])
+                    self.assertEqual(mod.resolve_top_task_id(child_md), "F1")
                     self.assertEqual(mod.resolve_top_task_id(todo_flow), "F1")
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
                         rc = mod._show_tasks(
                             todo_flow,
-                            ["F1", "F2", "todo_md:F1"],
+                            ["F1", "F2", "todo-md:F1"],
                             None,
                             mod.BundleOptions(enabled=False),
                         )
@@ -736,7 +732,7 @@ class TestDeps(TodoMdTestCase):
             with contextlib.redirect_stdout(buf):
                 rc = mod._show_tasks(
                     todo_flow,
-                    ["F1", "F2", "todo_md:F1"],
+                    ["F1", "F2", "todo-md:F1"],
                     None,
                     mod.BundleOptions(enabled=False),
                 )
@@ -745,13 +741,13 @@ class TestDeps(TodoMdTestCase):
 
         self._run([str(SCRIPT), "--done", "F1", "-m", "done"], cwd=str(todo_flow), check=True)
         r_orch_after = self._run([str(SCRIPT), "--next-id", "F2"], cwd=str(todo_flow), check=True)
-        self.assertEqual(r_orch_after.stdout.strip(), "todo_md:F1")
+        self.assertEqual(r_orch_after.stdout.strip(), "todo-md:F1")
 
     def test_alias_path_mapping_in_todo_projects_and_local_and_scoped_projects_view(self):
         ws = (self.tmp / "ws_alias_map").resolve()
         ext_root = (self.tmp / "ext_checkouts").resolve()
         orch = ws / "todo-flow"
-        local_checkout = ws / "todo_md_checkout"
+        local_checkout = ws / "todo_cli_checkout"
         sibling_unlisted = ws / "unlisted_sibling"
         ext_checkout = ext_root / "rb-custom-dir"
         for d in (orch, local_checkout, sibling_unlisted, ext_checkout):
@@ -760,7 +756,7 @@ class TestDeps(TodoMdTestCase):
 
         # Map canonical project IDs to local relative directory and external path
         (orch / ".todo_projects").write_text(
-            "# Canonical alias mappings\ntodo-md=../todo_md_checkout\n",
+            "# Canonical alias mappings\ntodo-md=../todo_cli_checkout\n",
             encoding="utf-8",
         )
         (orch / ".todo_projects.local").write_text(

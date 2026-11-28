@@ -978,7 +978,7 @@ def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
         projects = [(b_res.name, b_res)] if is_todo_project(b_res) else []
         header_root = b_res
     if not projects:
-        sys.stdout.write(f"No todo_md projects found under {header_root}\n")
+        sys.stdout.write(f"No todo projects found under {header_root}\n")
         return 0
     sys.stdout.write(f"Workspace: {header_root} ({len(projects)} project(s))\n")
     term_width = _get_terminal_columns()
@@ -1014,11 +1014,11 @@ def cmd_workspace_summary(
     limit: int | None = None,
 ) -> int:
     b_res = base_dir.resolve()
-    require_todo_projects_config(b_res, "workspace mode (-w/--workspace)", explicit_dir=explicit_dir)
+    require_todo_projects_config(b_res, "--overview", explicit_dir=explicit_dir)
     workspace_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     projects = resolve_workspace_chain_projects(b_res, workspace_root)
     if not projects:
-        sys.stdout.write(f"No todo_md projects found under {workspace_root}\n")
+        sys.stdout.write(f"No todo projects found under {workspace_root}\n")
         return 0
 
     status_set: frozenset[str] | None = None
@@ -1163,11 +1163,11 @@ def cmd_workspace_list(
     explicit_dir: str | None = None,
 ) -> int:
     b_res = base_dir.resolve()
-    require_todo_projects_config(b_res, "workspace mode (-w/--workspace)", explicit_dir=explicit_dir)
+    require_todo_projects_config(b_res, "--list", explicit_dir=explicit_dir)
     workspace_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     projects = resolve_workspace_chain_projects(b_res, workspace_root)
     if not projects:
-        sys.stdout.write(f"No todo_md projects found under {workspace_root}\n")
+        sys.stdout.write(f"No todo projects found under {workspace_root}\n")
         return 0
     mode = (filt or "active").strip().lower()
     if mode not in ("active", "open", "archive", "all") and mode.upper() not in VALID_STATUSES:
@@ -1331,11 +1331,11 @@ def cmd_workspace_list(
 @_discovery_scoped
 def cmd_workspace_check(base_dir: Path, explicit_dir: str | None = None) -> int:
     b_res = base_dir.resolve()
-    require_todo_projects_config(b_res, "workspace mode (-w/--workspace)", explicit_dir=explicit_dir)
+    require_todo_projects_config(b_res, "--check", explicit_dir=explicit_dir)
     workspace_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     projects = resolve_workspace_chain_projects(b_res, workspace_root)
     if not projects:
-        sys.stdout.write(f"No todo_md projects found under {workspace_root}\n")
+        sys.stdout.write(f"No todo projects found under {workspace_root}\n")
         return 0
     total_tasks = 0
     had_error = False
@@ -1356,11 +1356,10 @@ def _format_next_id_ref(
     node_key: tuple[Path, str],
     base_dir: Path,
     ws_root: Path,
-    workspace: bool = False,
 ) -> str:
     b_res = base_dir.resolve()
     ndir, ntid = node_key
-    if not workspace and is_todo_project(b_res) and ndir == b_res:
+    if is_todo_project(b_res) and ndir == b_res:
         return ntid
     return f"{project_display_name(ndir, ws_root.resolve(), b_res)}:{ntid}"
 
@@ -1370,7 +1369,6 @@ def resolve_top_task_id(
     prefix: str | None = None,
     status: str | frozenset[str] | None = None,
     explicit_dir: str | None = None,
-    workspace: bool = False,
     project_filters: set[Path] | None = None,
     search: str | None = None,
     include_hold: bool = False,
@@ -1378,11 +1376,8 @@ def resolve_top_task_id(
     b_res = base_dir.resolve()
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_res = ws_root.resolve()
-    is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
-    if workspace:
-        if not resolve_workspace_chain_projects(b_res, ws_res):
-            return None
-    elif is_orch:
+    is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    if is_orch:
         if not read_configured_todo_projects(b_res, ws_res, include_env=True) and not (b_res / "TODO.md").is_file():
             return None
     elif not (b_res / "TODO.md").is_file():
@@ -1390,7 +1385,6 @@ def resolve_top_task_id(
 
     dag = build_execution_chain_dag(
         base_dir,
-        workspace=workspace,
         explicit_dir=explicit_dir,
         include_done=False,
     )
@@ -1442,7 +1436,7 @@ def resolve_top_task_id(
             plabel = project_display_name(u[0], ws_res, b_res)
             if not task_matches_pattern(nd, search_pat, u[0], project_label=plabel):
                 continue
-        return _format_next_id_ref(u, b_res, ws_res, workspace=workspace)
+        return _format_next_id_ref(u, b_res, ws_res)
     return None
 
 @_discovery_scoped
@@ -1453,7 +1447,6 @@ def cmd_next_id(
     explicit_dir: str | None = None,
     prefix: str | None = None,
     status: str | frozenset[str] | None = None,
-    workspace: bool = False,
     project_filters: set[Path] | None = None,
     search: str | None = None,
     include_hold: bool = False,
@@ -1475,7 +1468,6 @@ def cmd_next_id(
             prefix=prefix,
             status=status,
             explicit_dir=explicit_dir,
-            workspace=workspace,
             project_filters=project_filters,
             search=search,
             include_hold=include_hold,
@@ -1503,7 +1495,7 @@ def cmd_next_id(
     b_res = base_dir.resolve()
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_res = ws_root.resolve()
-    is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     tdir = (target_dir or base_dir).resolve()
     tid_norm = task_id.strip().upper()
     eff_hold = include_hold or (
@@ -1513,7 +1505,6 @@ def cmd_next_id(
 
     chain_dag = build_execution_chain_dag(
         base_dir,
-        workspace=workspace,
         explicit_dir=explicit_dir,
         include_done=False,
     )
@@ -1526,7 +1517,7 @@ def cmd_next_id(
         )
         c_ready: list[tuple[Path, str]] = c_plan["ready_tasks"]  # type: ignore[assignment]
         ready_order = {u: idx for idx, u in enumerate(c_ready)}
-        if (workspace or is_orch) and (target_dir is None or tdir == b_res):
+        if is_orch and (target_dir is None or tdir == b_res):
             c_nodes: dict[tuple[Path, str], dict[str, object]] = chain_dag["nodes"]  # type: ignore[assignment]
             if not c_nodes.get((tdir, tid_norm), {}).get("exists"):
                 c_active: list[tuple[Path, str]] = c_plan["active_nodes"]  # type: ignore[assignment]
@@ -1621,6 +1612,6 @@ def cmd_next_id(
     if show_card:
         plabel_b = project_display_name(best_u[0].resolve(), ws_res, b_res)
         return cmd_show(best_u[0], best_u[1], search=search, project_label=plabel_b)
-    next_act = _format_next_id_ref(best_u, b_res, ws_res, workspace=workspace)
+    next_act = _format_next_id_ref(best_u, b_res, ws_res)
     sys.stdout.write(f"{next_act}\n")
     return 0

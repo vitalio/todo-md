@@ -3,13 +3,12 @@
 #
 # Installs, updates, or uninstalls todo (https://github.com/vitalio/todo-md).
 # Checks for command name conflicts in PATH, offers an alternative name if
-# 'todo' is already taken by another program, installs into ~/.local/bin
-# (or --dir), and removes any legacy 'todo_md' binary from the install directory.
+# 'todo' is already taken by another program, and installs into ~/.local/bin
+# (or --dir).
 # -h / --help prints this usage and exits 0 doing nothing.
 set -eu
 
 REPO_MARKER="todo-md-repo: vitalio/todo-md"
-LEGACY_REPO_MARKER="todo_md-repo: vitalio/todo_md"
 RAW_URL="${TODO_MD_UPDATE_URL:-https://raw.githubusercontent.com/vitalio/todo-md/main/todo}"
 CMD_NAME="${TODO_MD_NAME:-}"
 INSTALL_DIR="${TODO_MD_INSTALL_DIR:-}"
@@ -59,9 +58,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 is_our_binary() {
-    [ -f "$1" ] && {
-        grep -q "$REPO_MARKER" "$1" 2>/dev/null || grep -q "$LEGACY_REPO_MARKER" "$1" 2>/dev/null
-    }
+    [ -f "$1" ] && grep -q "$REPO_MARKER" "$1" 2>/dev/null
 }
 
 if [ "$UNINSTALL" -eq 1 ]; then
@@ -70,16 +67,13 @@ if [ "$UNINSTALL" -eq 1 ]; then
     fi
     if [ -z "$INSTALL_DIR" ]; then
         EXISTING_OUR="$(command -v "$CMD_NAME" 2>/dev/null || true)"
-        EXISTING_LEGACY="$(command -v todo_md 2>/dev/null || true)"
         if [ -n "$EXISTING_OUR" ] && is_our_binary "$EXISTING_OUR"; then
             INSTALL_DIR="$(dirname "$EXISTING_OUR")"
-        elif [ -n "$EXISTING_LEGACY" ] && is_our_binary "$EXISTING_LEGACY"; then
-            INSTALL_DIR="$(dirname "$EXISTING_LEGACY")"
         else
             INSTALL_DIR="$HOME/.local/bin"
         fi
     fi
-    for bin_name in "$CMD_NAME" todo todo_md; do
+    for bin_name in "$CMD_NAME" todo; do
         CANDIDATE="$INSTALL_DIR/$bin_name"
         if [ -f "$CANDIDATE" ]; then
             if is_our_binary "$CANDIDATE"; then
@@ -126,11 +120,8 @@ fi
 
 if [ -z "$INSTALL_DIR" ]; then
     EXISTING_OUR="$(command -v "$CMD_NAME" 2>/dev/null || true)"
-    EXISTING_LEGACY="$(command -v todo_md 2>/dev/null || true)"
     if [ -n "$EXISTING_OUR" ] && is_our_binary "$EXISTING_OUR"; then
         INSTALL_DIR="$(dirname "$EXISTING_OUR")"
-    elif [ -n "$EXISTING_LEGACY" ] && is_our_binary "$EXISTING_LEGACY"; then
-        INSTALL_DIR="$(dirname "$EXISTING_LEGACY")"
     else
         INSTALL_DIR="$HOME/.local/bin"
     fi
@@ -139,7 +130,7 @@ fi
 mkdir -p "$INSTALL_DIR"
 TARGET="$INSTALL_DIR/$CMD_NAME"
 
-TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/todo_md_install.XXXXXX")"
+TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/todo_install.XXXXXX")"
 cleanup() {
     rm -f "$TMP_FILE"
 }
@@ -165,15 +156,6 @@ fi
 
 chmod 0755 "$TMP_FILE"
 mv "$TMP_FILE" "$TARGET"
-
-# Remove legacy todo_md binary if present
-if [ "$CMD_NAME" != "todo_md" ] && [ -f "$INSTALL_DIR/todo_md" ] && is_our_binary "$INSTALL_DIR/todo_md"; then
-    rm -f "$INSTALL_DIR/todo_md"
-fi
-EXISTING_LEGACY_PATH="$(command -v todo_md 2>/dev/null || true)"
-if [ -n "$EXISTING_LEGACY_PATH" ] && [ "$EXISTING_LEGACY_PATH" != "$TARGET" ] && is_our_binary "$EXISTING_LEGACY_PATH"; then
-    rm -f "$EXISTING_LEGACY_PATH"
-fi
 
 VER="$("$TARGET" --version 2>/dev/null || echo "$CMD_NAME")"
 echo "============================================================"

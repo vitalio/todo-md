@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for todo_md CLI flags, lazy imports, project selector, and install.sh."""
+"""Tests for todo CLI flags, lazy imports, project selector, and install.sh."""
 
 import contextlib
 import io
@@ -17,7 +17,6 @@ class TestCli(TodoMdTestCase):
         self.assertIn("Usage:", rh.stdout)
         flat = self._flat_text(rh.stdout)
         self.assertNotIn("resume", rh.stdout)
-        self.assertNotIn("TODO_PLAN.md", rh.stdout)
         self.assertIn("--promote <ID>...", rh.stdout)
         self.assertIn("--status <ID>... <STATUS>", rh.stdout)
         self.assertIn("--reopen <ID>...", rh.stdout)
@@ -56,7 +55,7 @@ class TestCli(TodoMdTestCase):
         self.assertNotIn("queue <ID>", rh.stdout)
         self.assertNotIn("Alias for chain", rh.stdout)
         for help_frag in (
-            "--overview [--full] [-w]",
+            "--overview [--full]",
             "-t, --tree",
             "--numbered[=left|right]",
             "-n N, --limit N",
@@ -104,7 +103,6 @@ class TestCli(TodoMdTestCase):
         self.assertNotIn("Bundle-Name", rule_txt)
         self.assertNotIn("Files:", rule_txt)
         self.assertNotIn("strips any existing `- Role:` line", rule_txt)
-        self.assertNotIn("agents_bundle | run_block", rule_txt)
         self.assertNotIn("role=work", rule_txt)
         self.assertNotIn("role=plan", rule_txt)
         self.assertNotIn("role=review", rule_txt)
@@ -188,15 +186,12 @@ class TestCli(TodoMdTestCase):
             "### Environment",
         ):
             self.assertIn(subheading, readme)
-        self.assertNotIn("agents_bundle | run_block", readme)
-        self.assertNotIn("agents_bundle \\| run_block", readme)
         self.assertIn("todo -B <ID> \\| context \\| run", readme)
         self.assertIn("`-B`, `--bundle`", readme)
         self.assertIn("[MIT](LICENSE)", readme)
         for line in readme.splitlines():
             self.assertLess(len(line), 600, f"README line too long ({len(line)} chars): {line[:80]}...")
         for token in (
-            "--no-commit",
             "--numbered",
             "--include-hold",
             "--focused",
@@ -240,61 +235,61 @@ class TestCli(TodoMdTestCase):
             with self.subTest(section=section):
                 self.assertIn(section, lines)
         self._assert_help_aligned(rh.stdout)
-        with mock.patch.object(self.todo_md_mod, "prog_name", return_value="todo_md_custom"):
+        with mock.patch.object(self.todo_md_mod, "prog_name", return_value="todo_custom"):
             self._assert_help_aligned(self.todo_md_mod.usage_text())
 
-    def test_legacy_bare_commands_and_removed_flags_rejected_with_hint(self):
-        proj = self.tmp / "legacy_check"
+    def test_case_insensitive_status_keyword_filters_and_removed_flags_rejected(self):
+        proj = self.tmp / "status_kw_check"
         proj.mkdir()
         self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
-        legacy_cases = (
-            (["add", "Task"], "--add"),
-            (["edit", "F1", "-t", "New"], "--edit"),
-            (["append", "F1", "-b", "Text"], "--append"),
-            (["rename", "F1", "B1"], "--rename"),
-            (["status", "F1", "WIP"], "--status"),
-            (["next", "F1"], "--promote"),
-            (["promote", "F1"], "--promote"),
-            (["done", "F1"], "--done"),
-            (["cancel", "F1"], "--cancel"),
-            (["reopen", "F1"], "--reopen"),
-            (["list"], "--list"),
-            (["show", "F1"], "--show"),
-            (["overview"], "--overview"),
-            (["projects"], "--projects"),
-            (["ids"], "--ids"),
-            (["check"], "--check"),
-            (["init"], "--init"),
-            (["update"], "--update"),
-            (["check-update"], "--update --check"),
-            (["uninstall"], "--uninstall"),
-            (["help"], "--help"),
-            (["version"], "--version"),
-            (["last"], "--last"),
-            (["last-id"], "--last-id"),
-            (["next-id"], "--next-id"),
-            (["chain"], "--tree"),
-            (["queue", "F1"], "--focused"),
-            (["search", "foo"], "--search"),
-            (["top"], "--next-id"),
-            (["archive"], "--archive"),
-            (["--check-update"], "--update --check"),
-            (["--self-update"], "--update"),
-            (["-H"], "--focused"),
-            (["--highlight"], "--focused"),
-            (["--top"], "--next-id"),
-        )
-        for args, expected_hint in legacy_cases:
-            with self.subTest(args=args):
-                proc = self._run([str(SCRIPT), *args], cwd=str(proj))
-                self.assertEqual(proc.returncode, 2, msg=f"args={args!r}\nstderr={proc.stderr}")
-                self.assertIn(f"did you mean '{expected_hint}'?", proc.stderr)
+        self._run([str(SCRIPT), "--add", "Next item", "--next"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "Done item"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F2", "-m", "done"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "Canceled item"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--cancel", "F3", "-m", "drop"], cwd=str(proj), check=True)
+
+        for kw, expected_title in (
+            ("next", "Next item"),
+            ("Next", "Next item"),
+            ("NEXT", "Next item"),
+            ("done", "Done item"),
+            ("Done", "Done item"),
+            ("DONE", "Done item"),
+            ("canceled", "Canceled item"),
+            ("Canceled", "Canceled item"),
+            ("CANCELED", "Canceled item"),
+        ):
+            with self.subTest(kw=kw):
+                r_kw = self._run([str(SCRIPT), kw], cwd=str(proj), check=True)
+                self.assertIn(expected_title, r_kw.stdout)
+
+        for bad_args in (
+            ["-w"],
+            ["--workspace"],
+            ["--no-commit", "--add", "Task"],
+            ["--add", "Task", "--no-commit"],
+            ["--add", "Task", "--id-only"],
+            ["--add", "Task", "--top"],
+            ["--add", "Task", "-n"],
+            ["--edit", "F1", "-n"],
+            ["--edit", "F1", "--top"],
+            ["--filter", "F1"],
+            ["--filter=F1"],
+            ["--focused=F1"],
+            ["--focus=F1"],
+            ["--with-hold"],
+            ["-a"],
+            ["--done", "F1", "-a"],
+        ):
+            with self.subTest(bad_args=bad_args):
+                proc = self._run([str(SCRIPT), *bad_args], cwd=str(proj))
+                self.assertNotEqual(proc.returncode, 0, msg=f"args={bad_args!r}\nstdout={proc.stdout}")
 
     def test_lazy_urllib_import_and_offline_update(self):
         probe = (
             "import contextlib, importlib.machinery, importlib.util, io, sys\n"
-            "loader = importlib.machinery.SourceFileLoader('todo_md_probe', sys.argv[1])\n"
-            "spec = importlib.util.spec_from_loader('todo_md_probe', loader)\n"
+            "loader = importlib.machinery.SourceFileLoader('todo_probe', sys.argv[1])\n"
+            "spec = importlib.util.spec_from_loader('todo_probe', loader)\n"
             "mod = importlib.util.module_from_spec(spec)\n"
             "loader.exec_module(mod)\n"
             "buf = io.StringIO()\n"
@@ -310,7 +305,7 @@ class TestCli(TodoMdTestCase):
         r_probe = self._run_subprocess([sys.executable, "-c", probe, str(SCRIPT)])
         self.assertEqual(r_probe.returncode, 0, msg=r_probe.stderr)
 
-        remote_file = self.tmp / "remote_todo_md"
+        remote_file = self.tmp / "remote_todo"
         remote_payload = (
             "#!/usr/bin/env python3\n"
             "# todo-md-repo: vitalio/todo-md\n"
@@ -328,7 +323,7 @@ class TestCli(TodoMdTestCase):
         r_both = self._run([str(SCRIPT), "--update", "--check", "--force"], env=env)
         self.assertNotEqual(r_both.returncode, 0)
 
-        dest_bin = self.tmp / "todo_md_local"
+        dest_bin = self.tmp / "todo_local"
         dest_bin.write_text("# old\n", encoding="utf-8")
         out_buf = io.StringIO()
         err_buf = io.StringIO()
@@ -354,10 +349,9 @@ class TestCli(TodoMdTestCase):
         (proj_a / "mod.py").write_text("x = 1\n", encoding="utf-8")
         env_ws = {**os.environ, "TODO_MD_WORKSPACE": str(ws)}
 
-        # Without .todo_projects, -p <project>, -w, and <project>:<ID> fail explicitly requiring .todo_projects
+        # Without .todo_projects, -p <project> and <project>:<ID> fail explicitly requiring .todo_projects
         for standalone_cmd in (
             ["-p", "proj_c", "--ids"],
-            ["-w", "-l"],
             ["--show", "proj_a:B1"],
         ):
             with self.subTest(standalone_cmd=standalone_cmd):
@@ -473,7 +467,7 @@ class TestCli(TodoMdTestCase):
             ["--project="],
             ["-C", ""],
             ["-p", ""],
-            ["-C", "/nonexistent_todo_md_dir"],
+            ["-C", "/nonexistent_todo_dir"],
             ["-C", "sub_proj", "--list"],
             ["-C", "does_not_exist", "--list"],
             ["-p", "does_not_exist", "--list"],
@@ -489,23 +483,17 @@ class TestCli(TodoMdTestCase):
     def test_install_sh(self):
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
-        legacy_bin = bin_dir / "todo_md"
-        legacy_bin.write_text("#!/usr/bin/env python3\n# todo_md-repo: vitalio/todo_md\n", encoding="utf-8")
-        legacy_bin.chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
         r = self._run_subprocess(["sh", str(INSTALL_SH), "--dir", str(bin_dir), "--yes"], env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue((bin_dir / "todo").is_file())
-        self.assertFalse(legacy_bin.exists())
         r_un = self._run_subprocess(["sh", str(INSTALL_SH), "--dir", str(bin_dir), "--uninstall"], env=env)
         self.assertEqual(r_un.returncode, 0, r_un.stderr)
         self.assertFalse((bin_dir / "todo").exists())
         self._run_subprocess(["sh", str(INSTALL_SH), "--dir", str(bin_dir), "--yes"], env=env, check=True)
-        legacy_bin.write_text("#!/usr/bin/env python3\n# todo_md-repo: vitalio/todo_md\n", encoding="utf-8")
         r_cli_un = self._run([str(SCRIPT), "--uninstall"], env={**env, "TODO_MD_INSTALL_DIR": str(bin_dir)}, check=True)
         self.assertIn("uninstalled", r_cli_un.stdout)
         self.assertFalse((bin_dir / "todo").exists())
-        self.assertFalse(legacy_bin.exists())
 
     def test_default_quest_log_overview_multi_show_focused_dimming_and_status_filters(self):
         proj = self.tmp / "ql"
@@ -736,20 +724,17 @@ class TestCli(TodoMdTestCase):
         self._run([str(SCRIPT), "--done", "todo-md:F1", "-m", "shipped"], cwd=str(orch), check=True)
         self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "F1")
 
-        # -w / --workspace spans configured .todo_projects from orchestrator and fails in standalone child
+        # Configured .todo_projects spans projects automatically from orchestrator while -C <child> stays isolated
         self._run([str(SCRIPT), "--add", "B", "Urgent workspace bug", "--status", "WIP"], cwd=str(child_md), check=True)
-        r_ws_child_err = self._run([str(SCRIPT), "-w", "--next-id"], cwd=str(child_rb))
-        self.assertNotEqual(r_ws_child_err.returncode, 0, msg=r_ws_child_err.stdout)
-        self.assertIn(".todo_projects", r_ws_child_err.stderr)
-        r_ws_nid = self._run([str(SCRIPT), "-w", "--next-id"], cwd=str(orch), check=True)
+        r_ws_nid = self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True)
         self.assertEqual(r_ws_nid.stdout.strip(), "todo-md:B1")
+        self.assertEqual(self._run([str(SCRIPT), "WIP", "--last-id"], cwd=str(orch), check=True).stdout.strip(), "todo-md:B1")
         self.assertEqual(self._run([str(SCRIPT), "WIP", "--last-id"], cwd=str(child_md), check=True).stdout.strip(), "B1")
 
-        # When TODO_MD_PROJECTS is set in the environment, -C <child> -w fails because <child> has no .todo_projects
         env_proj = {**os.environ, "TODO_MD_PROJECTS": "todo-flow,todo-md,run-block"}
-        r_c_ws_err = self._run([str(SCRIPT), "-C", str(child_rb), "-w", "--next-id"], cwd=str(orch), env=env_proj)
-        self.assertNotEqual(r_c_ws_err.returncode, 0, msg=r_c_ws_err.stdout)
-        self.assertIn(".todo_projects", r_c_ws_err.stderr)
+        r_c_child = self._run([str(SCRIPT), "-C", str(child_rb), "--next-id"], cwd=str(orch), env=env_proj)
+        self.assertNotEqual(r_c_child.returncode, 0, msg=r_c_child.stdout)
+        self.assertIn("no active WIP or NEXT task", r_c_child.stderr)
 
     def test_option_values_and_titles_matching_flags_or_role_do_not_collide(self):
         proj = self.tmp / "flag_val_collision"
@@ -879,7 +864,18 @@ class TestCli(TodoMdTestCase):
         self.assertIn("Task: F1", r_full_s.stdout)
 
         # 5. Removed dead helpers are absent from compiled module
-        for dead_sym in ("QUEST_LOG_USAGE", "_collect_task_refs", "cmd_last_id", "cmd_last", "cmd_archive_view"):
+        for dead_sym in (
+            "QUEST_LOG_USAGE",
+            "_collect_task_refs",
+            "cmd_last_id",
+            "cmd_last",
+            "cmd_archive_view",
+            "LEGACY_REPO_MARKER",
+            "_remove_legacy_binary",
+            "LEGACY_BARE_COMMANDS",
+            "REMOVED_FLAGS",
+            "SYNTHETIC_STATUS_HINTS",
+        ):
             with self.subTest(dead_sym=dead_sym):
                 self.assertFalse(hasattr(self.todo_md_mod, dead_sym))
         install_txt = INSTALL_SH.read_text(encoding="utf-8")

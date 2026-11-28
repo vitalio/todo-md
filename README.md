@@ -46,14 +46,14 @@ todo F4 -f
 
 ## Quest-Log Views
 
-Running `todo` (or `todo <project>`, `todo -w`) renders the Quest-Log:
+Running `todo` (or `todo <project>`) renders the Quest-Log:
 
 - **Overall progress header**: `<pct>% · ✅ <done>/<total> · <open> open: 🟢 <ready> ready (<count> <emoji> <STATUS>, ...) · ⏳ <blocked> blocked · ⏸️ <held> held · 🔎 <review> review` (omitting zero-count `blocked`, `held`, and `review` segments).
 - **Root-anchored chains**: `<pct>% · <done>/<total> · Chain <N> -> <root_ref>: <root_title>:` rendered as flat topological rows in execution order by default, or as nested `<pct>% · <done>/<total> · Sub-chain -> <milestone_ref>: <title>:` trees with 4-char connectors (`├── `, `└── `, `└─► `) under `-t` / `--tree`.
 - **Quest Momentum ranking**: ready `WIP` / `NEXT` chain finales (`🟢 ready · 🏁 FINAL`) rank first as top `Chain 1..K` entries, followed by chains ordered by bugfix priority (`B*`), active quest momentum / started-chain status floor, status tier (`WIP` -> `NEXT` -> `QUESTION` -> `NEW` -> `HOLD`), velocity, whole-cone size, and root tie-breaker. Shared prerequisites annotate cross-chain membership with `🔗 also in: <other_root_ref>, ...`.
 - **Ready queue (`-r` / `--ready`)**: ranks immediately actionable tasks by bugfix prefix, status tier, Quest Momentum continuation, best parent chain rank (tasks advancing `Chain 1` first), multi-chain count, completed prerequisite count, and immediate ready unlocks (`🏁 FINAL · ⚡ STAGE · 🔥 COMBO · ⛓️ chain: <N> · 🟢 ready: +<M> · 🔓 unblocks: <K>`, showing `⛓️ chain: <N>` when `N > 1` and `🟢 ready: +<M>` when `M > 0`).
 - **Positional selectors & contextual focus (`-f` / `--focused`)**: positional arguments without `--` act as combinable filters (`<project>`, `<ID>` / `<project>:<ID>`, and `<STATUS>`). Without `-f`, only matching tasks/chains are rendered; with `-f`, the full view in scope is rendered with matched tasks in normal styling and non-matching projects/tasks dimmed in gray (`\033[2;3m` / `\033[2m`).
-- **Dependency syntax (`--depends` / `- Depends on:`)**: `,` separates parallel items in a stage, `->` separates sequential stages (`,` binds tighter than `->`, e.g. `A, B -> C`), and `;` separates independent AND branches (`A -> B; C -> D`). In orchestrators with `.todo_projects` (`.todo_projects.local` / `TODO_MD_PROJECTS`, including `<project_id>=<path>` aliases), cross-project `<project>:<ID>` dependencies resolve across configured projects while standalone repos remain self-contained (`-w`, `-p <project>`, positional `<project>`, and `<project>:<ID>` require `.todo_projects`).
+- **Dependency syntax (`--depends` / `- Depends on:`)**: `,` separates parallel items in a stage, `->` separates sequential stages (`,` binds tighter than `->`, e.g. `A, B -> C`), and `;` separates independent AND branches (`A -> B; C -> D`). In orchestrators with `.todo_projects` (`.todo_projects.local` / `TODO_MD_PROJECTS`, including `<project_id>=<path>` aliases), cross-project `<project>:<ID>` dependencies resolve across configured projects while standalone repos remain self-contained (`-p <project>`, positional `<project>`, and `<project>:<ID>` require `.todo_projects`).
 
 ## CLI Reference
 
@@ -61,17 +61,17 @@ Running `todo` (or `todo <project>`, `todo -w`) renders the Quest-Log:
 
 | Command | Description |
 | :--- | :--- |
-| `todo [PROJECT\|ID\|STATUS...] [opts] [-w]` | Print the Quest-Log view for active filters (flat root-anchored chains by default, tree with `-t`/`--tree`, or task card for bare `<ID>...`) |
+| `todo [PROJECT\|ID\|STATUS...] [opts]` | Print the Quest-Log view for active filters (flat root-anchored chains by default, tree with `-t`/`--tree`, or task card for bare `<ID>...`) |
 | `todo <ID>...` / `todo --show <ID>...` | Show `Task:`, `Prefix:`, `Status:`, `Title:`, and `Workdir:` headers plus full Markdown task cards (space- or comma-separated, `<project>:<ID>` and `-s <QUERY>` supported), ready for `todo -B <ID> \| context \| run` |
 | `todo -l` / `todo --list [FILTER...] [opts]` | List tasks in a flat status table in dependency order with aligned status badges and `[blocked: ...]` chains (auto-selected when filtering `REVIEW`, `DONE`, `CANCELED`, or `--archive` without `--overview`) |
-| `todo --overview [--full] [-w]` | Print the Markdown `TODO.md` or workspace overview (full `WIP`/`NEXT`/`QUESTION` or first task, plus compact backlog; bare `todo --full` prints it expanded) |
-| `todo [FILTER...] --next-id` | Print the #1 ready `WIP`/`NEXT` task ref in chain order within the active filter (`<ID>` locally or `<project>:<ID>` across `.todo_projects` / `-w`), or the top ready ref in `<ID>`'s queue |
+| `todo --overview [--full]` | Print the Markdown `TODO.md` or workspace overview (full `WIP`/`NEXT`/`QUESTION` or first task, plus compact backlog; bare `todo --full` prints it expanded) |
+| `todo [FILTER...] --next-id` | Print the #1 ready `WIP`/`NEXT` task ref in chain order within the active filter (`<ID>` locally or `<project>:<ID>` across `.todo_projects`), or the top ready ref in `<ID>`'s queue |
 | `todo [FILTER...] --next` | Show full task card for the #1 ready task matching `--next-id` |
 | `todo [FILTER...] --last-id` | Print the top/most recent task ID matching the active filter (default status: `NEW`) |
 | `todo [FILTER...] --last` | Show full task card for the task matching `--last-id` |
 | `todo --projects` | List configured `.todo_projects` orchestrator projects (or the current standalone repository), open task counts, and resolved physical directory paths |
 | `todo --ids` | Print highest task IDs in use and next available ID per prefix, followed by the prefix legend |
-| `todo --add [<PROJ>] [<PREFIX>] <TITLE> [opts]` | Add a task with an auto-assigned ID; body comes from `-b` (repeatable, joined with `\n`; use single quotes `-b '...'` or `-b - <<'EOF'` when body contains backticks or `$`) or `stdin` (`-p PREFIX` default `F`, `-q`/`--quiet`/`--id-only`, `--next`, `--status STATUS`, `-m NOTE`, `-b 'BODY'\|-`, `--depends SPEC`) |
+| `todo --add [<PROJ>] [<PREFIX>] <TITLE> [opts]` | Add a task with an auto-assigned ID; body comes from `-b` (repeatable, joined with `\n`; use single quotes `-b '...'` or `-b - <<'EOF'` when body contains backticks or `$`) or `stdin` (`-p PREFIX` default `F`, `-q`/`--quiet`, `--next`, `--status STATUS`, `-m NOTE`, `-b 'BODY'\|-`, `--depends SPEC`) |
 | `todo --edit <ID>... [opts]` | Update status, title, note, body, or dependencies (`--next`, `--status STATUS`, `-t TITLE`, `-m NOTE`, `-b 'BODY'\|-` repeatable, `--depends SPEC`; a new body keeps existing `- Depends on:` lines it omits, and `--depends ""` clears dependencies) |
 | `todo --append <ID>... [-b 'TEXT'\|-]` | Append text to the body of task(s) `<ID>...` (from repeatable `-b 'TEXT'\|-` or `stdin`) |
 | `todo --rename <OLD> <NEW\|P> \| <OLD>=<NEW\|P>...` | Atomically rename task ID(s) across `TODO*.md` (explicit `<NEW_ID>`, allowing swaps/cycles, or single-letter prefix `A-Z` for next free ID) and rewrite `- Depends on:` references |
@@ -93,10 +93,8 @@ Running `todo` (or `todo <project>`, `todo -w`) renders the Quest-Log:
 | :--- | :--- |
 | `-C DIR` | Run as if `todo` was started in filesystem directory `DIR` relative to current `PWD` (matching `git -C DIR`) |
 | `-p PROJ`, `--project PROJ` | Target `.todo_projects` project name/alias before commands (requires `.todo_projects`; precedence: `-C`/`-p`/`--project` > `TODO_MD_CWD` > `<project>:<ID>` > `cwd`; inside `--add`, `-p PREFIX` sets the task ID prefix) |
-| `-w`, `--workspace` | Operate across all configured `.todo_projects` projects (requires `.todo_projects`) |
 | `--full` | Show full task sections without compacting `NEW`/`HOLD`/`REVIEW` (bare `todo --full` prints the expanded Markdown overview; with `-s`/`--search` prints full matching task cards) |
 | `-c`, `--commit` | Git-commit `TODO*.md` after mutating commands (opt-in; creates a git commit) |
-| `--no-commit` | Accepted as a no-op alias (commits are disabled by default) |
 | `-B`, `--bundle` | Emit a `context-bundle-protocol` v1 stream across any filter (`todo <ID>... -B`, `todo REVIEW -B`, `todo <project> REVIEW -B`, `todo --next -B`, `todo --last -B`, `todo <filter> -B`, `todo --overview -B`; read-only) |
 | `--plain` | Disable bundle mode (`-B` / `--bundle` takes precedence) |
 | `role=ROLE` | Bundle mode explicit role override: emits `Role: ROLE` in the bundle preamble |

@@ -18,7 +18,7 @@ rules are loaded via `.context.bundle`.
 - Progressive disclosure: keep default views compact and scannable while
   letting users drill into full quest details, dependency trees (`-t` / `--tree`),
   and focused execution paths (`-f` / `--focused`, `--full`) on demand.
-- Default view is the Quest-Log: `todo` (also `todo -w` and `todo <project>`)
+- Default view is the Quest-Log: `todo` (and `todo <project>`)
   renders `cmd_chain()` starting with a single-line overall game progress header
   (`<pct>% · ✅ <done>/<total> · <open> open: 🟢 <ready> ready (...) · ⏳ <blocked> blocked · ⏸️ <held> held · 🔎 <review> review`)
   followed by `<pct>% · <done>/<total> · Chain <N> -> <root_ref>: <root_title>:` flat
@@ -28,8 +28,7 @@ rules are loaded via `.context.bundle`.
   period-free row numbers padded to the widest number. The Markdown overview lives
   in `todo --overview` (and bare `todo --full`).
 - Positional filters, contextual focus (`-f` / `--focused`), and `--<cmd>` flags:
-  all action and metadata subcommands require `--` while legacy bare command names
-  exit `2` with a `did you mean '--<cmd>'?` hint. Positional arguments without `--`
+  all action and metadata subcommands require `--`. Positional arguments without `--`
   act as combinable `<project>`, `<ID>` / `<project>:<ID>`, and `<STATUS>` filters;
   bare `todo <ID>...` renders full task cards (`--show`). Without `-f`, views render
   only matching tasks/chains; with `-f` / `--focused`, views render the full scope
@@ -111,8 +110,8 @@ rules are loaded via `.context.bundle`.
   child repositories remain 100% self-contained (never scanning parent or
   sibling directories, discovering enclosing orchestrators, or mutating external
   orchestrator files), while cross-project blockers and stage edges are
-  inspected from the orchestrator repository (`-w`, `-p <project>`, and
-  `<project>:<ID>` require `.todo_projects`). `--ready` ranks tasks by their
+  inspected from the orchestrator repository (`-p <project>`, positional `<project>`,
+  and `<project>:<ID>` require `.todo_projects`). `--ready` ranks tasks by their
   best parent chain index before local chain counts.
 - Validation & execution: `todo --check` detects syntax errors, missing refs,
   and transitive cycles; `DONE` and `REVIEW` unblock while `CANCELED` or

@@ -6,7 +6,6 @@ def cmd_chain(
     include_done: bool = False,
     ready: bool = False,
     prefix: str | None = None,
-    workspace: bool = False,
     explicit_dir: str | None = None,
     targets: list[tuple[Path, str]] | None = None,
     tree: bool = False,
@@ -18,20 +17,14 @@ def cmd_chain(
     focused: bool = False,
 ) -> int:
     b_res = base_dir.resolve()
-    if workspace:
-        require_todo_projects_config(b_res, "workspace mode (-w/--workspace)", explicit_dir=explicit_dir)
     proj_filter_set = {p.resolve() for p in project_filters} if project_filters else None
     search_pat = compile_search_pattern(search) if search is not None else None
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_res = ws_root.resolve()
-    is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
-    if workspace:
-        if not resolve_workspace_chain_projects(b_res, ws_root):
-            sys.stdout.write(f"No todo_md projects found under {ws_root}\n")
-            return 0
-    elif is_orch:
+    is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    if is_orch:
         if not read_configured_todo_projects(b_res, ws_root, include_env=True) and not (b_res / "TODO.md").is_file():
-            sys.stdout.write(f"No todo_md projects found under {ws_root}\n")
+            sys.stdout.write(f"No todo projects found under {ws_root}\n")
             return 0
     elif not (b_res / "TODO.md").is_file():
         sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
@@ -39,7 +32,6 @@ def cmd_chain(
 
     dag = build_execution_chain_dag(
         base_dir,
-        workspace=workspace,
         explicit_dir=explicit_dir,
         include_done=include_done,
     )
@@ -79,7 +71,7 @@ def cmd_chain(
     )
     scope_review_tasks: list[dict[str, object]] = dag.get("scope_review_tasks", [])  # type: ignore[assignment]
     if not has_open_in_scope and not has_arch_in_scope and not scope_review_tasks:
-        scope_msg = "across workspace projects" if (workspace or is_orch) else "in TODO.md"
+        scope_msg = "across workspace projects" if is_orch else "in TODO.md"
         sys.stdout.write(f"No open tasks {scope_msg}\n")
         return 0
 
@@ -208,7 +200,7 @@ def cmd_chain(
             return (False, False)
         if proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
             return (True, False)
-        if (workspace or is_orch) and u[0].resolve() != b_res:
+        if is_orch and u[0].resolve() != b_res:
             return (True, False)
         return (False, True)
 

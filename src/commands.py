@@ -17,10 +17,10 @@ def _default_todo_header(base_dir: Path) -> str:
 def _default_archive_header(base_dir: Path) -> str:
     return ""
 
-def _commit_enabled(commit: bool, no_commit: bool) -> bool:
+def _commit_enabled(commit: bool) -> bool:
     env_commit = os.environ.get("TODO_MD_COMMIT", "").strip().lower() in ("1", "true", "yes")
     env_no_commit = os.environ.get("TODO_MD_NO_COMMIT", "").strip().lower() in ("1", "true", "yes")
-    return (commit or env_commit) and not no_commit and not env_no_commit
+    return (commit or env_commit) and not env_no_commit
 
 def _has_git_dir_in_ancestors(base_dir: Path) -> bool:
     if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
@@ -46,7 +46,7 @@ def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
         check=False,
     )
 
-def _sync_upstream(base_dir: Path, commit: bool = False, no_commit: bool = False) -> None:
+def _sync_upstream(base_dir: Path) -> None:
     if os.environ.get("TODO_MD_NO_GIT_PULL", "").strip().lower() in ("1", "true", "yes"):
         return
     if not _has_git_dir_in_ancestors(base_dir):
@@ -155,7 +155,6 @@ def _finalize_mutation(
     base_dir: Path,
     commit_msg: str,
     commit: bool = False,
-    no_commit: bool = False,
     promote_id: str | None = None,
     quiet: bool = False,
 ) -> int:
@@ -165,7 +164,7 @@ def _finalize_mutation(
         for e in errors:
             sys.stderr.write(f"ERROR: {e}\n")
         return 1
-    if _commit_enabled(commit, no_commit):
+    if _commit_enabled(commit):
         _git_commit_todo(base_dir, commit_msg, quiet=quiet)
     return 0
 
@@ -174,7 +173,6 @@ def cmd_init(
     argv: list[str] | None = None,
     force: bool = False,
     commit: bool = False,
-    no_commit: bool = False,
 ) -> int:
     prog = prog_name()
     pos: list[str] = []
@@ -183,13 +181,11 @@ def cmd_init(
             force = True
         elif a in ("--commit", "-c"):
             commit = True
-        elif a == "--no-commit":
-            no_commit = True
         elif a.startswith("-"):
             raise SystemExit(f"{prog}: unknown option for --init: {a}")
         else:
             pos.append(a)
-    _sync_upstream(base_dir, commit, no_commit)
+    _sync_upstream(base_dir)
     idea_text = " ".join(pos).strip() if pos else (_read_stdin_if_piped() or "").strip()
     todo_content = ""
     if idea_text:
@@ -209,7 +205,7 @@ def cmd_init(
         sys.stdout.write(f"{prog}: TODO*.md files already exist in {base_dir} (use --force to overwrite)\n")
         return 0
     sys.stdout.write(f"{prog}: initialized {', '.join(created)} in {base_dir}\n")
-    return _finalize_mutation(base_dir, f"Initialize {' and '.join(created)}", commit=commit, no_commit=no_commit)
+    return _finalize_mutation(base_dir, f"Initialize {' and '.join(created)}", commit=commit)
 
 def _extract_and_remove_task(text: str, target_id: str) -> tuple[dict[str, object] | None, str]:
     lines = text.splitlines()
@@ -315,7 +311,6 @@ def cmd_transition(
     reopen: bool = False,
     require_archived: bool = False,
     commit: bool = False,
-    no_commit: bool = False,
     sync: bool = True,
     context_dir: Path | None = None,
     explicit_dir: str | None = None,
@@ -324,7 +319,7 @@ def cmd_transition(
     if new_status and new_status not in VALID_STATUSES:
         raise SystemExit(f"{prog_name()}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
     if sync:
-        _sync_upstream(base_dir, commit, no_commit)
+        _sync_upstream(base_dir)
     source_file: str | None = None
     found: dict[str, object] | None = None
     updated_source_text = ""
@@ -426,7 +421,7 @@ def cmd_transition(
                     break
         src_path.write_text("\n".join(orig_lines) + "\n", encoding="utf-8")
         sys.stdout.write(f"{prog_name()}: updated {target} -> [{final_status}] in {source_file}\n")
-        rc = _finalize_mutation(base_dir, commit_msg, commit=commit, no_commit=no_commit)
+        rc = _finalize_mutation(base_dir, commit_msg, commit=commit)
         if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
             unblocked = find_newly_unblocked_tasks(
                 base_dir,
@@ -460,7 +455,6 @@ def cmd_transition(
         base_dir,
         commit_msg,
         commit=commit,
-        no_commit=no_commit,
         promote_id=(target if promote_top and dest_file == "TODO.md" else None),
     )
     if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
@@ -483,7 +477,6 @@ def cmd_transition_batch(
     reopen: bool = False,
     require_archived: bool = False,
     commit: bool = False,
-    no_commit: bool = False,
     base_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> int:
@@ -494,7 +487,7 @@ def cmd_transition_batch(
         resolved_dir = tdir.resolve()
         if resolved_dir not in seen_dirs:
             seen_dirs.add(resolved_dir)
-            _sync_upstream(tdir, commit, no_commit)
+            _sync_upstream(tdir)
     for tdir, tid in targets:
         rc = cmd_transition(
             tdir,
@@ -506,7 +499,6 @@ def cmd_transition_batch(
             reopen=reopen,
             require_archived=require_archived,
             commit=commit,
-            no_commit=no_commit,
             sync=False,
             context_dir=base_dir,
             explicit_dir=explicit_dir,
@@ -542,7 +534,6 @@ def cmd_done_batch(
     note: str | None = None,
     force_archive: bool = False,
     commit: bool = False,
-    no_commit: bool = False,
     base_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> int:
@@ -551,7 +542,7 @@ def cmd_done_batch(
         resolved_dir = tdir.resolve()
         if resolved_dir not in seen_dirs:
             seen_dirs.add(resolved_dir)
-            _sync_upstream(tdir, commit, no_commit)
+            _sync_upstream(tdir)
     for tdir, tid in targets:
         new_st, dest_f = _resolve_done_target_status(tdir, tid, force_archive=force_archive)
         rc = cmd_transition(
@@ -561,7 +552,6 @@ def cmd_done_batch(
             dest_file=dest_f,
             note=note,
             commit=commit,
-            no_commit=no_commit,
             sync=False,
             context_dir=base_dir,
             explicit_dir=explicit_dir,
@@ -574,7 +564,6 @@ def cmd_reopen(
     base_dir: Path,
     argv: list[str],
     commit: bool = False,
-    no_commit: bool = False,
     explicit_dir: str | None = None,
 ) -> int:
     prog = prog_name()
@@ -586,9 +575,6 @@ def cmd_reopen(
         a = argv[i]
         if a in ("--commit", "-c"):
             commit = True
-            i += 1
-        elif a == "--no-commit":
-            no_commit = True
             i += 1
         elif a in ("--status", "-s"):
             if i + 1 >= len(argv):
@@ -626,7 +612,6 @@ def cmd_reopen(
         reopen=True,
         require_archived=True,
         commit=commit,
-        no_commit=no_commit,
         base_dir=base_dir,
         explicit_dir=explicit_dir,
     )
@@ -755,7 +740,6 @@ def cmd_add(
     base_dir: Path,
     argv: list[str],
     commit: bool = False,
-    no_commit: bool = False,
     explicit_dir: str | None = None,
 ) -> int:
     prog = prog_name()
@@ -773,13 +757,10 @@ def cmd_add(
         if a in ("--commit", "-c"):
             commit = True
             i += 1
-        elif a == "--no-commit":
-            no_commit = True
-            i += 1
-        elif a in ("-q", "--quiet", "--id-only"):
+        elif a in ("-q", "--quiet"):
             quiet = True
             i += 1
-        elif a in ("--next", "-n", "--top"):
+        elif a == "--next":
             status = "NEXT"
             prepend = True
             i += 1
@@ -848,7 +829,7 @@ def cmd_add(
                 base_dir = ext_dir
                 pos = pos[1:]
 
-    _sync_upstream(base_dir, commit, no_commit)
+    _sync_upstream(base_dir)
     if len(pos) == 1:
         tid = next_free_id(base_dir, prefix or DEFAULT_TASK_PREFIX)
         title = pos[0].strip()
@@ -898,7 +879,6 @@ def cmd_add(
         base_dir,
         f"Add task {tid}: {base_title}",
         commit=commit,
-        no_commit=no_commit,
         promote_id=(tid if prepend else None),
         quiet=quiet,
     )
@@ -907,7 +887,6 @@ def cmd_edit(
     base_dir: Path,
     argv: list[str],
     commit: bool = False,
-    no_commit: bool = False,
     explicit_dir: str | None = None,
 ) -> int:
     prog = prog_name()
@@ -925,10 +904,7 @@ def cmd_edit(
         if a in ("--commit", "-c"):
             commit = True
             i += 1
-        elif a == "--no-commit":
-            no_commit = True
-            i += 1
-        elif a in ("--next", "-n", "--top"):
+        elif a == "--next":
             new_status = "NEXT"
             promote_top = True
             i += 1
@@ -998,7 +974,7 @@ def cmd_edit(
         res_dir = tdir.resolve()
         if res_dir not in seen_dirs:
             seen_dirs.add(res_dir)
-            _sync_upstream(tdir, commit, no_commit)
+            _sync_upstream(tdir)
     for tdir, resolved_id in targets:
         rc = _edit_single_task(
             tdir,
@@ -1011,7 +987,6 @@ def cmd_edit(
             new_status=new_status,
             promote_top=promote_top,
             commit=commit,
-            no_commit=no_commit,
         )
         if rc != 0:
             return rc
@@ -1026,7 +1001,6 @@ def _edit_single_task(
     body: str | None,
     depends_clauses: list[str] | None,
     commit: bool,
-    no_commit: bool,
     new_status: str | None = None,
     promote_top: bool = False,
 ) -> int:
@@ -1098,7 +1072,6 @@ def _edit_single_task(
             base_dir,
             f"Update task {tid}: {final_title}",
             commit=commit,
-            no_commit=no_commit,
             promote_id=(tid if promote_top and fname == "TODO.md" else None),
         )
 
@@ -1109,7 +1082,6 @@ def cmd_append(
     base_dir: Path,
     argv: list[str],
     commit: bool = False,
-    no_commit: bool = False,
     explicit_dir: str | None = None,
 ) -> int:
     prog = prog_name()
@@ -1120,9 +1092,6 @@ def cmd_append(
         a = argv[i]
         if a in ("--commit", "-c"):
             commit = True
-            i += 1
-        elif a == "--no-commit":
-            no_commit = True
             i += 1
         elif a in ("-b", "--body", "-m", "--note"):
             if i + 1 >= len(argv):
@@ -1147,9 +1116,9 @@ def cmd_append(
         res_dir = tdir.resolve()
         if res_dir not in seen_dirs:
             seen_dirs.add(res_dir)
-            _sync_upstream(tdir, commit, no_commit)
+            _sync_upstream(tdir)
     for tdir, resolved_id in targets:
-        rc = _append_single_task(tdir, resolved_id.strip().upper(), body.strip(), commit=commit, no_commit=no_commit)
+        rc = _append_single_task(tdir, resolved_id.strip().upper(), body.strip(), commit=commit)
         if rc != 0:
             return rc
     return 0
@@ -1159,7 +1128,6 @@ def _append_single_task(
     target: str,
     body_text: str,
     commit: bool,
-    no_commit: bool,
 ) -> int:
     prog = prog_name()
     for fname in TASK_FILES:
@@ -1198,7 +1166,7 @@ def _append_single_task(
         p.write_text(new_text, encoding="utf-8")
         sys.stdout.write(f"{prog}: appended to {target} in {fname}\n")
         base_title, _ = _strip_heading_note(matched_title)
-        return _finalize_mutation(base_dir, f"Append to task {target}: {base_title}", commit=commit, no_commit=no_commit)
+        return _finalize_mutation(base_dir, f"Append to task {target}: {base_title}", commit=commit)
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
     return 1
@@ -1324,7 +1292,6 @@ def cmd_rename(
     base_dir: Path,
     argv: list[str],
     commit: bool = False,
-    no_commit: bool = False,
     explicit_dir: str | None = None,
 ) -> int:
     prog = prog_name()
@@ -1332,8 +1299,6 @@ def cmd_rename(
     for a in argv:
         if a in ("--commit", "-c"):
             commit = True
-        elif a == "--no-commit":
-            no_commit = True
         elif a.startswith("-"):
             raise SystemExit(f"{prog}: unknown option for --rename: {a}")
         else:
@@ -1360,7 +1325,7 @@ def cmd_rename(
         dir_map[res_dir].append((old_up, target_up))
 
     for tdir, _ in by_dir:
-        _sync_upstream(tdir, commit, no_commit)
+        _sync_upstream(tdir)
 
     resolved_batches: list[tuple[Path, list[tuple[str, str]], dict[str, str]]] = []
     for tdir, pairs in by_dir:
@@ -1409,7 +1374,7 @@ def cmd_rename(
         for old_id, new_id in final_pairs:
             sys.stdout.write(f"{prog}: renamed {old_id} -> {new_id}\n")
         summary = ", ".join(f"{o} -> {n}" for o, n in final_pairs)
-        rc = _finalize_mutation(tdir, f"Rename task(s): {summary}", commit=commit, no_commit=no_commit)
+        rc = _finalize_mutation(tdir, f"Rename task(s): {summary}", commit=commit)
         if rc != 0:
             return rc
     return 0

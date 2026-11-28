@@ -1,20 +1,3 @@
-# 🎯 [NEXT] F90: Remove legacy shims, hidden CLI aliases, and -w/--workspace flag
-
-- Depends on: F88 -> B15
-- Bump: `MINOR`
-- Remove post-ADR-0004 legacy `todo_md` migration code, transitional CLI shims, hidden flag aliases, and `-w` / `--workspace` across `src/`, `install.sh`, `agents/todo.md`, `README.md`, `AGENTS.md`, and `tests/` (retaining canonical `TODO_MD_*` environment variables):
-  - `src/header.py`, `src/cli.py`, & `install.sh`: remove `LEGACY_REPO_MARKER = "todo_md-repo: vitalio/todo_md"`, `_remove_legacy_binary()`, `self_file.name == "todo_md"` target redirection in `cmd_update()`, and `todo_md` legacy binary lookup/removal in `cmd_uninstall()` and `install.sh` (updating the `mktemp` prefix in `install.sh` to `todo_install.XXXXXX`).
-  - `src/cli.py`, `src/commands.py`, `src/parser.py`, & `src/header.py` — remove transitional CLI shims and hidden flag aliases:
-    - Remove `LEGACY_BARE_COMMANDS`, `REMOVED_FLAGS`, `SYNTHETIC_STATUS_HINTS`, and bare `help` / `version` handling in `_dispatch()` and `_parse_quest_log_args()` so positional status keywords `next`, `done`, and `canceled` work case-insensitively (`todo next`, `todo done`, `todo canceled`) just like `wip`, `new`, `hold`, `review`, and `question`.
-    - Remove legacy `--filter`, `--filter=<val>`, `--focused=<val>`, `--focus=<val>`, `--with-hold`, `--id-only`, `--top`, `-n` (inside `--add`/`--edit` where `--next` is canonical), short `-a` (keeping explicit `--archive`), and `--no-commit` (`HELP_GLOBAL_OPTIONS` and `_dispatch()`).
-    - Remove the deprecated `TODO_PLAN.md` file check in `validate_all()` (`src/parser.py`).
-  - Remove `-w` / `--workspace` and make configured `.todo_projects` multi-project scope automatic across all commands (`src/cli.py`, `src/dag.py`, `src/render.py`, `src/render_chain.py`, `src/header.py`):
-    - Drop `-w` and `--workspace` from CLI parsing and `--help`.
-    - When `has_todo_projects_config(base_dir, explicit_dir=explicit_dir)` is true and no single-project filter (`todo <project>`, `-p <project>`, `-C <dir>`) is active, run `--list` (`-l`), `--overview` (`--full`), `--check`, `--last-id` / `--last`, `--next-id` / `--next`, `--done REVIEW`, and Quest-Log views across all configured `.todo_projects` projects by default.
-  - `src/render.py` & `src/render_chain.py`: replace `"No todo_md projects found under ..."` with `"No todo projects found under ..."`.
-  - `agents/todo.md`, `README.md`, `AGENTS.md`, & `tests/`: remove `-w` / `--workspace`, `--no-commit`, `--id-only`, and legacy binary/command cutover tests, add case-insensitive `todo next` / `todo done` / `todo canceled` filter tests, and clean up stale `todo_md` / `run_block` fixture directory names across `tests/test_*.py`.
-- Rebuild `./todo` via `python3 build.py` and verify `python3 -m unittest` passes.
-
 # 🎯 [NEXT] F93: Implement repo-exclusive parallel execution lanes and critical-path metrics in Quest-Log
 
 - Depends on: D6
@@ -80,3 +63,20 @@
   - Support `--json` in `--show` / bare `todo <ID>...`, `--next`, and `--last` (`_show_tasks()`, `cmd_show()` in `src/cli.py`, `src/render.py`) returning a single task JSON object for one `<ID>`, `--next`, or `--last`, or a JSON array of task objects when multiple `<ID>...` are requested.
   - Support `--json` in `--ids` (`cmd_ids()`: `{"highest_ids": ..., "next_free": ...}`), `--projects` (`cmd_projects()`: array of `{"project": ..., "path": ..., "open": ..., "archived": ...}`), and Quest-Log `cmd_chain()` (`src/render_chain.py`, returning structured `chains`, `standalone`, `next_actionable`, or ready task lists).
 - Keep `--help` (`src/header.py`), `agents/todo.md`, and `README.md` in sync, and add unit tests in `tests/test_cli.py` and `tests/test_commands.py`.
+
+# 🔎 [REVIEW] F90: Remove legacy shims, hidden CLI aliases, and -w/--workspace flag
+
+- Depends on: F88 -> B15
+- Bump: `MINOR`
+- Remove post-ADR-0004 legacy `todo_md` migration code, transitional CLI shims, hidden flag aliases, and `-w` / `--workspace` across `src/`, `install.sh`, `agents/todo.md`, `README.md`, `AGENTS.md`, and `tests/` (retaining canonical `TODO_MD_*` environment variables):
+  - `src/header.py`, `src/cli.py`, & `install.sh`: remove `LEGACY_REPO_MARKER = "todo_md-repo: vitalio/todo_md"`, `_remove_legacy_binary()`, `self_file.name == "todo_md"` target redirection in `cmd_update()`, and `todo_md` legacy binary lookup/removal in `cmd_uninstall()` and `install.sh` (updating the `mktemp` prefix in `install.sh` to `todo_install.XXXXXX`).
+  - `src/cli.py`, `src/commands.py`, `src/parser.py`, & `src/header.py` — remove transitional CLI shims and hidden flag aliases:
+    - Remove `LEGACY_BARE_COMMANDS`, `REMOVED_FLAGS`, `SYNTHETIC_STATUS_HINTS`, and bare `help` / `version` handling in `_dispatch()` and `_parse_quest_log_args()` so positional status keywords `next`, `done`, and `canceled` work case-insensitively (`todo next`, `todo done`, `todo canceled`) just like `wip`, `new`, `hold`, `review`, and `question`.
+    - Remove legacy `--filter`, `--filter=<val>`, `--focused=<val>`, `--focus=<val>`, `--with-hold`, `--id-only`, `--top`, `-n` (inside `--add`/`--edit` where `--next` is canonical), short `-a` (keeping explicit `--archive`), and `--no-commit` (`HELP_GLOBAL_OPTIONS` and `_dispatch()`).
+    - Remove the deprecated `TODO_PLAN.md` file check in `validate_all()` (`src/parser.py`).
+  - Remove `-w` / `--workspace` and make configured `.todo_projects` multi-project scope automatic across all commands (`src/cli.py`, `src/dag.py`, `src/render.py`, `src/render_chain.py`, `src/header.py`):
+    - Drop `-w` and `--workspace` from CLI parsing and `--help`.
+    - When `has_todo_projects_config(base_dir, explicit_dir=explicit_dir)` is true and no single-project filter (`todo <project>`, `-p <project>`, `-C <dir>`) is active, run `--list` (`-l`), `--overview` (`--full`), `--check`, `--last-id` / `--last`, `--next-id` / `--next`, `--done REVIEW`, and Quest-Log views across all configured `.todo_projects` projects by default.
+  - `src/render.py` & `src/render_chain.py`: replace `"No todo_md projects found under ..."` with `"No todo projects found under ..."`.
+  - `agents/todo.md`, `README.md`, `AGENTS.md`, & `tests/`: remove `-w` / `--workspace`, `--no-commit`, `--id-only`, and legacy binary/command cutover tests, add case-insensitive `todo next` / `todo done` / `todo canceled` filter tests, and clean up stale `todo_md` / `run_block` fixture directory names across `tests/test_*.py`.
+- Rebuild `./todo` via `python3 build.py` and verify `python3 -m unittest` passes.

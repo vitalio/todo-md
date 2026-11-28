@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for todo_md task lifecycle subcommands."""
+"""Tests for todo task lifecycle subcommands."""
 
 import os
 import pty
@@ -86,8 +86,8 @@ class TestCommands(TodoMdTestCase):
         self.assertEqual(r_pfx.returncode, 0, r_pfx.stderr)
         self.assertIn("added B1", r_pfx.stdout)
 
-        # -q / --quiet / --id-only prints only <ID>\n to stdout
-        for qflag, expected_id in (("-q", "F3"), ("--quiet", "F4"), ("--id-only", "B2")):
+        # -q / --quiet prints only <ID>\n to stdout
+        for qflag, expected_id in (("-q", "F3"), ("--quiet", "F4")):
             with self.subTest(qflag=qflag):
                 args = [str(SCRIPT), "--add", qflag]
                 if expected_id.startswith("B"):
@@ -136,7 +136,7 @@ class TestCommands(TodoMdTestCase):
         self._run_subprocess(["git", "config", "user.name", "Test User"], check=True)
         self._run_subprocess(["git", "config", "user.email", "test@example.com"], check=True)
 
-        # Create a staged non-TODO file to verify todo_md --commit commits ONLY TODO*.md
+        # Create a staged non-TODO file to verify todo --commit commits ONLY TODO*.md
         other_file = self.tmp / "unrelated.txt"
         other_file.write_text("unrelated staged work\n", encoding="utf-8")
         self._run_subprocess(["git", "add", "unrelated.txt"], check=True)
@@ -149,18 +149,16 @@ class TestCommands(TodoMdTestCase):
         r_add1 = self._run_subprocess([str(SCRIPT), "--add", "Task A", "-c"], check=True)
         self.assertIn("committed TODO.md, TODO_ARCHIVE.md", r_add1.stdout)
 
-        # Verify unrelated.txt is still staged and was NOT included in the todo_md commit
+        # Verify unrelated.txt is still staged and was NOT included in the todo commit
         r_show = self._run_subprocess(["git", "show", "--name-only", "--pretty=format:", "HEAD"], check=True)
         committed_files = r_show.stdout.strip().splitlines()
         self.assertEqual(committed_files, ["TODO.md", "TODO_ARCHIVE.md"])
         r_st = self._run_subprocess(["git", "status", "--porcelain"], check=True)
         self.assertIn("A  unrelated.txt", r_st.stdout)
 
-        # Default add without --commit does not commit; --no-commit is accepted as a no-op alias
+        # Default add without --commit does not commit
         r_add2 = self._run_subprocess([str(SCRIPT), "--add", "Task B"], check=True)
         self.assertNotIn("committed", r_add2.stdout)
-        r_add3 = self._run_subprocess([str(SCRIPT), "--add", "Task C", "--no-commit"], check=True)
-        self.assertNotIn("committed", r_add3.stdout)
 
         # Done with --commit moves task to TODO_ARCHIVE.md and commits both files
         r_done = self._run_subprocess([str(SCRIPT), "--done", "--archive", "F2", "-m", "1234567", "--commit"], check=True)
@@ -448,7 +446,7 @@ class TestCommands(TodoMdTestCase):
         shutil.copy2(self.tmp / "TODO_ARCHIVE.md", ws_proj / "TODO_ARCHIVE.md")
         (ws_dir / ".todo_projects").write_text("proj\n", encoding="utf-8")
         r_ws_act = self._run(
-            [str(SCRIPT), "--list", "-w"],
+            [str(SCRIPT), "--list"],
             cwd=str(ws_dir),
             env={**os.environ, "TODO_MD_WORKSPACE": str(ws_dir)},
             check=True,
@@ -685,25 +683,7 @@ class TestCommands(TodoMdTestCase):
         r_none = self._run([str(SCRIPT), "--list", "--prefix", "Z"], cwd=str(proj_a), check=True)
         self.assertIn("No matching tasks (active, prefix=Z)", r_none.stdout)
 
-        (proj_a / ".todo_projects.local").write_text("proj_a\nproj_b\n", encoding="utf-8")
-        r_ws_l = self._run([str(SCRIPT), "-w", "--list", "--prefix=L"], cwd=str(proj_a), check=True)
-        self.assertIn("proj_a:L1", r_ws_l.stdout)
-        self.assertIn("proj_b:L1", r_ws_l.stdout)
-        self.assertNotIn("proj_a:F1", r_ws_l.stdout)
-        self.assertNotIn("proj_b:F1", r_ws_l.stdout)
-
-        r_ws_lim = self._run(
-            [str(SCRIPT), "--list", "-w", "--status", "NEXT", "--limit", "1"],
-            cwd=str(proj_a),
-            check=True,
-        )
-        self.assertEqual(len(r_ws_lim.stdout.strip().splitlines()), 1)
-        self.assertIn("🎯 NEXT", r_ws_lim.stdout)
-
-        r_ws_none = self._run([str(SCRIPT), "--list", "-w", "--prefix", "Z"], cwd=str(proj_a), check=True)
-        self.assertIn("No matching tasks (active, prefix=Z)", r_ws_none.stdout)
-
-        # list -s / --search (ID, <project>:<ID>, title, body), -H / --highlight, and -l N
+        # list -s / --search (ID, <project>:<ID>, title, body), -f / --focused, and -n N
         r_s_body = self._run([str(SCRIPT), "--list", "-s", "law body"], cwd=str(proj_a), check=True)
         self.assertIn("L1", r_s_body.stdout)
         self.assertNotIn("F1", r_s_body.stdout)
@@ -732,12 +712,30 @@ class TestCommands(TodoMdTestCase):
         r_s_none = self._run([str(SCRIPT), "--list", "--prefix", "D", "-s", "no-such-needle"], cwd=str(proj_a), check=True)
         self.assertIn("No matching tasks (active, prefix=D, search='no-such-needle')", r_s_none.stdout)
 
-        r_ws_s = self._run([str(SCRIPT), "-w", "--list", "-s", "proj_b:L1"], cwd=str(proj_a), check=True)
+        (proj_a / ".todo_projects.local").write_text("proj_a\nproj_b\n", encoding="utf-8")
+        r_ws_l = self._run([str(SCRIPT), "--list", "--prefix=L"], cwd=str(proj_a), check=True)
+        self.assertIn("proj_a:L1", r_ws_l.stdout)
+        self.assertIn("proj_b:L1", r_ws_l.stdout)
+        self.assertNotIn("proj_a:F1", r_ws_l.stdout)
+        self.assertNotIn("proj_b:F1", r_ws_l.stdout)
+
+        r_ws_lim = self._run(
+            [str(SCRIPT), "--list", "--status", "NEXT", "--limit", "1"],
+            cwd=str(proj_a),
+            check=True,
+        )
+        self.assertEqual(len(r_ws_lim.stdout.strip().splitlines()), 1)
+        self.assertIn("🎯 NEXT", r_ws_lim.stdout)
+
+        r_ws_none = self._run([str(SCRIPT), "--list", "--prefix", "Z"], cwd=str(proj_a), check=True)
+        self.assertIn("No matching tasks (active, prefix=Z)", r_ws_none.stdout)
+
+        r_ws_s = self._run([str(SCRIPT), "--list", "-s", "proj_b:L1"], cwd=str(proj_a), check=True)
         self.assertIn("proj_b:L1", r_ws_s.stdout)
         self.assertNotIn("proj_a:L1", r_ws_s.stdout)
 
         r_ws_s_hl = self._run(
-            [str(SCRIPT), "-w", "--list", "--search", "Other rule", "-f"],
+            [str(SCRIPT), "--list", "--search", "Other rule", "-f"],
             cwd=str(proj_a),
             env=color_env,
             check=True,
@@ -752,7 +750,7 @@ class TestCommands(TodoMdTestCase):
             msg=r_ws_s_hl.stdout,
         )
 
-        r_ws_s_none = self._run([str(SCRIPT), "-w", "--list", "-s", "missing-ws-query"], cwd=str(proj_a), check=True)
+        r_ws_s_none = self._run([str(SCRIPT), "--list", "-s", "missing-ws-query"], cwd=str(proj_a), check=True)
         self.assertIn("No matching tasks (active, search='missing-ws-query') across workspace", r_ws_s_none.stdout)
 
         for bad_args, exp_err in (
@@ -911,9 +909,9 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("# 🎯 [NEXT] F1: First new", todo_txt)
         self.assertLess(todo_txt.index("F1:"), todo_txt.index("F2:"))
 
-        # Short -n alias combined with title/note/body updates promotes above F1
+        # --next combined with title/note/body updates promotes above F1
         self._run(
-            [str(SCRIPT), "--edit", "F3", "-n", "-t", "Second promoted", "-m", "top next", "-b", "Updated body 3."],
+            [str(SCRIPT), "--edit", "F3", "--next", "-t", "Second promoted", "-m", "top next", "-b", "Updated body 3."],
             check=True,
         )
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
