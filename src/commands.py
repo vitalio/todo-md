@@ -812,8 +812,26 @@ def cmd_add(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             depends_raw.append(argv[i + 1])
             i += 2
+        elif a in ("-t", "--title"):
+            if i + 1 >= len(argv):
+                raise SystemExit(f"{prog}: {a} requires an argument")
+            pos.append(argv[i + 1])
+            i += 2
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for --add: {a}")
+            can_be_dash_title = (
+                (len(pos) == 1 and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())))
+                or (
+                    len(pos) == 2
+                    and not re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())
+                    and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[1].strip()))
+                )
+                or (len(pos) == 0 and (i + 1 >= len(argv) or argv[i + 1] in ADD_KNOWN_OPTIONS))
+            )
+            if can_be_dash_title:
+                pos.append(a)
+                i += 1
+            else:
+                raise SystemExit(f"{prog}: unknown option for --add: {a}")
         else:
             pos.append(a)
             i += 1

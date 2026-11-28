@@ -803,6 +803,25 @@ class TestCli(TodoMdTestCase):
         self._run([str(SCRIPT), "--done", "F1", "-m", "--done"], cwd=str(proj), check=True)
         self.assertIn("# 🔎 [REVIEW] F1: Flag tokens in body — *--done*", (proj / "TODO.md").read_text(encoding="utf-8"))
 
+        # `-t <TITLE>` placed before `--edit` when <TITLE> is "--add"
+        self.assertEqual(
+            self.todo_md_mod._classify_cli_tokens(["-t", "--add", "--edit", "F1"]),
+            [("-t", False), ("--add", True), ("--edit", False), ("F1", False)],
+        )
+        self._run([str(SCRIPT), "-t", "--add", "--edit", "F1"], cwd=str(proj), check=True)
+        self.assertIn("F1: --add — *--done*", (proj / "TODO.md").read_text(encoding="utf-8"))
+
+        # Positional <TITLE> in `--add` starting with '-' (e.g. `todo --add F "-B"`, `todo --add F "--full"`, `todo --add F "--check"`, `todo --add "-B"`)
+        for idx_t, dash_title in enumerate(("-B", "--full", "--check", "-h", "-H"), start=2):
+            with self.subTest(dash_title=dash_title):
+                r_dt = self._run([str(SCRIPT), "--add", "F", dash_title], cwd=str(proj), check=True)
+                self.assertIn(f"added F{idx_t}", r_dt.stdout)
+                self.assertNotIn("Bundle-Protocol:", r_dt.stdout)
+                self.assertIn(f"# ⚪ [NEW] F{idx_t}: {dash_title}", (proj / "TODO.md").read_text(encoding="utf-8"))
+        r_single_dash = self._run([str(SCRIPT), "--add", "-B"], cwd=str(proj), check=True)
+        self.assertIn("added F7", r_single_dash.stdout)
+        self.assertIn("# ⚪ [NEW] F7: -B", (proj / "TODO.md").read_text(encoding="utf-8"))
+
     def test_project_alias_search_parity_across_card_bundle_last_list_and_overview(self):
         ws = self.tmp / "ws_alias_search"
         orch = ws / "orch"

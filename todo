@@ -22,7 +22,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-VERSION = "0.54.1"
+VERSION = "0.54.2"
 REPO_MARKER = "todo-md-repo: vitalio/todo-md"
 LEGACY_REPO_MARKER = "todo_md-repo: vitalio/todo_md"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/todo-md/main/todo"
@@ -7036,8 +7036,26 @@ def cmd_add(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             depends_raw.append(argv[i + 1])
             i += 2
+        elif a in ("-t", "--title"):
+            if i + 1 >= len(argv):
+                raise SystemExit(f"{prog}: {a} requires an argument")
+            pos.append(argv[i + 1])
+            i += 2
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for --add: {a}")
+            can_be_dash_title = (
+                (len(pos) == 1 and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())))
+                or (
+                    len(pos) == 2
+                    and not re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())
+                    and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[1].strip()))
+                )
+                or (len(pos) == 0 and (i + 1 >= len(argv) or argv[i + 1] in ADD_KNOWN_OPTIONS))
+            )
+            if can_be_dash_title:
+                pos.append(a)
+                i += 1
+            else:
+                raise SystemExit(f"{prog}: unknown option for --add: {a}")
         else:
             pos.append(a)
             i += 1
@@ -9015,36 +9033,83 @@ STATUS_MODIFIER_FLAGS = frozenset({
     "--no-commit",
 })
 
+ADD_KNOWN_OPTIONS = frozenset({
+    "-c",
+    "--commit",
+    "--no-commit",
+    "-q",
+    "--quiet",
+    "--id-only",
+    "--next",
+    "-n",
+    "--top",
+    "-p",
+    "--prefix",
+    "--status",
+    "-s",
+    "-m",
+    "--note",
+    "--reason",
+    "-b",
+    "--body",
+    "--depends",
+    "-d",
+    "-t",
+    "--title",
+})
+
 
 def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
-    has_add = False
+    # 1. Detect --edit first across tokens not consumed by unconditional value options
+    #    so `-t <TITLE>` before `--edit` (e.g. `todo -t "--add" --edit F1`) is recognized.
     has_edit = False
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ALWAYS_VALUE_OPTIONS or (a == "-t" and has_edit):
+        if a in ALWAYS_VALUE_OPTIONS:
             i += 2
             continue
-        if a == "--status" and (
-            has_add
-            or has_edit
-            or (i + 1 < len(args) and args[i + 1] not in STATUS_MODIFIER_FLAGS)
-        ):
+        if a == "--status" and (i + 1 < len(args) and args[i + 1] not in STATUS_MODIFIER_FLAGS):
             i += 2
             continue
-        if a == "--add" and not has_edit:
-            has_add = True
-        elif a == "--edit" and not has_add:
+        if a == "--edit":
             has_edit = True
+            break
         i += 1
 
+    # 2. Detect --add when --edit is not the command (skipping `-t <val>` if has_edit).
+    has_add = False
+    if not has_edit:
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a in ALWAYS_VALUE_OPTIONS:
+                i += 2
+                continue
+            if a == "--status" and (i + 1 < len(args) and args[i + 1] not in STATUS_MODIFIER_FLAGS):
+                i += 2
+                continue
+            if a == "--add":
+                has_add = True
+                break
+            i += 1
+
     tokens: list[tuple[str, bool]] = []
+    seen_add_flag = False
+    add_seen_prefix = False
+    add_has_title = False
     i = 0
     while i < len(args):
         a = args[i]
+        if has_add and not seen_add_flag and a == "--add":
+            seen_add_flag = True
+            tokens.append((a, False))
+            i += 1
+            continue
+
         takes_val = (
             a in ALWAYS_VALUE_OPTIONS
-            or (a == "-t" and has_edit)
+            or (a == "-t" and (has_edit or has_add))
             or (a == "-n" and not (has_add or has_edit))
             or (
                 a == "--status"
@@ -9055,12 +9120,42 @@ def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
                 )
             )
         )
+        if takes_val:
+            tokens.append((a, False))
+            if a in ("-t", "--title") and has_add:
+                add_has_title = True
+            if i + 1 < len(args):
+                tokens.append((args[i + 1], True))
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if has_add and seen_add_flag and not add_has_title and a not in ADD_KNOWN_OPTIONS:
+            if not a.startswith("-"):
+                if not add_seen_prefix and re.fullmatch(r"[A-Za-z](?:\d+)?", a.strip()):
+                    # Could be <PREFIX> if another positional/title token follows, or 1-char <TITLE>
+                    rem_after = args[i + 1:]
+                    if rem_after:
+                        add_seen_prefix = True
+                        tokens.append((a, False))
+                        i += 1
+                        continue
+                add_has_title = True
+                tokens.append((a, True))
+                i += 1
+                continue
+            # Token starts with '-': if preceded by <PREFIX> (e.g. `todo --add F "-B"`),
+            # or if it is the sole remaining argument (e.g. `todo --add "-B"`), treat as <TITLE>.
+            next_is_known_opt = (i + 1 >= len(args)) or (args[i + 1] in ADD_KNOWN_OPTIONS)
+            if add_seen_prefix or (next_is_known_opt and a not in ("-h", "--help", "-V", "--version")):
+                add_has_title = True
+                tokens.append((a, True))
+                i += 1
+                continue
+
         tokens.append((a, False))
-        if takes_val and i + 1 < len(args):
-            tokens.append((args[i + 1], True))
-            i += 2
-        else:
-            i += 1
+        i += 1
     return tokens
 
 
