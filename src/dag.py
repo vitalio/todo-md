@@ -165,20 +165,20 @@ def build_dependency_dag(
         for err in errs:
             syntax_errors.append(f"{_format_ref(node_key)}: {err}")
 
-        if stop_at_done and st == "DONE":
+        if stop_at_done and st in SATISFIED_STATUSES:
             done_refs_to_visit: list[tuple[Path, str]] = []
             for clause in clauses:
                 resolved_stages = [[_resolve_ref(ndir, r) for r in stage] for stage in clause]
                 for i, stage_keys in enumerate(resolved_stages):
                     for k in stage_keys:
                         kt = _task_map(k[0]).get(k[1])
-                        if kt is not None and str(kt["status"]) == "DONE":
+                        if kt is not None and str(kt["status"]) in SATISFIED_STATUSES:
                             _add_prereq(node_key, k)
                             done_refs_to_visit.append(k)
                             if i > 0:
                                 for prev_k in resolved_stages[i - 1]:
                                     pt = _task_map(prev_k[0]).get(prev_k[1])
-                                    if pt is not None and str(pt["status"]) == "DONE":
+                                    if pt is not None and str(pt["status"]) in SATISFIED_STATUSES:
                                         _add_prereq(k, prev_k)
             for k in done_refs_to_visit:
                 _visit(k)
@@ -275,13 +275,13 @@ def _first_actionable_in_dag(
     for u in topo_order:
         nd = nodes[u]
         st = str(nd["status"])
-        if st not in ACTIVE_STATUS_ORDER:
+        if st not in ACTIVE_STATUS_ORDER or st in SATISFIED_STATUSES:
             continue
         if status is not None and st not in status:
             continue
         if wanted_prefix is not None and not _task_matches_prefix(nd, wanted_prefix):
             continue
-        blockers = [p for p in prereqs[u] if str(nodes[p]["status"]) != "DONE"]
+        blockers = [p for p in prereqs[u] if str(nodes[p]["status"]) not in SATISFIED_STATUSES]
         if not blockers:
             return str(nd["ref"])
     return None
@@ -314,14 +314,14 @@ def _dag_blocked_suffix(dag: dict[str, object]) -> str:
         if u not in anc_cache:
             found: set[tuple[Path, str]] = set()
             for p in prereqs.get(u, []):
-                if str(nodes[p]["status"]) != "DONE":
+                if str(nodes[p]["status"]) not in SATISFIED_STATUSES:
                     found.add(p)
                     found.update(_unres_ancestors(p))
             anc_cache[u] = found
         return anc_cache[u]
 
     def _reduced_unres_prereqs(u: tuple[Path, str]) -> list[tuple[Path, str]]:
-        raw = [p for p in prereqs.get(u, []) if str(nodes[p]["status"]) != "DONE"]
+        raw = [p for p in prereqs.get(u, []) if str(nodes[p]["status"]) not in SATISFIED_STATUSES]
         return [
             p
             for p in raw
@@ -363,7 +363,7 @@ def _task_dependency_info(
     if not deps and not syntax_errs:
         return (True, dag_suffix) if dag_suffix else (False, "")
     resolved = resolve_dependency_statuses(base_dir, deps, explicit_dir=explicit_dir) if deps else []
-    blocked = [f"{r} ({st})" for r, st, _ in resolved if st != "DONE"]
+    blocked = [f"{r} ({st})" for r, st, _ in resolved if st not in SATISFIED_STATUSES]
     if syntax_errs and not blocked:
         return True, f" [blocked: syntax error: {'; '.join(syntax_errs)}]"
     if dag_suffix:
@@ -384,7 +384,7 @@ def _is_task_blocked(
     deps = parse_task_dependencies(sec)
     if deps:
         resolved = resolve_dependency_statuses(base_dir, deps, explicit_dir=explicit_dir)
-        if any(st != "DONE" for _, st, _ in resolved):
+        if any(st not in SATISFIED_STATUSES for _, st, _ in resolved):
             return True
     dag = _task_dag(base_dir, task, explicit_dir=explicit_dir)
     if dag is None:
@@ -392,7 +392,7 @@ def _is_task_blocked(
     nodes: dict[tuple[Path, str], dict[str, object]] = dag["nodes"]  # type: ignore[assignment]
     prereqs: dict[tuple[Path, str], list[tuple[Path, str]]] = dag["prereqs"]  # type: ignore[assignment]
     root_key: tuple[Path, str] = dag["root"]  # type: ignore[assignment]
-    return any(str(nodes[p]["status"]) != "DONE" for p in prereqs.get(root_key, []))
+    return any(str(nodes[p]["status"]) not in SATISFIED_STATUSES for p in prereqs.get(root_key, []))
 
 @_discovery_scoped
 def build_execution_chain_dag(
@@ -542,7 +542,7 @@ def build_execution_chain_dag(
 
     def _is_done(node_key: tuple[Path, str]) -> bool:
         tdict = _task_map(node_key[0]).get(node_key[1])
-        return tdict is not None and str(tdict["status"]) == "DONE"
+        return tdict is not None and str(tdict["status"]) in SATISFIED_STATUSES
 
     def _add_done_graph_edge(node: tuple[Path, str], dep: tuple[Path, str]) -> None:
         if node == dep:
@@ -616,7 +616,7 @@ def build_execution_chain_dag(
             return
 
         st = str(tdict["status"])
-        if st == "DONE":
+        if st in SATISFIED_STATUSES:
             return
 
         _ensure_node_slot(node_key)
@@ -786,9 +786,19 @@ def build_execution_chain_dag(
 
     scope_done_tasks: list[dict[str, object]] = []
     seen_scope_done: set[tuple[Path, str]] = set()
+    scope_review_tasks: list[dict[str, object]] = []
+    seen_scope_review: set[tuple[Path, str]] = set()
     for p_res in scope_dirs:
         if p_res is None:
             continue
+        todo_path_s = p_res / "TODO.md"
+        if todo_path_s.is_file():
+            for t in parse_tasks_in_text(read_if_exists(todo_path_s), "TODO.md"):
+                if str(t["status"]) == "REVIEW":
+                    r_key = (p_res.resolve(), str(t["id"]).upper())
+                    if r_key not in seen_scope_review:
+                        seen_scope_review.add(r_key)
+                        scope_review_tasks.append(t)
         arch_path = p_res / "TODO_ARCHIVE.md"
         if not arch_path.is_file():
             continue
@@ -804,6 +814,23 @@ def build_execution_chain_dag(
     if include_done:
         seen_arch: set[tuple[Path, str]] = set()
         for p_res in seed_dirs:
+            todo_path_a = p_res / "TODO.md"
+            if todo_path_a.is_file():
+                for t in parse_tasks_in_text(read_if_exists(todo_path_a), "TODO.md"):
+                    if str(t["status"]) != "REVIEW":
+                        continue
+                    rev_key = (p_res.resolve(), str(t["id"]).upper())
+                    if rev_key in seen_arch:
+                        continue
+                    seen_arch.add(rev_key)
+                    if rev_key not in nodes:
+                        _ensure_node_slot(rev_key)
+                        nodes[rev_key] = {
+                            **t,
+                            "exists": True,
+                            "ref": _format_ref(rev_key),
+                        }
+                    archived_tasks.append(rev_key)
             arch_path = p_res / "TODO_ARCHIVE.md"
             if not arch_path.is_file():
                 continue
@@ -840,6 +867,7 @@ def build_execution_chain_dag(
         "target_project": target_project,
         "latest_done_task": latest_done_task,
         "scope_done_tasks": scope_done_tasks,
+        "scope_review_tasks": scope_review_tasks,
         "include_done": include_done,
     }
 
@@ -874,11 +902,11 @@ def _is_ready_in_dag(
     include_hold: bool = False,
 ) -> bool:
     st = str(nodes[u]["status"])
-    if st not in ACTIVE_STATUS_ORDER:
+    if st not in ACTIVE_STATUS_ORDER or st in SATISFIED_STATUSES:
         return False
     if not include_hold and st == "HOLD":
         return False
-    return not any(str(nodes[p]["status"]) != "DONE" for p in prereqs.get(u, []))
+    return not any(str(nodes[p]["status"]) not in SATISFIED_STATUSES for p in prereqs.get(u, []))
 
 @_discovery_scoped
 def find_newly_unblocked_tasks(
@@ -945,6 +973,8 @@ def find_newly_unblocked_tasks(
             tid = str(t["id"]).upper()
             if proj_dir == comp_res and tid == comp_tid:
                 continue
+            if str(t["status"]) in SATISFIED_STATUSES:
+                continue
             sec = str(t["section"])
             _, syntax_errs = parse_dependency_clauses(sec)
             if syntax_errs:
@@ -971,7 +1001,7 @@ def find_newly_unblocked_tasks(
             if not references_completed:
                 continue
             resolved = resolve_dependency_statuses(proj_dir, deps, explicit_dir=proj_explicit)
-            if resolved and all(st == "DONE" for _, st, _ in resolved):
+            if resolved and all(st in SATISFIED_STATUSES for _, st, _ in resolved):
                 label = _format_unblocked_ref(proj_dir, tid)
                 if label not in seen_refs:
                     seen_refs.add(label)

@@ -13,12 +13,17 @@ def cmd_chain(
     numbered: str | None = None,
     focus: list[tuple[Path, str]] | None = None,
     status: frozenset[str] | None = None,
+    project_filters: set[Path] | None = None,
+    search: str | None = None,
+    focused: bool = False,
 ) -> int:
     b_res = base_dir.resolve()
     if workspace:
         require_todo_projects_config(b_res, "workspace mode (-w/--workspace)", explicit_dir=explicit_dir)
-    row_scoped = status is not None or bool(focus)
+    proj_filter_set = {p.resolve() for p in project_filters} if project_filters else None
+    search_pat = compile_search_pattern(search) if search is not None else None
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
+    ws_res = ws_root.resolve()
     is_orch = (not workspace) and is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     if workspace:
         if not resolve_workspace_chain_projects(b_res, ws_root):
@@ -29,7 +34,7 @@ def cmd_chain(
             sys.stdout.write(f"No todo_md projects found under {ws_root}\n")
             return 0
     elif not (b_res / "TODO.md").is_file():
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} init' to create one)\n")
+        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
 
     dag = build_execution_chain_dag(
@@ -59,15 +64,12 @@ def cmd_chain(
 
     archived_tasks: list[tuple[Path, str]] = dag.get("archived_tasks", [])  # type: ignore[assignment]
 
-    local_project: Path | None = (
-        b_res if (not workspace and is_todo_project(b_res)) else target_project
-    )
-
     def _is_target_node(u: tuple[Path, str]) -> bool:
-        return target_project is None or u[0] == target_project
-
-    def _is_external_node(u: tuple[Path, str]) -> bool:
-        return local_project is not None and u[0] != local_project
+        if target_project is not None and u[0] != target_project:
+            return False
+        if not focused and proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
+            return False
+        return True
 
     has_open_in_scope = bool(topo_order) and (
         target_project is None or any(u[0] == target_project for u in topo_order)
@@ -75,16 +77,32 @@ def cmd_chain(
     has_arch_in_scope = include_done and bool(archived_tasks) and (
         target_project is None or any(u[0] == target_project for u in archived_tasks)
     )
-    if not has_open_in_scope and not has_arch_in_scope:
+    scope_review_tasks: list[dict[str, object]] = dag.get("scope_review_tasks", [])  # type: ignore[assignment]
+    if not has_open_in_scope and not has_arch_in_scope and not scope_review_tasks:
         scope_msg = "across workspace projects" if (workspace or is_orch) else "in TODO.md"
         sys.stdout.write(f"No open tasks {scope_msg}\n")
         return 0
+
+    focus_set, focus_unscoped = _normalize_target_refs(base_dir, focus, explicit_dir=explicit_dir)
+    focus_active = bool(focus_set or focus_unscoped)
+    target_set, unscoped_target_ids = _normalize_target_refs(base_dir, targets, explicit_dir=explicit_dir)
+    targets_active = bool(target_set or unscoped_target_ids)
+    wanted_prefix = prefix.strip().upper() if prefix is not None else None
+
+    has_active_filter = bool(
+        proj_filter_set is not None
+        or focus_active
+        or status is not None
+        or wanted_prefix is not None
+        or search_pat is not None
+    )
+    row_scoped = not focused and has_active_filter
 
     plan = plan_execution_chains(
         dag,
         include_hold=include_hold,
         ready_only=ready,
-        limit=(None if (prefix is not None or row_scoped or target_project is not None) else limit),
+        limit=(None if (has_active_filter or target_project is not None) else limit),
         include_done=include_done,
     )
     active_nodes: list[tuple[Path, str]] = plan["active_nodes"]  # type: ignore[assignment]
@@ -134,10 +152,10 @@ def cmd_chain(
 
     term_width = _get_terminal_columns()
     use_color = _use_ansi_color()
-    target_set, unscoped_target_ids = _normalize_target_refs(base_dir, targets, explicit_dir=explicit_dir)
-    wanted_prefix = prefix.strip().upper() if prefix is not None else None
 
     def _is_highlighted_node(u: tuple[Path, str]) -> bool:
+        if focused or not targets_active:
+            return False
         return (u[0].resolve(), u[1].upper()) in target_set or u[1].upper() in unscoped_target_ids
 
     def _matches_prefix(u: tuple[Path, str]) -> bool:
@@ -146,17 +164,53 @@ def cmd_chain(
         nd = nodes[u]
         return bool(nd.get("exists")) and _task_matches_prefix(nd, wanted_prefix)
 
-    focus_set, focus_unscoped = _normalize_target_refs(base_dir, focus, explicit_dir=explicit_dir)
-    focus_active = bool(focus_set or focus_unscoped)
-
     def _is_focus_node(u: tuple[Path, str]) -> bool:
         return (u[0].resolve(), u[1].upper()) in focus_set or u[1].upper() in focus_unscoped
 
     def _status_ok(u: tuple[Path, str]) -> bool:
         return status is None or str(nodes[u]["status"]) in status
 
+    def _matches_search(u: tuple[Path, str]) -> bool:
+        if search_pat is None:
+            return True
+        nd = nodes[u]
+        if not nd.get("exists"):
+            return False
+        plabel = project_display_name(u[0], ws_res, b_res)
+        return task_matches_pattern(nd, search_pat, u[0], project_label=plabel)
+
+    def _matches_project(u: tuple[Path, str]) -> bool:
+        if target_project is not None and u[0] != target_project:
+            return False
+        if proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
+            return False
+        return True
+
+    def _node_matches_filter(u: tuple[Path, str]) -> bool:
+        return (
+            _matches_project(u)
+            and _matches_prefix(u)
+            and _status_ok(u)
+            and (not focus_active or _is_focus_node(u))
+            and _matches_search(u)
+        )
+
     def _row_ok(u: tuple[Path, str]) -> bool:
-        return _status_ok(u) and (not focus_active or _is_focus_node(u))
+        if focused:
+            return target_project is None or u[0] == target_project
+        return _node_matches_filter(u)
+
+    def _node_dim_style(u: tuple[Path, str]) -> tuple[bool, bool]:
+        # Returns (is_external_dim, is_local_dim)
+        if not focused or not has_active_filter:
+            return (False, False)
+        if _node_matches_filter(u):
+            return (False, False)
+        if proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
+            return (True, False)
+        if (workspace or is_orch) and u[0].resolve() != b_res:
+            return (True, False)
+        return (False, True)
 
     num_w_box = [1]
 
@@ -181,7 +235,7 @@ def cmd_chain(
         st = str(nd["status"])
         ref = str(nd["ref"])
         title = str(nd["title"])
-        blockers = [str(nodes[p]["ref"]) for p in prereqs.get(u, []) if str(nodes[p]["status"]) != "DONE"]
+        blockers = [str(nodes[p]["ref"]) for p in prereqs.get(u, []) if str(nodes[p]["status"]) not in SATISFIED_STATUSES]
         impact = active_unblocks.get(u, 0)
         done_c = done_counts.get(u, len(done_nodes.get(u, set())))
         tag_parts: list[str] = []
@@ -198,6 +252,8 @@ def cmd_chain(
                     tag_parts.append(f"🔓 unblocks: {impact}")
         elif st == "DONE":
             badge = f"{nd['emoji']} DONE"
+        elif st == "REVIEW":
+            badge = f"{nd['emoji']} REVIEW"
         else:
             emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
             badge = f"{emoji} {st}"
@@ -236,14 +292,19 @@ def cmd_chain(
         )
         desc = f"{title}  · {status_tag}" if status_tag else title
         rendered = _wrap_table_row(row_prefix, desc, term_width, cont_prefix=cont_prefix) + "\n"
+        is_ext_dim, is_loc_dim = _node_dim_style(u)
+        is_match = not (is_ext_dim or is_loc_dim)
         return _style_chain_task_row(
             rendered,
             row_prefix=row_prefix,
             title=title,
             has_tags=bool(status_tag),
-            is_external=_is_external_node(u),
+            is_external=is_ext_dim,
+            is_dimmed=is_loc_dim,
             is_done=(st == "DONE"),
+            is_canceled=(st == "CANCELED"),
             is_highlighted=_is_highlighted_node(u),
+            search_pat=(search_pat if is_match else None),
             use_color=use_color,
         )
 
@@ -267,13 +328,18 @@ def cmd_chain(
             _collect_held_paths(r, [r])
 
         if target_project is not None:
-            held_paths = [path for path in held_paths if any(_is_target_node(k) for k in path)]
-        if wanted_prefix is not None:
-            held_paths = [path for path in held_paths if any(_matches_prefix(k) for k in path)]
-        if focus_active:
-            held_paths = [path for path in held_paths if any(_is_focus_node(k) for k in path)]
-        if status is not None:
-            held_paths = [path for path in held_paths if any(_status_ok(k) for k in path)]
+            held_paths = [path for path in held_paths if any(k[0] == target_project for k in path)]
+        if not focused:
+            if proj_filter_set is not None:
+                held_paths = [path for path in held_paths if any(k[0].resolve() in proj_filter_set for k in path)]
+            if wanted_prefix is not None:
+                held_paths = [path for path in held_paths if any(_matches_prefix(k) for k in path)]
+            if focus_active:
+                held_paths = [path for path in held_paths if any(_is_focus_node(k) for k in path)]
+            if status is not None:
+                held_paths = [path for path in held_paths if any(_status_ok(k) for k in path)]
+            if search_pat is not None:
+                held_paths = [path for path in held_paths if any(_matches_search(k) for k in path)]
 
     scoped_excluded_hold = {
         u
@@ -282,13 +348,29 @@ def cmd_chain(
     }
 
     def _filter_note() -> str:
-        return f" matching prefix={wanted_prefix}" if wanted_prefix is not None else ""
+        return f" matching prefix={wanted_prefix}" if (not focused and wanted_prefix is not None) else ""
 
     scope_done_tasks: list[dict[str, object]] = dag.get("scope_done_tasks", [])  # type: ignore[assignment]
-    if wanted_prefix is not None:
-        overall_done = sum(1 for t in scope_done_tasks if _task_matches_prefix(t, wanted_prefix))
+    if not focused and proj_filter_set is not None:
+        # Filter done and review counts to project_filters when unfocused
+        overall_done = 0
+        overall_review = 0
+        for p_dir in proj_filter_set:
+            if (p_dir / "TODO_ARCHIVE.md").is_file():
+                for t in parse_tasks_in_text(read_if_exists(p_dir / "TODO_ARCHIVE.md"), "TODO_ARCHIVE.md"):
+                    if str(t["status"]) == "DONE" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
+                        overall_done += 1
+            if (p_dir / "TODO.md").is_file():
+                for t in parse_tasks_in_text(read_if_exists(p_dir / "TODO.md"), "TODO.md"):
+                    if str(t["status"]) == "REVIEW" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
+                        overall_review += 1
     else:
-        overall_done = len(scope_done_tasks)
+        if not focused and wanted_prefix is not None:
+            overall_done = sum(1 for t in scope_done_tasks if _task_matches_prefix(t, wanted_prefix))
+            overall_review = sum(1 for t in scope_review_tasks if _task_matches_prefix(t, wanted_prefix))
+        else:
+            overall_done = len(scope_done_tasks)
+            overall_review = len(scope_review_tasks)
 
     scope_active_nodes = [
         u
@@ -297,7 +379,8 @@ def cmd_chain(
         and bool(nodes[u].get("exists"))
         and nodes[u].get("file") == "TODO.md"
         and str(nodes[u]["status"]) in ACTIVE_STATUS_ORDER
-        and _matches_prefix(u)
+        and str(nodes[u]["status"]) not in SATISFIED_STATUSES
+        and (focused or _matches_prefix(u))
     ]
     overall_open_nodes = [u for u in scope_active_nodes if u not in excluded_hold]
     overall_held = sum(1 for u in scope_active_nodes if u in excluded_hold)
@@ -330,6 +413,8 @@ def cmd_chain(
         open_summary_parts.append(f"⏳ {overall_blocked} blocked")
     if overall_held > 0:
         open_summary_parts.append(f"⏸️ {overall_held} held")
+    if overall_review > 0:
+        open_summary_parts.append(f"🔎 {overall_review} review")
     overall_header_plain = (
         f"{overall_pct}% · ✅ {overall_done}/{overall_total} · "
         f"{overall_open} open: {' · '.join(open_summary_parts)}"
@@ -339,14 +424,12 @@ def cmd_chain(
     if ready:
         ready_tasks: list[tuple[Path, str]] = plan["ready_tasks"]  # type: ignore[assignment]
         if target_project is not None:
-            ready_tasks = [u for u in ready_tasks if _is_target_node(u)]
-        if wanted_prefix is not None:
-            ready_tasks = [u for u in ready_tasks if _matches_prefix(u)]
+            ready_tasks = [u for u in ready_tasks if u[0] == target_project]
         if row_scoped:
-            ready_tasks = [u for u in ready_tasks if _row_ok(u)]
-        if (target_project is not None or wanted_prefix is not None or row_scoped) and limit is not None:
+            ready_tasks = [u for u in ready_tasks if _node_matches_filter(u)]
+        if (target_project is not None or has_active_filter) and limit is not None:
             ready_tasks = ready_tasks[:limit]
-        matching_held = [u for u in scoped_excluded_hold if _matches_prefix(u) and _is_target_node(u) and _row_ok(u)]
+        matching_held = [u for u in scoped_excluded_hold if _row_ok(u)]
         num_w_box[0] = len(str(max(1, len(ready_tasks))))
         f_note = _filter_note()
         if ready_tasks:
@@ -389,10 +472,10 @@ def cmd_chain(
         ) -> bool:
             open_list = st_info.get("open_nodes")
             if isinstance(open_list, list) and open_list:
-                return any(_is_target_node(u) for u in open_list)
-            non_done = [u for u in comp_nodes if str(nodes[u]["status"]) != "DONE"]
+                return any(u[0] == target_project for u in open_list)
+            non_done = [u for u in comp_nodes if str(nodes[u]["status"]) not in SATISFIED_STATUSES]
             check_list = non_done if non_done else comp_nodes
-            return any(_is_target_node(u) for u in check_list)
+            return any(u[0] == target_project for u in check_list)
 
         if target_project is not None:
             chains_with_stats = [
@@ -400,32 +483,18 @@ def cmd_chain(
                 for comp, st_info in chains_with_stats
                 if _chain_has_target_node(comp, st_info)
             ]
-            standalone = [u for u in standalone if _is_target_node(u)]
-        if wanted_prefix is not None:
-            filtered_chains_with_stats: list[tuple[list[tuple[Path, str]], dict[str, object]]] = []
-            for comp, st_info in chains_with_stats:
-                f_comp = [u for u in comp if _matches_prefix(u)]
-                if f_comp and (target_project is None or any(_is_target_node(u) for u in f_comp)):
-                    filtered_chains_with_stats.append((f_comp, st_info))
-            chains_with_stats = filtered_chains_with_stats
-            standalone = [u for u in standalone if _matches_prefix(u)]
+            standalone = [u for u in standalone if u[0] == target_project]
+
         if row_scoped:
             scoped_chains: list[tuple[list[tuple[Path, str]], dict[str, object]]] = []
             for comp, st_info in chains_with_stats:
-                c_nodes = (
-                    set(comp)
-                    | set(st_info.get("nodes", []))  # type: ignore[arg-type]
-                    | set(st_info.get("open_nodes", []))  # type: ignore[arg-type]
-                    | set(st_info.get("done_nodes", set()))  # type: ignore[arg-type]
-                )
-                if focus_active and not any(_is_focus_node(u) for u in c_nodes):
-                    continue
-                f_comp = [u for u in comp if _status_ok(u)]
+                f_comp = [u for u in comp if _node_matches_filter(u)]
                 if f_comp:
                     scoped_chains.append((f_comp, st_info))
             chains_with_stats = scoped_chains
-            standalone = [u for u in standalone if _row_ok(u)]
-        if (target_project is not None or wanted_prefix is not None or row_scoped) and limit is not None:
+            standalone = [u for u in standalone if _node_matches_filter(u)]
+
+        if (target_project is not None or has_active_filter) and limit is not None:
             rem = limit
             limited_chains_with_stats: list[tuple[list[tuple[Path, str]], dict[str, object]]] = []
             for comp, st_info in chains_with_stats:
@@ -436,7 +505,7 @@ def cmd_chain(
                 rem -= len(take)
             standalone = standalone[:rem] if rem > 0 else []
             chains_with_stats = limited_chains_with_stats
-        matching_held = [u for u in scoped_excluded_hold if _matches_prefix(u) and _is_target_node(u) and _row_ok(u)]
+        matching_held = [u for u in scoped_excluded_hold if _row_ok(u)]
         if chains_with_stats or standalone:
             row_idx = 1
             wrote_section = False
@@ -481,7 +550,7 @@ def cmd_chain(
                     return False
                 m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
                 sub_nodes: set[tuple[Path, str]] = ch_item.get("subtree_nodes", {m_node})  # type: ignore[assignment]
-                if any(_is_highlighted_node(su) for su in sub_nodes):
+                if any(_is_highlighted_node(su) or (has_active_filter and _node_matches_filter(su)) for su in sub_nodes):
                     return False
                 return m_node in seen_done_milestones
 
@@ -547,16 +616,21 @@ def cmd_chain(
                     | set(st_info.get("done_nodes", set()))  # type: ignore[arg-type]
                 )
                 chain_highlighted = any(_is_highlighted_node(u) for u in chain_nodes)
+                chain_dimmed = bool(
+                    focused and has_active_filter and not any(_node_matches_filter(u) for u in chain_nodes)
+                )
                 total_c = done_c + open_c
                 chain_stat_tag = f"{pct}% · {done_c}/{total_c} ·"
                 header_line = f"{chain_stat_tag} Chain {chain_idx} -> {root_ref}: {root_title}:\n"
-                sys.stdout.write(
-                    _style_chain_header_line(
-                        header_line,
-                        is_highlighted=chain_highlighted,
-                        use_color=use_color,
-                    )
+                styled_hdr = _style_chain_header_line(
+                    header_line,
+                    is_external=chain_dimmed,
+                    is_highlighted=chain_highlighted,
+                    use_color=use_color,
                 )
+                if search_pat is not None and not chain_dimmed:
+                    styled_hdr = _highlight_search_matches(styled_hdr, search_pat, use_color=use_color)
+                sys.stdout.write(styled_hdr)
                 chain_tree = chain_trees[chain_idx - 1]
 
                 sim_seen_lead = set(rendered_done_milestones)
@@ -616,6 +690,9 @@ def cmd_chain(
                             m_open = int(ch_item.get("open_count", 0))
                             sub_nodes: set[tuple[Path, str]] = ch_item.get("subtree_nodes", {m_node})  # type: ignore[assignment]
                             sub_hl = any(_is_highlighted_node(su) for su in sub_nodes)
+                            sub_dim = bool(
+                                focused and has_active_filter and not any(_node_matches_filter(su) for su in sub_nodes)
+                            )
                             collapsed_done = _should_collapse_done_subchain(ch_item, rendered_done_milestones)
                             if _is_done_subchain(ch_item):
                                 rendered_done_milestones.add(m_node)
@@ -640,15 +717,16 @@ def cmd_chain(
                                 )
                                 + "\n"
                             )
-                            sys.stdout.write(
-                                _style_chain_header_line(
-                                    sub_hdr,
-                                    is_external=_is_external_node(m_node),
-                                    is_done=(str(nodes[m_node]["status"]) == "DONE"),
-                                    is_highlighted=sub_hl,
-                                    use_color=use_color,
-                                )
+                            styled_sub = _style_chain_header_line(
+                                sub_hdr,
+                                is_external=sub_dim,
+                                is_done=(str(nodes[m_node]["status"]) == "DONE"),
+                                is_highlighted=sub_hl,
+                                use_color=use_color,
                             )
+                            if search_pat is not None and not sub_dim:
+                                styled_sub = _highlight_search_matches(styled_sub, search_pat, use_color=use_color)
+                            sys.stdout.write(styled_sub)
                             if not collapsed_done:
                                 cur_idx = _render_chain_tree_children(
                                     ch_item,
@@ -722,11 +800,16 @@ def cmd_chain(
         for path in held_paths:
             parts: list[str] = []
             for k in path:
+                is_ext_dim, is_loc_dim = _node_dim_style(k)
+                st_k = str(nodes[k]["status"])
                 token = _style_task_row(
-                    f"{nodes[k]['ref']} ({nodes[k]['status']})",
-                    is_external=_is_external_node(k),
-                    is_done=(str(nodes[k]["status"]) == "DONE"),
+                    f"{nodes[k]['ref']} ({st_k})",
+                    is_external=is_ext_dim,
+                    is_dimmed=is_loc_dim,
+                    is_done=(st_k == "DONE"),
+                    is_canceled=(st_k == "CANCELED"),
                     is_highlighted=_is_highlighted_node(k),
+                    search_pat=(search_pat if not (is_ext_dim or is_loc_dim) else None),
                     use_color=use_color,
                 )
                 parts.append(token)

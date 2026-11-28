@@ -170,7 +170,7 @@ def _prepare_active_plan(
     direct_done_deps: dict[tuple[Path, str], list[tuple[Path, str]]] = dag.get("direct_done_deps", {})  # type: ignore[assignment]
 
     def _is_done_node(n: tuple[Path, str]) -> bool:
-        return str(nodes[n]["status"]) == "DONE"
+        return str(nodes[n]["status"]) in SATISFIED_STATUSES
 
     root_nodes = [
         u
@@ -307,7 +307,7 @@ def build_chain_milestone_tree(
         seen_p: set[tuple[Path, str]] = set()
         st = str(nodes.get(u, {}).get("status", ""))
         cand_prereqs: list[tuple[Path, str]] = []
-        if st == "DONE":
+        if st in SATISFIED_STATUSES:
             if include_done:
                 cand_prereqs.extend(done_graph_map.get(u, []))
         else:
@@ -352,7 +352,7 @@ def build_chain_milestone_tree(
     def _milestone_stats(m: tuple[Path, str]) -> tuple[int, int, int, int]:
         if m not in full_open_cache:
             st_m = str(nodes.get(m, {}).get("status", ""))
-            if st_m == "DONE":
+            if st_m in SATISFIED_STATUSES:
                 open_cone: set[tuple[Path, str]] = set()
                 done_cone = set(done_map.get(m, {m}))
             else:
@@ -361,7 +361,7 @@ def build_chain_milestone_tree(
                 while stk:
                     cur = stk.pop()
                     for p in prereqs.get(cur, []):
-                        if p in nodes and str(nodes[p].get("status", "")) != "DONE" and p not in open_cone:
+                        if p in nodes and str(nodes[p].get("status", "")) not in SATISFIED_STATUSES and p not in open_cone:
                             open_cone.add(p)
                             stk.append(p)
                 done_cone = set()
@@ -381,7 +381,7 @@ def build_chain_milestone_tree(
         return (_ancestors(u) | {u}) & display_set
 
     def _is_done(u: tuple[Path, str]) -> bool:
-        return str(nodes.get(u, {}).get("status", "")) == "DONE"
+        return str(nodes.get(u, {}).get("status", "")) in SATISFIED_STATUSES
 
     def _done_claims(us: set[tuple[Path, str]]) -> set[tuple[Path, str]]:
         claimed: set[tuple[Path, str]] = set()

@@ -22,9 +22,9 @@ class TestBundle(TodoMdTestCase):
         return headers, parts
 
     def _setup_task(self):
-        self._run([str(SCRIPT), "init"], check=True)
+        self._run([str(SCRIPT), "--init"], check=True)
         self._run(
-            [str(SCRIPT), "add", "Bundle task", "--next", "-b", "Task description."],
+            [str(SCRIPT), "--add", "Bundle task", "--next", "-b", "Task description."],
             check=True,
         )
 
@@ -73,10 +73,10 @@ class TestBundle(TodoMdTestCase):
         self.assertIn("# 🎯 [NEXT] F1:", self._todo())
 
     def test_bundle_task_headers_across_prefixes_and_statuses(self):
-        self._run([str(SCRIPT), "init"], check=True)
-        self._run([str(SCRIPT), "add", "Plan only"], check=True)
-        self._run([str(SCRIPT), "add", "D", "Design only"], check=True)
-        self._run([str(SCRIPT), "add", "L", "Law rule update"], check=True)
+        self._run([str(SCRIPT), "--init"], check=True)
+        self._run([str(SCRIPT), "--add", "Plan only"], check=True)
+        self._run([str(SCRIPT), "--add", "D", "Design only"], check=True)
+        self._run([str(SCRIPT), "--add", "L", "Law rule update"], check=True)
         r_f = self._run([str(SCRIPT), "--bundle", "F1"], check=True)
         f_headers, f_parts = self._parse(r_f.stdout)
         self.assertEqual((f_headers["Prefix"], f_headers["Status"]), ("F", "NEW"))
@@ -97,7 +97,7 @@ class TestBundle(TodoMdTestCase):
 
     def test_archived_task_is_not_mutated(self):
         self._setup_task()
-        self._run([str(SCRIPT), "done", "F1"], check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F1"], check=True)
         r = self._run([str(SCRIPT), "--bundle", "F1"], check=True)
         headers, parts = self._parse(r.stdout)
         self.assertEqual(headers["Status"], "DONE")
@@ -106,7 +106,7 @@ class TestBundle(TodoMdTestCase):
 
     def test_context_bundle_for_quest_log_and_overview(self):
         self._setup_task()
-        for args in (["--bundle"], ["-B"], ["--bundle", "overview"], ["-B", "overview"]):
+        for args in (["--bundle"], ["-B"], ["--bundle", "--overview"], ["-B", "--overview"]):
             with self.subTest(args=args):
                 r = self._run([str(SCRIPT), *args], check=True)
                 headers, parts = self._parse(r.stdout)
@@ -122,6 +122,86 @@ class TestBundle(TodoMdTestCase):
                 )
                 self.assertIn("F1", parts[1][1])
 
+    def test_universal_multi_task_bundle_assembly(self):
+        ws = self.tmp / "ws_bundle"
+        orch = ws / "orch"
+        child_a = ws / "proj-a"
+        child_b = ws / "proj-b"
+        for d in (orch, child_a, child_b):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "-C", str(d), "--init"], check=True)
+        (orch / ".todo_projects").write_text("orch\nproj-a\nproj-b\n", encoding="utf-8")
+
+        self._run([str(SCRIPT), "-C", str(child_a), "--add", "F", "Alpha one", "-b", "Alpha 1 body"], check=True)
+        self._run([str(SCRIPT), "-C", str(child_a), "--add", "F", "Alpha two", "-b", "Alpha 2 body"], check=True)
+        self._run([str(SCRIPT), "-C", str(child_a), "--add", "B", "Alpha bug", "--next", "-b", "Alpha bug body"], check=True)
+        self._run([str(SCRIPT), "-C", str(child_b), "--add", "F", "Beta one", "--next", "-b", "Beta 1 body"], check=True)
+
+        # Transition Alpha one and Alpha two to REVIEW via --done
+        self._run([str(SCRIPT), "-C", str(child_a), "--done", "F1", "F2", "-m", "ready for review"], check=True)
+
+        # 1. Multi-ID bundle: todo F1 F2 -B inside child_a -> uniform Prefix: F and Status: REVIEW, full cards
+        r_multi = self._run([str(SCRIPT), "F1", "F2", "-B"], cwd=str(child_a), check=True)
+        h_multi, p_multi = self._parse(r_multi.stdout)
+        self.assertEqual(h_multi["Task"], "F1,F2")
+        self.assertEqual(h_multi["Prefix"], "F")
+        self.assertEqual(h_multi["Status"], "REVIEW")
+        self.assertNotIn("Title", h_multi)
+        self.assertEqual(h_multi["Workdir"], str(child_a.resolve()))
+        self.assertIn("# 🔎 [REVIEW] F1: Alpha one", p_multi[1][1])
+        self.assertIn("Alpha 1 body", p_multi[1][1])
+        self.assertIn("# 🔎 [REVIEW] F2: Alpha two", p_multi[1][1])
+        self.assertIn("Alpha 2 body", p_multi[1][1])
+
+        # Mixed prefix/status multi-ID bundle omits Prefix and Status when non-uniform
+        r_mixed = self._run([str(SCRIPT), "F1", "B1", "-B"], cwd=str(child_a), check=True)
+        h_mixed, _ = self._parse(r_mixed.stdout)
+        self.assertEqual(h_mixed["Task"], "F1,B1")
+        self.assertNotIn("Prefix", h_mixed)
+        self.assertNotIn("Status", h_mixed)
+        self.assertEqual(h_mixed["Workdir"], str(child_a.resolve()))
+
+        # 2. todo REVIEW -B and todo <project> REVIEW -B from orchestrator:
+        #    Auto-resolves Workdir to child_a, emits Task: F1,F2, Prefix: F, Status: REVIEW, and full cards
+        for rev_args in (["REVIEW", "-B"], ["proj-a", "REVIEW", "-B"]):
+            with self.subTest(rev_args=rev_args):
+                r_rev = self._run([str(SCRIPT), *rev_args], cwd=str(orch), check=True)
+                h_rev, p_rev = self._parse(r_rev.stdout)
+                self.assertEqual(h_rev["Task"], "F1,F2")
+                self.assertEqual(h_rev["Prefix"], "F")
+                self.assertEqual(h_rev["Status"], "REVIEW")
+                self.assertEqual(h_rev["Workdir"], str(child_a.resolve()))
+                self.assertIn("# 🔎 [REVIEW] F1: Alpha one", p_rev[1][1])
+                self.assertIn("Alpha 1 body", p_rev[1][1])
+                self.assertIn("# 🔎 [REVIEW] F2: Alpha two", p_rev[1][1])
+                self.assertIn("Alpha 2 body", p_rev[1][1])
+
+        # 3. todo --next -B and todo --last -B
+        r_next_b = self._run([str(SCRIPT), "proj-a", "--next", "-B"], cwd=str(orch), check=True)
+        h_next_b, p_next_b = self._parse(r_next_b.stdout)
+        self.assertEqual(h_next_b["Task"], "B1")
+        self.assertEqual(h_next_b["Prefix"], "B")
+        self.assertEqual(h_next_b["Status"], "NEXT")
+        self.assertEqual(h_next_b["Title"], "Alpha bug")
+        self.assertEqual(h_next_b["Workdir"], str(child_a.resolve()))
+        self.assertIn("# 🎯 [NEXT] B1: Alpha bug", p_next_b[1][1])
+        self.assertIn("Alpha bug body", p_next_b[1][1])
+
+        r_last_b = self._run([str(SCRIPT), "proj-a", "REVIEW", "--last", "-B"], cwd=str(orch), check=True)
+        h_last_b, p_last_b = self._parse(r_last_b.stdout)
+        self.assertEqual(h_last_b["Task"], "F2")
+        self.assertEqual(h_last_b["Status"], "REVIEW")
+        self.assertEqual(h_last_b["Workdir"], str(child_a.resolve()))
+        self.assertIn("# 🔎 [REVIEW] F2: Alpha two", p_last_b[1][1])
+
+        # 4. General filter bundle: todo <project> NEXT -B auto-resolves Workdir to project
+        r_filt_b = self._run([str(SCRIPT), "proj-b", "NEXT", "-B"], cwd=str(orch), check=True)
+        h_filt_b, _ = self._parse(r_filt_b.stdout)
+        self.assertEqual(h_filt_b["Task"], "F1")
+        self.assertEqual(h_filt_b["Prefix"], "F")
+        self.assertEqual(h_filt_b["Status"], "NEXT")
+        self.assertEqual(h_filt_b["Workdir"], str(child_b.resolve()))
+
     def test_explicit_bundle_activation_and_plain_pipe_default(self):
         self._setup_task()
         drop = ("TODO_MD_PLAIN", "TODO_MD_BUNDLE", "RUN_BLOCK_STEP_STDOUT_INO", "IN_RUN_BLOCK")
@@ -129,13 +209,13 @@ class TestBundle(TodoMdTestCase):
         cases = (
             ({}, ["F1"], False),
             ({}, [], False),
-            ({}, ["overview"], False),
+            ({}, ["--overview"], False),
             ({"IN_RUN_BLOCK": "1"}, ["F1"], False),
             ({"IN_RUN_BLOCK": "1", "RUN_BLOCK_STEP_STDOUT_INO": "1:1"}, ["F1"], False),
             ({}, ["-B", "F1"], True),
             ({}, ["F1", "-B"], True),
             ({}, ["--bundle", "F1"], True),
-            ({}, ["show", "-B", "F1"], True),
+            ({}, ["--show", "-B", "F1"], True),
             ({}, ["--plain", "F1"], False),
             ({"TODO_MD_PLAIN": "1"}, ["F1"], False),
             ({"TODO_MD_PLAIN": "1"}, ["-B", "F1"], True),
@@ -209,7 +289,7 @@ class TestBundle(TodoMdTestCase):
         cases = (
             (["F1", "role=plan"], "plan"),
             (["role=plan", "F1"], "plan"),
-            (["show", "F1", "role=law"], "law"),
+            (["--show", "F1", "role=law"], "law"),
             (["F1", "role=work"], "work"),
         )
         for args, role in cases:
@@ -225,7 +305,7 @@ class TestBundle(TodoMdTestCase):
         (self.tmp / ".todo_projects").write_text(".\n", encoding="utf-8")
         for args, expected_role in (
             (["role=work"], "work"),
-            (["overview", "role=work"], "work"),
+            (["--overview", "role=work"], "work"),
             (["-w", "role=plan"], "plan"),
         ):
             with self.subTest(args=args):
@@ -234,7 +314,7 @@ class TestBundle(TodoMdTestCase):
                 self.assertNotIn("Task", headers)
                 self.assertEqual(headers["Role"], expected_role)
                 self.assertIn("Task ID prefixes", parts[0][1])
-        r = self._run([str(SCRIPT), "--bundle", "last", "NEXT", "role=plan"], check=True)
+        r = self._run([str(SCRIPT), "--bundle", "--last", "NEXT", "role=plan"], check=True)
         headers, parts = self._parse(r.stdout)
         self.assertEqual((headers["Task"], headers["Role"]), ("F1", "plan"))
         self.assertIn("Task ID prefixes", parts[0][1])

@@ -67,13 +67,84 @@ def _write_stream(
     ]
     sys.stdout.write("\n".join(preamble) + "\n\n===== Rules =====\n" + "\n".join(parts))
 
-def emit_context_bundle(opts: BundleOptions, base_dir: Path, render) -> int:
+def _build_matched_task_preamble(
+    base_dir: Path,
+    matched_tasks: list[tuple[Path, dict[str, object]]],
+    explicit_dir: str | None = None,
+) -> tuple[list[str], str, str]:
+    if not matched_tasks:
+        return [f"Workdir: {base_dir.resolve()}"], "", "TODO.md"
+    proj_dirs: list[Path] = []
+    seen_dirs: set[Path] = set()
+    for p_dir, _ in matched_tasks:
+        p_res = p_dir.resolve()
+        if p_res not in seen_dirs:
+            seen_dirs.add(p_res)
+            proj_dirs.append(p_res)
+    single_proj = len(proj_dirs) == 1
+    workdir = proj_dirs[0] if single_proj else base_dir.resolve()
+    ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir).resolve()
+
+    task_ids: list[str] = []
+    prefixes: list[str] = []
+    statuses: list[str] = []
+    files: list[str] = []
+    for p_dir, t in matched_tasks:
+        p_res = p_dir.resolve()
+        tid = str(t["id"]).upper()
+        if single_proj:
+            task_ids.append(tid)
+        else:
+            plabel = project_display_name(p_res, ws_root, base_dir.resolve())
+            task_ids.append(f"{plabel}:{tid}" if p_res != base_dir.resolve() else tid)
+        pref = _task_prefix(tid)
+        if pref not in prefixes:
+            prefixes.append(pref)
+        st = str(t.get("status", "")).upper()
+        if st and st not in statuses:
+            statuses.append(st)
+        fn = str(t.get("file", "TODO.md"))
+        if fn not in files:
+            files.append(fn)
+
+    tid_csv = ",".join(task_ids)
+    headers: list[str] = [f"Task: {tid_csv}"]
+    if len(prefixes) == 1:
+        headers.append(f"Prefix: {prefixes[0]}")
+    if len(statuses) == 1:
+        headers.append(f"Status: {statuses[0]}")
+    if len(matched_tasks) == 1:
+        base_title, _ = _strip_heading_note(str(matched_tasks[0][1]["title"]))
+        headers.append(f"Title: {base_title}")
+    headers.append(f"Workdir: {workdir}")
+    src_file = files[0] if len(files) == 1 else "TODO.md"
+    return headers, tid_csv, src_file
+
+def emit_context_bundle(
+    opts: BundleOptions,
+    base_dir: Path,
+    render,
+    matched_tasks: list[tuple[Path, dict[str, object]]] | None = None,
+    explicit_dir: str | None = None,
+) -> int:
     rc, out = _capture(render)
     if rc != 0 or not out.strip():
         sys.stdout.write(out)
         return rc
-    meta = {"kind": "prompt", "name": "todo", "chain": BUNDLE_CHAIN}
-    _write_stream(opts, [f"Workdir: {base_dir.resolve()}"], meta, out)
+    if matched_tasks:
+        headers, tid_csv, src_file = _build_matched_task_preamble(
+            base_dir, matched_tasks, explicit_dir=explicit_dir
+        )
+        meta: dict[str, object] = {
+            "kind": "prompt",
+            "id": tid_csv,
+            "name": f"{src_file}:{tid_csv}",
+            "chain": BUNDLE_CHAIN,
+        }
+    else:
+        headers = [f"Workdir: {base_dir.resolve()}"]
+        meta = {"kind": "prompt", "name": "todo", "chain": BUNDLE_CHAIN}
+    _write_stream(opts, headers, meta, out)
     return 0
 
 def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, render) -> int:
@@ -92,4 +163,32 @@ def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, r
         "chain": BUNDLE_CHAIN,
     }
     _write_stream(opts, headers, meta, body)
+    return 0
+
+def emit_multi_task_bundle(
+    opts: BundleOptions,
+    base_dir: Path,
+    matched_tasks: list[tuple[Path, dict[str, object]]],
+    search: str | None = None,
+    explicit_dir: str | None = None,
+) -> int:
+    if not matched_tasks:
+        return 1
+    pat = compile_search_pattern(search) if search is not None else None
+    card_bodies: list[str] = []
+    for p_dir, t in matched_tasks:
+        card_bodies.append(
+            format_task_card(p_dir, t, include_headers=False, search_pat=pat).rstrip()
+        )
+    prompt_body = "\n\n".join(card_bodies) + "\n"
+    headers, tid_csv, src_file = _build_matched_task_preamble(
+        base_dir, matched_tasks, explicit_dir=explicit_dir
+    )
+    meta = {
+        "kind": "prompt",
+        "id": tid_csv,
+        "name": f"{src_file}:{tid_csv}",
+        "chain": BUNDLE_CHAIN,
+    }
+    _write_stream(opts, headers, meta, prompt_body)
     return 0

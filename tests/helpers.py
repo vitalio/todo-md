@@ -14,6 +14,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.case
+import unittest.util
+
+unittest.case.safe_repr = lambda obj, short=True: unittest.util.safe_repr(obj, short=short)
 from pathlib import Path
 from types import ModuleType
 
@@ -81,7 +85,7 @@ class TodoMdTestCase(unittest.TestCase):
 
     def _row_refs(self, output: str) -> list[str]:
         return re.findall(
-            r"^  (?:[│ ]*(?:├── |└── |└─► ))?(\S+)\s+\S+\s+\[?(?:WIP|NEXT|QUESTION|NEW|HOLD|DONE|CANCELED|MISSING)\]?(?!\S)",
+            r"^  (?:[│ ]*(?:├── |└── |└─► ))?(\S+)\s+\S+\s+\[?(?:WIP|NEXT|QUESTION|NEW|HOLD|REVIEW|DONE|CANCELED|MISSING)\]?(?!\S)",
             output,
             re.M,
         )

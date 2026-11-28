@@ -36,6 +36,7 @@ VALID_STATUSES: dict[str, str] = {
     "QUESTION": "❓",
     "NEW": "⚪",
     "HOLD": "⏸️",
+    "REVIEW": "🔎",
     "DONE": "✅",
     "CANCELED": "❌",
 }
@@ -46,15 +47,18 @@ ACTIVE_STATUS_ORDER: dict[str, int] = {
     "QUESTION": 2,
     "NEW": 3,
     "HOLD": 4,
+    "REVIEW": 5,
 }
+
+SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE", "REVIEW"})
 
 TASK_FILES = ("TODO.md", "TODO_ARCHIVE.md")
 
 HEADING_RE = re.compile(
-    r"^#\s+(🔵|🎯|⚪|⏸️?|❓|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
+    r"^#\s+(🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
 )
 STALE_COMPLETION_NOTE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:\b|$)")
-STATUS_TOKEN_PAT = r"(?:(?:🔵|🎯|⚪|⏸️?|❓|✅|❌)\s+)?`?\[(?:WIP|NEXT|NEW|HOLD|QUESTION|DONE|CANCELED)\]`?"
+STATUS_TOKEN_PAT = r"(?:(?:🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+)?`?\[(?:WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?"
 ANY_ID_RE = re.compile(
     rf"^(?:#\s+(?:{STATUS_TOKEN_PAT}\s+|[-*o?+c]\s+)?|(?:- \[[ xX~]\]\s+(?:{STATUS_TOKEN_PAT}\s+)?|- |[*o?+c] ))([A-Z]\d+)\b"
 )
@@ -103,82 +107,96 @@ HELP_MAX_WIDTH = 100
 HELP_PROSE_WIDTH = 80
 HELP_INDENT = 2
 HELP_GAP = 2
+HELP_MAX_LEFT = 34
 
 HELP_USAGE = (
-    "{prog} [-C DIR] [-p PROJ] [dir|project] [opts] [-w]",
-    "{prog} [-C DIR] [-p PROJ] <command> [args] [opts]",
-    "{prog} <ID>...",
+    "{prog} [-C DIR] [-p PROJ] [PROJECT|ID|STATUS...] [opts] [-w]",
+    "{prog} [-C DIR] [-p PROJ] --<command> [args] [opts]",
+    "{prog} <ID>... [-B]",
 )
 
 HELP_INTRO = (
-    "With no command, prints the default Quest-Log view: flat root-anchored chains in "
-    "execution order. Bare <ID>... prints those tasks (same as show)."
+    "With no --<command>, positional arguments filter by project, task ID, or status and "
+    "render the Quest-Log (or full task cards for bare <ID>...)."
 )
 
-HELP_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("{prog} overview [--full] [-w]",
+HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("{prog} [FILTER...] [opts]",
+     "Print the Quest-Log view for active filters (PROJECT, ID, STATUS; flat chains by "
+     "default, tree with -t/--tree)"),
+    ("<ID>... | --show <ID>...",
+     "Show task card(s) <ID>... (space- or comma-separated, <project>:<ID> and -s QUERY "
+     "supported) with Task/Prefix/Status/Title/Workdir headers"),
+    ("-l, --list [FILTER...]",
+     "List tasks in a flat status table (auto-selected for REVIEW, DONE, CANCELED, and "
+     "--archive). Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, "
+     "-f/--focused, -n N/--limit N, --archive, --all, --full"),
+    ("--overview [--full] [-w]",
      "Print the Markdown overview (full WIP/NEXT/QUESTION or first task, plus compact "
-     "backlog); bare --full prints it expanded"),
-    ("{prog} search <QUERY> [opts]",
-     "Search task IDs, titles, and bodies (same as -s/--search QUERY)"),
-    ("{prog} projects", "List workspace or orchestrator projects, open task counts, and directory paths"),
-    ("{prog} <ID>... | show <ID>...",
-     "Show tasks <ID>... (space- or comma-separated, <project>:<ID> supported) with "
-     "Task/Prefix/Status/Title/Workdir headers, separated by blank lines"),
-    ("{prog} last [<STATUS|archive>]",
-     "Show full section for the last task in a status or the archive (default: NEW); "
-     "also available as show last"),
-    ("{prog} last-id [<STATUS|archive>]",
-     "Print ID of the last task in a status or the archive (default: NEW)"),
-    ("{prog} list [filter] [<ID>...] [opts]",
-     "List tasks; filter is active | archive | all | <STATUS>; <ID>... are highlighted. "
-     "Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, "
-     "-H/--highlight, -l N/--limit N, --full"),
-    ("{prog} archive [<ID>...] [-m NOTE] [--canceled]",
-     "Print TODO_ARCHIVE.md, or archive task(s) <ID>... (as DONE, or CANCELED with --canceled)"),
-    ("{prog} add [<PROJ>] [<PREFIX>] <TITLE>",
+     "backlog; bare --full prints it expanded)"),
+    ("--next-id [FILTER...]",
+     "Print the #1 ready WIP/NEXT task ref in chain order within the active filter "
+     "(or in <ID>'s dependency queue)"),
+    ("--next [FILTER...]",
+     "Show full task card for the #1 ready task matching --next-id"),
+    ("--last-id [FILTER...]",
+     "Print the top/most recent task ID matching the active filter (default status: NEW)"),
+    ("--last [FILTER...]",
+     "Show full task card for the task matching --last-id"),
+    ("--projects",
+     "List configured .todo_projects projects (or current repo), open task counts, and "
+     "resolved directory paths"),
+    ("--ids",
+     "Print highest task IDs in use, next available ID per prefix, and the prefix legend"),
+)
+
+HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("--add [<PROJ>] [<P>] <TITLE>",
      "Add a task with an auto-assigned ID; body comes from -b (repeatable, joined with "
      "\\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet (--id-only), --next, "
      "--status STATUS, -m NOTE, -b BODY|-, --depends SPEC"),
-    ("{prog} edit <ID>... [opts]",
+    ("--edit <ID>... [opts]",
      "Update task(s) <ID>.... Options: --next, --status STATUS, -t TITLE, -m NOTE, "
      "-b BODY|- (repeatable), --depends SPEC. A new body keeps existing '- Depends on:' "
      "lines it omits; --depends '' clears dependencies"),
-    ("{prog} append <ID>... [-b TEXT|-]",
+    ("--append <ID>... [-b TEXT|-]",
      "Append text to the body of task(s) <ID>... (from repeatable -b TEXT|- or stdin)"),
-    ("{prog} rename <OLD> <NEW|P> | <OLD>=<NEW|P>...",
-     "Rename task ID(s) across TODO*.md and rewrite '- Depends on:' references (target can be "
-     "an explicit ID or a single-letter prefix A-Z for next free ID)"),
-    ("{prog} status <ID>... <STATUS> [opts]",
-     "Set task status (WIP, NEXT, NEW, HOLD, QUESTION, DONE, CANCELED). Options: -m NOTE, --reopen"),
-    ("{prog} next <ID>... [-m NOTE] [--reopen]",
+    ("--rename <OLD> <NEW|P>...",
+     "Rename task ID(s) (<OLD> <NEW|P> or <OLD>=<NEW|P>...) across TODO*.md and rewrite "
+     "'- Depends on:' references (explicit ID or single-letter prefix A-Z)"),
+    ("--status <ID>... <STATUS>",
+     "Set task status (WIP, NEXT, QUESTION, NEW, HOLD, REVIEW, DONE, CANCELED). "
+     "Options: -m NOTE, --reopen"),
+    ("--promote <ID>... [-m NOTE]",
      "Promote task(s) <ID>... to 🎯 [NEXT] at the top of TODO.md (--reopen if archived)"),
-    ("{prog} reopen <ID>... [opts]",
+    ("--reopen <ID>... [opts]",
      "Move archived task(s) <ID>... back to TODO.md. Options: -s/--status STATUS (default: "
      "NEW), -m NOTE"),
-    ("{prog} done <ID>... [-m SHA_OR_NOTE]",
-     "Mark <ID>... as DONE and move to TODO_ARCHIVE.md"),
-    ("{prog} cancel <ID>... [-m REASON]",
-     "Mark <ID>... as CANCELED and move to TODO_ARCHIVE.md"),
-    ("{prog} ids", "Print highest task IDs in use and next available ID per prefix"),
-    ("{prog} chain [<ID>...] [opts]",
-     "Show the Quest-Log: top-ranked finales, root-anchored chains, and "
-     "ready tasks (see Quest-Log options)"),
-    ("{prog} next-id [<ID>] [--prefix P] [--status S] | --top",
-     "Print the #1 ready WIP/NEXT ref (or matching --status) in chain order across repo, "
-     ".todo_projects, or -w, or in <ID>'s queue"),
-    ("{prog} check", "Validate layout, headings, status badges, and unique IDs"),
-    ("{prog} init [TEXT] [--force]",
+    ("--done <ID|REVIEW>... [opts]",
+     "Transition active non-D*/L* task(s) to 🔎 [REVIEW] in TODO.md, or archive "
+     "REVIEW/D*/L* task(s) (or with --archive) to TODO_ARCHIVE.md as ✅ [DONE]. "
+     "Options: -m SHA_OR_NOTE, --archive"),
+    ("--cancel <ID>... [-m REASON]",
+     "Mark <ID>... as ❌ [CANCELED] and move to TODO_ARCHIVE.md with archive date"),
+)
+
+HELP_SYSTEM_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("--check",
+     "Validate layout, headings, status badges, unique IDs, dependencies, and Markdown"),
+    ("--init [TEXT] [--force]",
      "Create starter TODO.md (with optional project idea from TEXT/stdin) and "
      "TODO_ARCHIVE.md"),
-    ("{prog} update [--force]",
-     "Self-update {prog} from GitHub (vitalio/todo-md); makes a network call"),
-    ("{prog} check-update",
-     "Check if a newer version is available on GitHub; makes a network call"),
-    ("{prog} uninstall",
-     "Remove the installed {prog} binary (also --uninstall)"),
-    ("{prog} -V | --version", "Print version and exit 0"),
-    ("{prog} -h | --help", "Print this usage and exit 0"),
+    ("--update [--check | --force]",
+     "Check for updates (--check) or self-update {prog} from GitHub (vitalio/todo-md); "
+     "makes a network call"),
+    ("--uninstall",
+     "Remove the installed {prog} binary"),
+)
+
+HELP_COMMANDS: tuple[tuple[str, str], ...] = (
+    *HELP_VIEW_COMMANDS,
+    *HELP_LIFECYCLE_COMMANDS,
+    *HELP_SYSTEM_COMMANDS,
 )
 
 HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -186,70 +204,75 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
      "Run as if {prog} was started in filesystem directory DIR relative to current PWD "
      "(matching git -C DIR)"),
     ("-p PROJ, --project PROJ",
-     "Target workspace or .todo_projects project name/alias before subcommands "
-     "(precedence: -C/-p/--project > TODO_MD_CWD > <project>:<ID> > cwd; inside 'add', "
+     "Target .todo_projects project name/alias before commands "
+     "(precedence: -C/-p/--project > TODO_MD_CWD > <project>:<ID> > cwd; inside '--add', "
      "-p PREFIX sets the task ID prefix)"),
-    ("-w, --workspace", "Operate across all discovered workspace projects"),
-    ("--full", "Show full task sections without compacting NEW/HOLD"),
+    ("-w, --workspace",
+     "Operate across all configured .todo_projects workspace projects"),
+    ("--full",
+     "Show full task sections without compacting NEW/HOLD/REVIEW"),
     ("-c, --commit",
      "Git-commit TODO*.md after mutating commands (opt-in; creates a git commit)"),
-    ("--no-commit", "Accepted as a no-op alias (commits are disabled by default)"),
+    ("--no-commit",
+     "Accepted as a no-op alias (commits are disabled by default)"),
     ("-B, --bundle",
-     "Emit a context-bundle-protocol v1 stream for <ID> (show), last, the default view, and "
-     "overview (read-only: never changes task status)"),
-    ("--plain", "Disable bundle mode (-B/--bundle takes precedence)"),
+     "Emit a context-bundle-protocol v1 stream across any task ID, REVIEW, --next, --last, "
+     "view filter, or --overview (read-only: never changes task status)"),
+    ("--plain",
+     "Disable bundle mode (-B/--bundle takes precedence)"),
     ("role=ROLE",
-     "Bundle mode explicit role override for <ID>, show, last, overview, and the default view: "
-     "emits Role: ROLE in the bundle preamble"),
+     "Bundle mode explicit role override: emits Role: ROLE in the bundle preamble"),
+    ("-V, --version",
+     "Print version and exit 0"),
+    ("-h, --help",
+     "Print this usage and exit 0"),
 )
 
 HELP_QUEST_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("-f, --focused, --focus",
+     "Render the full view in scope with matched filter/search tasks in normal styling and "
+     "non-matching projects/tasks dimmed in gray (prints Next actionable for a single ID)"),
+    ("-s, --search QUERY",
+     "Search task IDs (<ID> and <project>:<ID>), titles, and bodies within the active "
+     "filter (case-insensitive regex or substring), highlighting matched spans in bold yellow"),
     ("-t, --tree",
      "Render nested Sub-chain milestone trees with 4-char connectors (default: flat rows "
      "in execution order)"),
-    ("--numbered[=left|right]",
-     "Add period-free row numbers padded to the widest number (default: no numbers; "
-     "side default: left)"),
-    ("-l N, --limit N, -n N", "Limit displayed rows to N (-n is a backward-compatible alias)"),
-    ("--all",
-     "Include archived DONE/CANCELED tasks from TODO_ARCHIVE.md (same as the ALL status "
-     "keyword)"),
     ("-r, --ready",
      "Show only ready tasks ranked by bugfix prefix, status tier, Quest Momentum, best chain "
      "rank, chain count, done count, and ready unlocks (rows show 🏁 FINAL · ⚡ STAGE · "
-     "🔥 COMBO · ⛓️ chain: N · 🟢 ready: +M · 🔓 unblocks: K, with chain only when N > 1 and "
-     "ready only when M > 0); also accepted by list"),
-    ("--prefix PREFIX", "Show only tasks matching single-letter ID prefix PREFIX (A-Z)"),
-    ("--include-hold", "Include HOLD tasks and branches blocked by HOLD"),
+     "🔥 COMBO · ⛓️ chain: N · 🟢 ready: +M · 🔓 unblocks: K)"),
+    ("--prefix PREFIX",
+     "Show only tasks matching single-letter ID prefix PREFIX (A-Z)"),
     ("--status STATUS",
-     "Status filter WIP|NEXT|QUESTION|NEW|HOLD|ACTIVE|ALL (also accepted as a bare "
-     "keyword); DONE|CANCELED|ARCHIVE render the list view instead"),
-    ("-f, --filter <ID>...",
-     "Filter by task IDs (bare <ID> matches across all projects in view, <project>:<ID> "
-     "matches one project); focuses and highlights by default, and prints Next actionable "
-     "for one ID; positional <ID>... under chain do the same"),
-    ("-H, --highlight [<ID>...]",
-     "Disable focus to render the full Quest-Log with matched -f/-s tasks highlighted "
-     "(or pass -H <ID>... as shorthand for -f <ID>... -H)"),
-    ("-s, --search QUERY",
-     "Search task IDs (<ID> and <project>:<ID>), titles, and bodies across all projects "
-     "in view (case-insensitive regex, substring if invalid; TODO.md only unless --all or "
-     "an archive status is set); focuses and highlights matches, or prints full sections "
-     "with --full"),
+     "Filter by status WIP|NEXT|QUESTION|NEW|HOLD|REVIEW|DONE|CANCELED (also accepted as a "
+     "positional keyword; REVIEW, DONE, and CANCELED auto-select --list)"),
+    ("--archive",
+     "Scope to archived DONE/CANCELED tasks in TODO_ARCHIVE.md (auto-selects --list; "
+     "with --done, archives directly to TODO_ARCHIVE.md)"),
+    ("--all",
+     "Include both active (TODO.md) and archived (TODO_ARCHIVE.md) tasks"),
+    ("--include-hold",
+     "Include HOLD tasks and branches blocked by HOLD in Quest-Log views"),
+    ("-n N, --limit N",
+     "Limit displayed rows to N"),
+    ("--numbered[=left|right]",
+     "Add period-free row numbers padded to the widest number (default: no numbers; "
+     "side default: left)"),
 )
 
 HELP_PREFIXES: tuple[tuple[str, str], ...] = (
-    ("F", "Feature (default prefix for add)"),
-    ("B", "Bugfix (ranked ahead of other tasks in chain)"),
-    ("D", "Design task"),
-    ("L", "Legislative rule task (agents/, AGENTS.md)"),
+    ("F", "Feature (default prefix for --add)"),
+    ("B", "Bugfix (ranked ahead of other tasks in Quest-Log)"),
+    ("D", "Design task (archived directly by --done)"),
+    ("L", "Legislative rule task (agents/, AGENTS.md; archived directly by --done)"),
     ("A-Z", "Any other letter is a custom domain prefix"),
-    ("Note", "{prog} check rejects '- Role:' and '- Target files:' lines in TODO*.md; filter with --prefix and --status"),
+    ("Note", "{prog} --check rejects '- Role:' and '- Target files:' lines in TODO*.md; filter with --prefix and --status"),
 )
 
 HELP_NOTES = (
-    "Tabular views (list, chain, projects) align status badges by display width and wrap "
-    "long descriptions into aligned columns based on terminal width (falling back to a "
+    "Tabular views (--list, Quest-Log, --projects) align status badges by display width and "
+    "wrap long descriptions into aligned columns based on terminal width (falling back to a "
     "4-space indent on narrow terminals).",
     "Mutating commands first run git pull --ff-only when an upstream is configured, then "
     "automatically validate and status-order TODO.md; pass -c / --commit to also "
@@ -270,7 +293,7 @@ HELP_ENV: tuple[tuple[str, str], ...] = (
     ("TODO_MD_BUNDLE", "Set to 1 to emit bundle streams (same as -B/--bundle)"),
     ("TODO_MD_PLAIN",
      "Set to 1 to disable bundle mode unless -B/--bundle is set (same as --plain)"),
-    ("TODO_MD_UPDATE_URL", "Override raw script URL for update / check-update"),
+    ("TODO_MD_UPDATE_URL", "Override raw script URL for --update"),
 )
 
 def help_display_width(text: str) -> int:
@@ -304,14 +327,39 @@ def _help_wrap(text: str, width: int) -> list[str]:
 def _help_fill(text: str, prog: str) -> str:
     return text.replace("{prog}", prog)
 
-def _help_table(rows: tuple[tuple[str, str], ...], prog: str) -> list[str]:
+def _help_shared_col(
+    sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...],
+    prog: str,
+) -> int:
+    max_left = 0
+    for _, rows in sections:
+        for left, _ in rows:
+            filled = _help_fill(left, prog)
+            w = len(filled)
+            if w <= HELP_MAX_LEFT and w > max_left:
+                max_left = w
+    return HELP_INDENT + (max_left or HELP_MAX_LEFT) + HELP_GAP
+
+def _help_table(
+    rows: tuple[tuple[str, str], ...],
+    prog: str,
+    col: int | None = None,
+) -> list[str]:
     lefts = [_help_fill(left, prog) for left, _ in rows]
-    col = HELP_INDENT + max(len(left) for left in lefts) + HELP_GAP
+    if col is None:
+        fitting = [len(left) for left in lefts if len(left) <= HELP_MAX_LEFT]
+        max_w = max(fitting) if fitting else min(max(len(left) for left in lefts), HELP_MAX_LEFT)
+        col = HELP_INDENT + max_w + HELP_GAP
     out: list[str] = []
     for left, (_, desc) in zip(lefts, rows):
         parts = _help_wrap(_help_fill(desc, prog), HELP_MAX_WIDTH - col) or [""]
-        out.append((" " * HELP_INDENT + left).ljust(col) + parts[0])
-        out.extend(" " * col + part for part in parts[1:])
+        pref = " " * HELP_INDENT + left
+        if len(pref) + HELP_GAP <= col:
+            out.append(pref.ljust(col) + parts[0])
+            out.extend(" " * col + part for part in parts[1:])
+        else:
+            out.append(pref)
+            out.extend(" " * col + part for part in parts)
     return [line.rstrip() for line in out]
 
 def _help_prose(text: str, prog: str) -> list[str]:
@@ -322,15 +370,19 @@ def usage_text() -> str:
     lines = ["Usage:"]
     lines += [" " * HELP_INDENT + _help_fill(item, prog) for item in HELP_USAGE]
     lines += ["", *_help_prose(HELP_INTRO, prog), ""]
-    sections = (
-        ("Commands:", HELP_COMMANDS),
+    top_sections = (
+        ("View & Search Commands:", HELP_VIEW_COMMANDS),
+        ("Task Lifecycle Commands:", HELP_LIFECYCLE_COMMANDS),
+        ("Repository & System Commands:", HELP_SYSTEM_COMMANDS),
         ("Global options:", HELP_GLOBAL_OPTIONS),
-        ("Quest-Log options (default view, chain, search):", HELP_QUEST_OPTIONS),
+        ("Quest-Log options:", HELP_QUEST_OPTIONS),
         ("Task ID prefixes:", HELP_PREFIXES),
     )
-    for title, rows in sections:
-        lines += [title, *_help_table(rows, prog), ""]
+    all_sections = (*top_sections, ("Environment:", HELP_ENV))
+    shared_col = _help_shared_col(all_sections, prog)
+    for title, rows in top_sections:
+        lines += [title, *_help_table(rows, prog, col=shared_col), ""]
     for note in HELP_NOTES:
         lines += [*_help_prose(note, prog), ""]
-    lines += ["Environment variables:", *_help_table(HELP_ENV, prog)]
+    lines += ["Environment:", *_help_table(HELP_ENV, prog, col=shared_col)]
     return "\n".join(lines) + "\n"

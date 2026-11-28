@@ -1,7 +1,7 @@
 @_discovery_scoped
 def cmd_check(base_dir: Path, explicit_dir: str | None = None) -> int:
     if not (base_dir / "TODO.md").is_file():
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} init' to create one)\n")
+        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
     errors, count = validate_all(base_dir, explicit_dir=explicit_dir)
     if errors:
@@ -358,13 +358,13 @@ def cmd_transition(
         if final_status in ("DONE", "CANCELED"):
             sys.stderr.write(
                 f"{prog_name()}: task {found['id']} is already archived as [{cur_status}]{note_detail}; "
-                f"use '{prog_name()} reopen {found['id']}' or pass --reopen with status/next to reopen it\n"
+                f"use '{prog_name()} --reopen {found['id']}' or pass --reopen with --status/--promote to reopen it\n"
             )
             return 1
         if not reopen:
             sys.stderr.write(
                 f"{prog_name()}: task {found['id']} is archived as [{cur_status}]{note_detail}; "
-                f"pass --reopen or run '{prog_name()} reopen {found['id']}' to move it back to TODO.md\n"
+                f"pass --reopen or run '{prog_name()} --reopen {found['id']}' to move it back to TODO.md\n"
             )
             return 1
 
@@ -379,12 +379,15 @@ def cmd_transition(
     if is_archived and reopen:
         if effective_note is None:
             effective_note = ""
-    elif final_status == "DONE":
-        if effective_note and today_iso not in effective_note:
-            effective_note = f"{today_iso}, {effective_note}"
-        elif effective_note is None:
-            if not existing_note:
-                effective_note = today_iso
+    elif dest_file == "TODO_ARCHIVE.md" and final_status in ("DONE", "CANCELED"):
+        raw_note = effective_note.strip() if effective_note is not None else (existing_note or "")
+        if raw_note:
+            if not STALE_COMPLETION_NOTE_RE.match(raw_note) and today_iso not in raw_note:
+                effective_note = f"{today_iso}, {raw_note}"
+            else:
+                effective_note = raw_note
+        else:
+            effective_note = today_iso
 
     tid = str(found["id"])
     sec_lines = list(found["lines"])  # type: ignore[arg-type]
@@ -409,7 +412,7 @@ def cmd_transition(
     else:
         commit_msg = f"Mark task {tid} as {final_status}: {base_title}"
 
-    if dest_file == source_file and not promote_top:
+    if dest_file == source_file and not promote_top and final_status == cur_status:
         src_path = base_dir / source_file
         orig_lines = read_if_exists(src_path).splitlines()
         in_fence = False
@@ -423,7 +426,17 @@ def cmd_transition(
                     break
         src_path.write_text("\n".join(orig_lines) + "\n", encoding="utf-8")
         sys.stdout.write(f"{prog_name()}: updated {target} -> [{final_status}] in {source_file}\n")
-        return _finalize_mutation(base_dir, commit_msg, commit=commit, no_commit=no_commit)
+        rc = _finalize_mutation(base_dir, commit_msg, commit=commit, no_commit=no_commit)
+        if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
+            unblocked = find_newly_unblocked_tasks(
+                base_dir,
+                tid,
+                base_dir=context_dir,
+                explicit_dir=explicit_dir,
+            )
+            if unblocked:
+                sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
+        return rc
 
     (base_dir / source_file).write_text(updated_source_text, encoding="utf-8")
     default_hdrs = {
@@ -437,7 +450,10 @@ def cmd_transition(
         prepend=(dest_file == "TODO_ARCHIVE.md" or (promote_top and dest_file == "TODO.md")),
     )
     if dest_file == source_file:
-        sys.stdout.write(f"{prog_name()}: promoted {target} ([{final_status}]) to top of {dest_file}\n")
+        if promote_top:
+            sys.stdout.write(f"{prog_name()}: promoted {target} ([{final_status}]) to top of {dest_file}\n")
+        else:
+            sys.stdout.write(f"{prog_name()}: updated {target} -> [{final_status}] in {source_file}\n")
     else:
         sys.stdout.write(f"{prog_name()}: moved {target} ([{final_status}]) from {source_file} -> {dest_file}\n")
     rc = _finalize_mutation(
@@ -447,7 +463,7 @@ def cmd_transition(
         no_commit=no_commit,
         promote_id=(target if promote_top and dest_file == "TODO.md" else None),
     )
-    if rc == 0 and final_status == "DONE":
+    if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
         unblocked = find_newly_unblocked_tasks(
             base_dir,
             tid,
@@ -489,6 +505,61 @@ def cmd_transition_batch(
             promote_top=promote_top,
             reopen=reopen,
             require_archived=require_archived,
+            commit=commit,
+            no_commit=no_commit,
+            sync=False,
+            context_dir=base_dir,
+            explicit_dir=explicit_dir,
+        )
+        if rc != 0:
+            return rc
+    return 0
+
+
+def _resolve_done_target_status(
+    tdir: Path,
+    tid: str,
+    force_archive: bool = False,
+) -> tuple[str, str]:
+    target = tid.strip().upper()
+    if force_archive or _task_prefix(target) in ("D", "L"):
+        return "DONE", "TODO_ARCHIVE.md"
+    todo_path = tdir / "TODO.md"
+    if todo_path.is_file():
+        for t in parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"):
+            if str(t["id"]).upper() == target:
+                st = str(t["status"]).upper()
+                if st == "REVIEW":
+                    return "DONE", "TODO_ARCHIVE.md"
+                _, h_note = _strip_heading_note(str(t["title"]))
+                if h_note and STALE_COMPLETION_NOTE_RE.match(h_note):
+                    return "DONE", "TODO_ARCHIVE.md"
+                return "REVIEW", "TODO.md"
+    return "DONE", "TODO_ARCHIVE.md"
+
+def cmd_done_batch(
+    targets: list[tuple[Path, str]],
+    note: str | None = None,
+    force_archive: bool = False,
+    commit: bool = False,
+    no_commit: bool = False,
+    base_dir: Path | None = None,
+    explicit_dir: str | None = None,
+) -> int:
+    seen_dirs: set[Path] = set()
+    for tdir, _ in targets:
+        resolved_dir = tdir.resolve()
+        if resolved_dir not in seen_dirs:
+            seen_dirs.add(resolved_dir)
+            _sync_upstream(tdir, commit, no_commit)
+    for tdir, tid in targets:
+        new_st, dest_f = _resolve_done_target_status(tdir, tid, force_archive=force_archive)
+        rc = cmd_transition(
+            tdir,
+            tid,
+            new_status=new_st,
+            dest_file=dest_f,
+            note=note,
             commit=commit,
             no_commit=no_commit,
             sync=False,
@@ -747,8 +818,8 @@ def cmd_add(
             pos.append(a)
             i += 1
 
-    if status not in ("WIP", "NEXT", "NEW", "HOLD", "QUESTION"):
-        raise SystemExit(f"{prog}: add status must be WIP, NEXT, NEW, HOLD, or QUESTION (got {status!r})")
+    if status not in ACTIVE_STATUS_ORDER:
+        raise SystemExit(f"{prog}: add status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW (got {status!r})")
 
     if len(pos) >= 2 and not re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip()):
         cand_proj = pos[0].strip().replace("\\", "/").strip("/")
@@ -886,11 +957,11 @@ def cmd_edit(
     if new_status is not None:
         if new_status in ("DONE", "CANCELED"):
             raise SystemExit(
-                f"{prog}: edit --status must be an active status (WIP, NEXT, NEW, HOLD, or QUESTION), "
-                f"got {new_status!r}; use '{prog} done' or '{prog} cancel' to archive tasks"
+                f"{prog}: edit --status must be an active status (WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW), "
+                f"got {new_status!r}; use '{prog} --done' or '{prog} --cancel' to archive tasks"
             )
-        if new_status not in ("WIP", "NEXT", "NEW", "HOLD", "QUESTION"):
-            raise SystemExit(f"{prog}: edit status must be WIP, NEXT, NEW, HOLD, or QUESTION (got {new_status!r})")
+        if new_status not in ACTIVE_STATUS_ORDER:
+            raise SystemExit(f"{prog}: edit status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW (got {new_status!r})")
 
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:

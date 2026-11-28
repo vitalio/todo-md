@@ -21,30 +21,30 @@ rules are loaded via `.context.bundle`.
   and execution paths (`queue`, `--full`) on demand.
 - Default view is the Quest-Log: `todo` (also `todo -w` and `todo <project>`)
   renders `cmd_chain()` starting with a single-line overall game progress header
-  (`<pct>% · ✅ <done>/<total> · <open> open: 🟢 <ready> ready (...) · ⏳ <blocked> blocked · ⏸️ <held> held`)
+  (`<pct>% · ✅ <done>/<total> · <open> open: 🟢 <ready> ready (...) · ⏳ <blocked> blocked · ⏸️ <held> held · 🔎 <review> review`)
   followed by `<pct>% · <done>/<total> · Chain <N> -> <root_ref>: <root_title>:` flat
   topological chains in execution order without row numbers; `--tree` / `-t` adds nested
   `<pct>% · <done>/<total> · Sub-chain -> <m_ref>: <m_title>:` milestone trees with 4-char
   connectors (`├── `, `└── `, `└─► `, `│   `) and `--numbered[=left|right]` adds
   period-free row numbers padded to the widest number. The Markdown overview lives
-  in `todo overview` (and bare `todo --full`).
-- Drill-down without leaving the Quest-Log: `--filter` / `-f <ID>...` (and positional
-  `<ID>...` under `chain` / `queue`) filters by task IDs (bare `<ID>` matches across
-  all projects in the active view, while `<project>:<ID>` matches only that project),
-  scopes to matching chains/tasks, highlights them, and prints `Next actionable: <ref>`
-  for a single ID; `--search` / `-s <QUERY>` (or `todo search`) searches task IDs
-  (`<ID>` and `<project>:<ID>`), titles, and bodies across all projects in the active
-  view (including `.todo_projects` child projects) and focuses on matches (or prints
-  full sections with `--full`); `--highlight` / `-H` is a boolean toggle that disables
-  focus to render the full Quest-Log with matched `-f` / `-s` tasks highlighted (and
-  accepts `-H <ID>...` as shorthand for `-f <ID>... -H`); `--all` includes both active
-  (`TODO.md`) and archived (`TODO_ARCHIVE.md`) tasks across Quest-Log, `-s`, and `-f`;
-  and status keywords (`WIP`, `NEXT`, `QUESTION`, `NEW`, `HOLD`, `ACTIVE`, `ALL`;
-  `DONE`, `CANCELED`, `archive` render the list view) filter rows. Multiple IDs
-  (`todo F1 F2`, `show F1,F2`) print full task sections in order.
+  in `todo --overview` (and bare `todo --full`).
+- Positional filters, contextual focus (`-f` / `--focused`), and `--<cmd>` flags:
+  all action and metadata commands require `--` (`--show`, `-l` / `--list` with `-n N` / `--limit N`,
+  `--overview`, `--projects`, `--ids`, `--next-id`, `--next`, `--last-id`, `--last`, `--add`,
+  `--edit`, `--append`, `--rename`, `--status`, `--promote`, `--done`, `--cancel`, `--reopen`,
+  `--check`, `--init`, `--update [--check | --force]`, `--uninstall`), while legacy bare command
+  names exit `2` with a `did you mean '--<cmd>'?` hint. Positional arguments without `--` act as
+  combinable filters (`<project>`, `<ID>` / `<project>:<ID>`, and `<STATUS>`: `WIP`, `NEXT`,
+  `QUESTION`, `NEW`, `HOLD`, `REVIEW`, `DONE`, `CANCELED`). Bare `todo <ID>...` renders full task
+  cards (`--show`). Without `-f`, views render only tasks/chains matching the active filter; with
+  `-f` / `--focused`, views render the full scope with matched tasks in normal styling and
+  non-matching projects/tasks dimmed in gray (`\033[2;3m` / `\033[2m`, plus `Next actionable: <ref>`
+  for a single task ID). `-s` / `--search <QUERY>` searches within the active filter and highlights
+  matched substrings in bold yellow (`\033[1;93m`). `🔎 [REVIEW]` sits at the bottom of
+  `ACTIVE_STATUS_ORDER` in `TODO.md`, acts as a satisfied prerequisite in DAG resolution, and is
+  transitioned to by `todo --done` on active non-`D*`/`L*` tasks before archiving to `✅ [DONE]`.
 - Keep `_parse_quest_log_args()` and `_quest_log()` in `src/cli.py` as the single
-  parser for the default view, `chain`, `queue`, and `search`; do not re-implement
-  flag parsing per entry point.
+  parser for views and queries; do not re-implement flag parsing per entry point.
 - Unlock feedback loop & reverse dependency visibility: closing a quest
   (`todo --done <ID>`) reports newly unlocked downstream quests (`Unblocked: ...`),
   while task cards (`--show`, `--overview`, `-B`) and `HOLD` views surface

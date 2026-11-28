@@ -215,31 +215,84 @@ def next_free_id(base_dir: Path, prefix: str = "F") -> str:
     top = highest_ids_in_use(base_dir)
     return f"{p}{top.get(p, 0) + 1}"
 
-def resolve_last_task_id(base_dir: Path, filt: str | None = None) -> str | None:
-    mode = (filt or "NEW").strip().upper()
-    if mode != "ARCHIVE" and mode not in VALID_STATUSES:
-        raise SystemExit(
-            f"{prog_name()}: unknown status or filter {filt!r}; expected {', '.join(VALID_STATUSES)}, or archive"
-        )
-    if mode in ("ARCHIVE", "DONE", "CANCELED"):
+def resolve_last_task_id(
+    base_dir: Path,
+    filt: str | frozenset[str] | None = None,
+    prefix: str | None = None,
+    ready: bool = False,
+    search: str | None = None,
+    archive: bool = False,
+    include_done: bool = False,
+    task_ids: set[str] | None = None,
+) -> str | None:
+    status_set: frozenset[str] | None = None
+    mode_archive = archive
+    mode_all = include_done
+    if isinstance(filt, (set, frozenset)):
+        status_set = frozenset(s.strip().upper() for s in filt if s.strip())
+    elif isinstance(filt, str) and filt.strip():
+        mode = filt.strip().upper()
+        if mode == "ARCHIVE":
+            mode_archive = True
+        elif mode == "ALL":
+            mode_all = True
+        elif mode not in VALID_STATUSES:
+            raise SystemExit(
+                f"{prog_name()}: unknown status or filter {filt!r}; expected {', '.join(VALID_STATUSES)}, or archive"
+            )
+        else:
+            status_set = frozenset({mode})
+    elif not mode_archive and not mode_all and prefix is None and not ready and search is None and not task_ids:
+        status_set = frozenset({"NEW"})
+
+    wanted_prefix = prefix.strip().upper() if prefix is not None else None
+    search_pat = compile_search_pattern(search) if search is not None else None
+
+    def _matches(t: dict[str, object]) -> bool:
+        tid_up = str(t["id"]).upper()
+        st_up = str(t["status"]).upper()
+        if task_ids and tid_up not in task_ids:
+            return False
+        if status_set is not None and st_up not in status_set:
+            return False
+        if wanted_prefix is not None and not _task_matches_prefix(t, wanted_prefix):
+            return False
+        if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _is_task_blocked(base_dir, t)):
+            return False
+        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir):
+            return False
+        return True
+
+    only_arch_statuses = bool(status_set and status_set <= {"DONE", "CANCELED"})
+    has_arch_statuses = bool(status_set and (status_set & {"DONE", "CANCELED"}))
+
+    if mode_archive or only_arch_statuses:
         arch_path = base_dir / "TODO_ARCHIVE.md"
         if not arch_path.is_file():
             return None
         arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md")
-        if mode == "ARCHIVE":
-            return str(arch_tasks[0]["id"]).upper() if arch_tasks else None
         for t in arch_tasks:
-            if str(t["status"]) == mode:
+            if _matches(t):
                 return str(t["id"]).upper()
         return None
+
+    candidates: list[dict[str, object]] = []
     todo_path = base_dir / "TODO.md"
-    if not todo_path.is_file():
-        return None
-    active_tasks = parse_tasks_in_text(read_if_exists(todo_path), "TODO.md")
-    matching = [t for t in active_tasks if str(t["status"]) == mode]
+    if todo_path.is_file():
+        candidates.extend(parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"))
+    if mode_all or has_arch_statuses:
+        arch_path = base_dir / "TODO_ARCHIVE.md"
+        if arch_path.is_file():
+            candidates.extend(parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"))
+
+    matching = [t for t in candidates if _matches(t)]
     if not matching:
         return None
-    if mode in ("WIP", "NEXT"):
+    if status_set is not None and status_set <= {"WIP", "NEXT"}:
+        return str(matching[0]["id"]).upper()
+    if status_set is None and matching[0]["file"] == "TODO.md" and str(matching[0]["status"]) in ("WIP", "NEXT"):
+        return str(matching[0]["id"]).upper()
+    if matching[0]["file"] == "TODO_ARCHIVE.md":
         return str(matching[0]["id"]).upper()
     return str(matching[-1]["id"]).upper()
 
