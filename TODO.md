@@ -1,6 +1,23 @@
-# 🎯 [NEXT] F90: Remove legacy todo_md binary migration shims and output strings
+# 🎯 [NEXT] B15: Fix flag-value dispatch collisions, orchestrator REVIEW/bundle scoping, alias search, and stale usage strings
 
 - Depends on: F88
+- Bump: `PATCH`
+- Fix the review findings from `F88` across `src/cli.py`, `src/commands.py`, `src/parser.py`, `src/render.py`, `install.sh`, `AGENTS.md`, and `tests/`:
+  - **Option-argument safe CLI dispatch (`src/cli.py`)**:
+    - Parse option arguments (`-C <dir>`, `-p|--project <proj>`, `-m|--note|--reason <text>`, `-b|--body <text>`, `-t|--title <text>`, `-d|--depends <spec>`, `-s|--search <query>`, `--prefix <P>`, `--status <S>`, `-n|--limit <N>`) and command positional arguments token-by-token in `_dispatch()` and `_extract_session_role()` instead of scanning raw `args` with `if "<flag>" in args` or comprehension stripping, so option values or titles matching flag names (such as `-m "--check"`, `-b "--full"`, `-b "-B"`, `-b "-h"`, `-b "-H"`, `-s "-h"`, `-s "-H"`, or `-s "role=work"`) are never misinterpreted as CLI flags or `role=<role>` overrides.
+  - **Orchestrator scope consistency for `REVIEW`, `-l` / `--overview` bundles, and `--done REVIEW` (`src/cli.py`)**:
+    - In an orchestrator repository (with `.todo_projects`), ensure `todo REVIEW` (auto-selected `--list`), `todo DONE`, `todo CANCELED`, `todo --archive`, `todo -l`, and `todo --overview` (and their `-f` / `-B` combinations) use the same project scope for both view rendering and `_collect_filtered_tasks()` bundle preamble assembly so `todo REVIEW` lists `REVIEW` tasks across configured `.todo_projects` (matching the overall Quest-Log header, `todo REVIEW -B`, and `todo REVIEW --last-id`) and `todo REVIEW -l -B` never emits mismatched `Task:`/`Workdir:` preamble headers against a single-repo prompt body.
+    - In `todo --done REVIEW` from an orchestrator without an explicit project filter, scan configured `.todo_projects` (matching `todo REVIEW -B`) when archiving `REVIEW` tasks.
+  - **Project alias (`<project_id>=<path>`) search parity (`src/cli.py`, `src/render.py`, `src/parser.py`)**:
+    - Pass the resolved project display/alias label (`project_display_name()`) into `task_matches_pattern()`, `cmd_show()`, `_show_tasks()`, `_collect_filtered_tasks()`, `resolve_last_task_id()`, `cmd_list()`, and `cmd_summary()` so `-s <alias>:<ID>` matches consistently in single-card search (`todo <alias>:<ID> -s <alias>:<ID>`), bundles (`-B`), `--last-id` / `--last`, and single-project `-l` / `--overview` views.
+  - **Usage/error strings, `install.sh`, `AGENTS.md` & dead code cleanup (`src/commands.py`, `src/cli.py`, `src/render.py`, `install.sh`, `AGENTS.md`)**:
+    - Update remaining bare subcommand references in `src/commands.py` error/usage messages (`--init`, `--add`, `--edit`, `--append`, `--rename`, `--reopen`, and `--status`/`--promote` in archived-task hints), `install.sh` tip (`$CMD_NAME --init`), and `AGENTS.md` (`todo --check`, `todo --ids`, `todo <ID> -f`, `todo --next-id <ID>`).
+    - Remove dead code left over from the CLI redesign: `QUEST_LOG_USAGE` and `_collect_task_refs()` in `src/cli.py`, and unused `cmd_last_id()`, `cmd_last()`, `cmd_archive_view()`, and `highlight_only` parameters/branches in `src/render.py`.
+- Add regression unit tests in `tests/test_cli.py`, `tests/test_commands.py`, and `tests/test_bundle.py`.
+
+# 🎯 [NEXT] F90: Remove legacy todo_md binary migration shims and output strings
+
+- Depends on: F88 -> B15
 - Bump: `PATCH`
 - Remove post-ADR-0004 legacy `todo_md` migration code across `src/`, `install.sh`, and `tests/` (retaining canonical `TODO_MD_*` environment variables):
   - `src/header.py`, `src/cli.py`, & `install.sh`: remove `LEGACY_REPO_MARKER = "todo_md-repo: vitalio/todo_md"`, `_remove_legacy_binary()`, `self_file.name == "todo_md"` target redirection in `cmd_update()`, and `todo_md` legacy binary lookup/removal in `cmd_uninstall()` and `install.sh` (updating the `mktemp` prefix in `install.sh` to `todo_install.XXXXXX`).
@@ -11,7 +28,7 @@
 # 🎯 [NEXT] F93: Implement repo-exclusive parallel execution lanes and critical-path metrics in Quest-Log
 
 - Depends on: D6
-- Depends on: F88 -> F90
+- Depends on: F88 -> B15 -> F90
 - Bump: `MINOR`
 - Implement repo-exclusive parallel execution lanes (`Lane 1..K`, `threads: K`) and chain critical-path step metrics (`steps = max(dag_depth, max_repo_open_count)`) in `src/chains.py`, `src/render_chain.py`, and `src/render.py`:
   - **Repo-exclusive lane model (`src/chains.py`)**:
@@ -27,7 +44,7 @@
 # 🎯 [NEXT] F92: Implement reverse dependency visibility (Blocks: ...) and explicit HOLD review workflow
 
 - Depends on: D3
-- Depends on: F88 -> F90
+- Depends on: F88 -> B15 -> F90
 - Bump: `MINOR`
 - Implement reverse dependency visibility (`Blocks: ...`) and explicit `HOLD` review support across `src/dag.py`, `src/render.py`, `src/bundle.py`, `src/header.py`, `agents/todo.md`, and `README.md`:
   - **Reverse dependency summary (`src/dag.py`, `src/render.py`)**:
@@ -43,7 +60,7 @@
 # 🎯 [NEXT] F91: Implement standalone task file mode (-F / --file) and automatic active/archive file creation
 
 - Depends on: D2
-- Depends on: F88 -> F90
+- Depends on: F88 -> B15 -> F90
 - Bump: `MINOR`
 - Implement `-F <path>` / `--file <path>` and automatic active/archive task file creation across `src/workspace.py`, `src/parser.py`, `src/dag.py`, `src/render.py`, `src/render_chain.py`, `src/commands.py`, `src/cli.py`, and `src/header.py`:
   - **Canonical file-pair resolution (`src/workspace.py`)**:
