@@ -53,7 +53,7 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(rule_meta, {"kind": "rule", "id": "vitalio/todo-md:todo", "chain": ["vitalio/todo-md"]})
         self.assertNotIn("# Description:", rule_body)
         self.assertNotIn("[if ", rule_body)
-        self.assertIn("`L` is a", rule_body)
+        self.assertIn("--depends", rule_body)
         task_meta, task_body = parts[1]
         self.assertEqual(
             task_meta, {"kind": "prompt", "id": "F1", "name": "TODO.md:F1", "chain": ["vitalio/todo-md"]}
@@ -83,7 +83,7 @@ class TestBundle(TodoMdTestCase):
         self.assertNotIn("Role", f_headers)
         self.assertNotIn("Files", f_headers)
         self.assertIn("# ⚪ [NEW] F1:", self._todo())
-        self.assertIn("Task ID prefixes", f_parts[0][1])
+        self.assertIn("--depends", f_parts[0][1])
 
         r_d = self._run([str(SCRIPT), "--bundle", "D1"], check=True)
         d_headers, _ = self._parse(r_d.stdout)
@@ -116,7 +116,7 @@ class TestBundle(TodoMdTestCase):
                 self.assertEqual(headers["Workdir"], str(self.tmp.resolve()))
                 self.assertEqual([m["kind"] for m, _ in parts], ["rule", "prompt"])
                 self.assertNotIn("# Description:", parts[0][1])
-                self.assertIn("Task ID prefixes", parts[0][1])
+                self.assertIn("--depends", parts[0][1])
                 self.assertEqual(
                     parts[1][0], {"kind": "prompt", "name": "todo", "chain": ["vitalio/todo-md"]}
                 )
@@ -201,6 +201,40 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(h_filt_b["Prefix"], "F")
         self.assertEqual(h_filt_b["Status"], "NEXT")
         self.assertEqual(h_filt_b["Workdir"], str(child_b.resolve()))
+
+        # 5. Orchestrator scope consistency across todo REVIEW, todo REVIEW -l -B, todo --overview REVIEW -B, and todo --done REVIEW
+        r_rev_list = self._run([str(SCRIPT), "REVIEW"], cwd=str(orch), check=True)
+        self.assertIn("proj-a:F1", r_rev_list.stdout)
+        self.assertIn("proj-a:F2", r_rev_list.stdout)
+
+        # Single-repo explicit -l (`todo REVIEW -l -B`) scopes both prompt body and preamble headers to orch
+        r_rev_l_b = self._run([str(SCRIPT), "REVIEW", "-l", "-B"], cwd=str(orch), check=True)
+        h_rev_l_b, p_rev_l_b = self._parse(r_rev_l_b.stdout)
+        self.assertNotIn("Task", h_rev_l_b)
+        self.assertEqual(h_rev_l_b["Workdir"], str(orch.resolve()))
+        self.assertIn("No matching tasks", p_rev_l_b[1][1])
+
+        # Single-repo explicit --overview (`todo REVIEW --overview -B`) scopes both prompt body and preamble headers to orch
+        r_rev_ov_b = self._run([str(SCRIPT), "REVIEW", "--overview", "-B"], cwd=str(orch), check=True)
+        h_rev_ov_b, _ = self._parse(r_rev_ov_b.stdout)
+        self.assertNotIn("Task", h_rev_ov_b)
+        self.assertEqual(h_rev_ov_b["Workdir"], str(orch.resolve()))
+
+        # Workspace -w -l (`todo -w REVIEW -l -B`) includes child_a REVIEW tasks in both prompt body and preamble headers
+        r_rev_wl_b = self._run([str(SCRIPT), "-w", "REVIEW", "-l", "-B"], cwd=str(orch), check=True)
+        h_rev_wl_b, p_rev_wl_b = self._parse(r_rev_wl_b.stdout)
+        self.assertEqual(h_rev_wl_b["Task"], "F1,F2")
+        self.assertEqual(h_rev_wl_b["Workdir"], str(child_a.resolve()))
+        self.assertIn("proj-a:F1", p_rev_wl_b[1][1])
+        self.assertIn("proj-a:F2", p_rev_wl_b[1][1])
+
+        # `todo --done REVIEW` from orchestrator without project filter archives REVIEW tasks across configured .todo_projects
+        r_done_rev = self._run([str(SCRIPT), "--done", "REVIEW", "-m", "approved"], cwd=str(orch), check=True)
+        self.assertIn("moved F1 ([DONE])", r_done_rev.stdout)
+        self.assertIn("moved F2 ([DONE])", r_done_rev.stdout)
+        r_done_list = self._run([str(SCRIPT), "DONE"], cwd=str(orch), check=True)
+        self.assertIn("proj-a:F1", r_done_list.stdout)
+        self.assertIn("proj-a:F2", r_done_list.stdout)
 
     def test_explicit_bundle_activation_and_plain_pipe_default(self):
         self._setup_task()
@@ -297,7 +331,7 @@ class TestBundle(TodoMdTestCase):
                 r = self._run([str(SCRIPT), "--bundle", *args], check=True)
                 headers, parts = self._parse(r.stdout)
                 self.assertEqual(headers["Role"], role)
-                self.assertIn("Task ID prefixes", parts[0][1])
+                self.assertIn("--depends", parts[0][1])
                 self.assertIn("# 🎯 [NEXT] F1:", self._todo())
 
     def test_role_override_on_context_streams(self):
@@ -313,16 +347,16 @@ class TestBundle(TodoMdTestCase):
                 headers, parts = self._parse(r.stdout)
                 self.assertNotIn("Task", headers)
                 self.assertEqual(headers["Role"], expected_role)
-                self.assertIn("Task ID prefixes", parts[0][1])
+                self.assertIn("--depends", parts[0][1])
         r = self._run([str(SCRIPT), "--bundle", "--last", "NEXT", "role=plan"], check=True)
         headers, parts = self._parse(r.stdout)
         self.assertEqual((headers["Task"], headers["Role"]), ("F1", "plan"))
-        self.assertIn("Task ID prefixes", parts[0][1])
+        self.assertIn("--depends", parts[0][1])
 
     def test_embedded_rule_is_single_pure_markdown_file(self):
         mod = self.todo_md_mod
         full = mod.get_embedded_todo_rule()
-        self.assertIn("Task ID prefixes", full)
+        self.assertIn("--depends", full)
         self.assertFalse(hasattr(mod, "EMBEDDED_RULE_TODO_MD_WORK"))
         self.assertFalse((ROOT / "agents" / "todo_md.md").exists())
         self.assertNotIn("{cmd:todo}", full)

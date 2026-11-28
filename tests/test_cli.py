@@ -41,19 +41,18 @@ class TestCli(TodoMdTestCase):
 
         self.assertNotIn("--agents", rh.stdout)
         rule_txt = (ROOT / "agents/todo.md").read_text(encoding="utf-8")
-        self.assertIn("Repository scope only", rule_txt)
-        self.assertIn("🎯 [NEXT]", rule_txt)
-        self.assertIn("🔎 [REVIEW]", rule_txt)
+        rule_lines = rule_txt.splitlines()
+        self.assertGreaterEqual(len(rule_lines), 25)
+        self.assertLessEqual(len(rule_lines), 30)
         self.assertIn("TODO_ARCHIVE.md", rule_txt)
         self.assertIn("--reopen <ID>", rule_txt)
         self.assertNotIn("[-c]", rule_txt)
         self.assertNotIn("Mode: ", rule_txt)
         self.assertIn("-C <dir>", rule_txt)
         self.assertIn("-p <project>` / `--project", rule_txt)
-        self.assertIn("do not run `{cmd:todo} --all --tree", rule_txt)
+        self.assertIn("Do not run `{cmd:todo} --all --tree`", rule_txt)
         self.assertIn("-l|--list", rule_txt)
         self.assertIn("-r, --ready", rh.stdout)
-        self.assertIn("Chain integration (both directions)", rule_txt)
         self.assertNotIn("queue <ID>", rh.stdout)
         self.assertNotIn("Alias for chain", rh.stdout)
         for help_frag in (
@@ -91,14 +90,16 @@ class TestCli(TodoMdTestCase):
         self.assertIn("--next-id", rule_txt)
         self.assertIn("--last-id", rule_txt)
         self.assertIn("A -> B -> C", rule_txt)
-        self.assertIn("do not introduce a separate `- Order:` field", rule_txt)
-        self.assertIn("Status readiness contract:", rule_txt)
-        self.assertIn("`NEW` for unscoped tasks needing planning", rule_txt)
-        self.assertIn("`NEXT` for scoped tasks ready for execution", rule_txt)
-        self.assertIn("auto-assigns and prints the new `<ID>`", rule_txt)
-        self.assertIn('"X, A -> B, Y"` parses as `"(X, A) -> (B, Y)"', rule_txt)
+        self.assertIn("do not add a", rule_txt)
+        self.assertIn("separate `- Order:` field", rule_txt)
+        self.assertIn("auto-assigns and prints `<ID>`", rule_txt)
+        self.assertIn('"X, A -> B, Y"`', rule_txt)
+        self.assertIn('"(X, A) -> (B, Y)"', rule_txt)
         self.assertIn('"X, Y; A -> B"', rule_txt)
-        self.assertIn("to physical directory paths", rule_txt)
+        self.assertNotIn("Status readiness contract:", rule_txt)
+        self.assertNotIn("Task ID prefixes (`A-Z`):", rule_txt)
+        self.assertNotIn("context-bundle-protocol", rule_txt)
+        self.assertNotIn("auto-normalize", rule_txt)
         self.assertNotIn("{cmd:todo} --ids", rule_txt)
         self.assertNotIn("Bundle-Name", rule_txt)
         self.assertNotIn("Files:", rule_txt)
@@ -111,9 +112,15 @@ class TestCli(TodoMdTestCase):
         self.assertIn("L Legislative rule task (agents/, AGENTS.md; archived directly by --done)", flat)
         self.assertNotIn("--role", rh.stdout)
         self.assertNotIn("--by-role", rh.stdout)
-        self.assertIn("Task ID prefixes (`A-Z`): `F` is a feature", rule_txt)
-        self.assertIn("rejects `- Role:` and `- Target files:`", rule_txt)
         self.assertIn("[-B|--bundle]", rule_txt)
+        agents_doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("~25-30 lines", agents_doc)
+        self.assertIn("todo --check", agents_doc)
+        self.assertIn("todo --ids", agents_doc)
+        self.assertIn("todo <ID> -f", agents_doc)
+        self.assertIn("todo --next-id <ID>", agents_doc)
+        for unimpl in ("-F <path>", "--file <path>", "todo HOLD -B", "Lane 1..K", "[⏳ repo #N]"):
+            self.assertNotIn(unimpl, agents_doc)
         self.assertIn("-B, --bundle", rh.stdout)
         self.assertFalse((ROOT / "install.ps1").exists())
 
@@ -743,6 +750,122 @@ class TestCli(TodoMdTestCase):
         r_c_ws_err = self._run([str(SCRIPT), "-C", str(child_rb), "-w", "--next-id"], cwd=str(orch), env=env_proj)
         self.assertNotEqual(r_c_ws_err.returncode, 0, msg=r_c_ws_err.stdout)
         self.assertIn(".todo_projects", r_c_ws_err.stderr)
+
+    def test_option_values_and_titles_matching_flags_or_role_do_not_collide(self):
+        proj = self.tmp / "flag_val_collision"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+
+        # Adding tasks with body/note/title values matching flag names (-h, -V, -H, -B, --full, --check, role=work)
+        r_add1 = self._run(
+            [str(SCRIPT), "--add", "F", "role=work", "-m", "--check", "-b", "--full", "-b", "-B", "-b", "-h", "-b", "-H"],
+            cwd=str(proj),
+            check=True,
+        )
+        self.assertIn("added F1", r_add1.stdout)
+        self.assertNotIn("Bundle-Protocol:", r_add1.stdout)
+        self.assertNotIn("Usage:", r_add1.stdout)
+
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# ⚪ [NEW] F1: role=work — *--check*", todo_txt)
+        self.assertIn("--full\n-B\n-h\n-H", todo_txt)
+
+        # Editing title/note/body with flag names (-t "--check", -t "-h", -t "-H", -t "--full", -t "-B", -m "--edit")
+        for flag_title in ("--check", "-h", "-H", "--full", "-B", "--done"):
+            with self.subTest(flag_title=flag_title):
+                self._run(
+                    [str(SCRIPT), "--edit", "F1", "-t", flag_title, "-m", "--edit", "-b", "--check"],
+                    cwd=str(proj),
+                    check=True,
+                )
+                self.assertIn(f"F1: {flag_title} — *--edit*", (proj / "TODO.md").read_text(encoding="utf-8"))
+
+        # Restore F1 content with flag tokens so search queries can match them
+        self._run(
+            [str(SCRIPT), "--edit", "F1", "-t", "Flag tokens in body", "-b", "Contains -h and -H and --full and -B and role=work and --check."],
+            cwd=str(proj),
+            check=True,
+        )
+        for query in ("-h", "-H", "--full", "-B", "role=work", "--check"):
+            with self.subTest(search_query=query):
+                r_s = self._run([str(SCRIPT), "-s", query], cwd=str(proj), check=True)
+                self.assertIn("Flag tokens in body", r_s.stdout)
+                self.assertNotIn("Usage:", r_s.stdout)
+                self.assertNotIn("Bundle-Protocol:", r_s.stdout)
+                r_card_s = self._run([str(SCRIPT), "F1", "-s", query], cwd=str(proj), check=True)
+                self.assertIn("Task: F1", r_card_s.stdout)
+
+        # Mutating status/promote/done/cancel with -m matching command flags
+        self._run([str(SCRIPT), "--promote", "F1", "-m", "--promote"], cwd=str(proj), check=True)
+        self.assertIn("— *--promote*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self._run([str(SCRIPT), "--status", "F1", "WIP", "-m", "--status"], cwd=str(proj), check=True)
+        self.assertIn("— *--status*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self._run([str(SCRIPT), "--done", "F1", "-m", "--done"], cwd=str(proj), check=True)
+        self.assertIn("# 🔎 [REVIEW] F1: Flag tokens in body — *--done*", (proj / "TODO.md").read_text(encoding="utf-8"))
+
+    def test_project_alias_search_parity_across_card_bundle_last_list_and_overview(self):
+        ws = self.tmp / "ws_alias_search"
+        orch = ws / "orch"
+        ext_rb = ws / "external-run-block-checkout"
+        for d in (orch, ext_rb):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "-C", str(d), "--init"], check=True)
+        (orch / ".todo_projects").write_text("orch\nrb=../external-run-block-checkout\n", encoding="utf-8")
+
+        self._run(
+            [str(SCRIPT), "-C", str(ext_rb), "--add", "F", "Aliased runner feature", "--next", "-b", "Alias target body."],
+            check=True,
+        )
+
+        # 1. Single-card search with alias (`todo rb:F1 -s rb:F1` and `todo rb F1 -s rb:F1`)
+        for show_args in (["rb:F1", "-s", "rb:F1"], ["rb", "F1", "-s", "rb:F1"], ["--show", "rb:F1", "-s", "rb:F1"]):
+            with self.subTest(show_args=show_args):
+                r_show = self._run([str(SCRIPT), *show_args], cwd=str(orch), check=True)
+                self.assertIn("Task: F1", r_show.stdout)
+                self.assertIn("Aliased runner feature", r_show.stdout)
+
+        # 2. Bundle with alias search (`todo rb:F1 -s rb:F1 -B`, `todo rb -s rb:F1 -B`, `todo -s rb:F1 -B`)
+        for b_args in (["rb:F1", "-s", "rb:F1", "-B"], ["rb", "-s", "rb:F1", "-B"], ["-s", "rb:F1", "-B"]):
+            with self.subTest(b_args=b_args):
+                r_b = self._run([str(SCRIPT), *b_args], cwd=str(orch), check=True)
+                self.assertIn("Bundle-Protocol: 1", r_b.stdout)
+                self.assertIn("Task: F1", r_b.stdout)
+                self.assertIn(f"Workdir: {ext_rb.resolve()}", r_b.stdout)
+
+        # 3. --last-id and --last with alias search
+        self.assertEqual(
+            self._run([str(SCRIPT), "rb:F1", "-s", "rb:F1", "--last-id"], cwd=str(orch), check=True).stdout.strip(),
+            "rb:F1",
+        )
+        self.assertEqual(
+            self._run([str(SCRIPT), "rb", "-s", "rb:F1", "--last-id"], cwd=str(orch), check=True).stdout.strip(),
+            "F1",
+        )
+        self.assertEqual(
+            self._run([str(SCRIPT), "-s", "rb:F1", "--last-id"], cwd=str(orch), check=True).stdout.strip(),
+            "rb:F1",
+        )
+        r_last = self._run([str(SCRIPT), "-s", "rb:F1", "--last"], cwd=str(orch), check=True)
+        self.assertIn("Task: F1", r_last.stdout)
+
+        # 4. Single-project -l and --overview with alias search (`todo rb -l -s rb:F1`, `todo rb --overview -s rb:F1`, `todo --full -s rb:F1`)
+        r_lst = self._run([str(SCRIPT), "rb", "-l", "-s", "rb:F1"], cwd=str(orch), check=True)
+        self.assertIn("F1", r_lst.stdout)
+        self.assertIn("Aliased runner feature", r_lst.stdout)
+
+        r_ov = self._run([str(SCRIPT), "rb", "--overview", "-s", "rb:F1"], cwd=str(orch), check=True)
+        self.assertIn("F1: Aliased runner feature", r_ov.stdout)
+
+        r_full_s = self._run([str(SCRIPT), "--full", "-s", "rb:F1"], cwd=str(orch), check=True)
+        self.assertIn("Task: F1", r_full_s.stdout)
+
+        # 5. Removed dead helpers are absent from compiled module
+        for dead_sym in ("QUEST_LOG_USAGE", "_collect_task_refs", "cmd_last_id", "cmd_last", "cmd_archive_view"):
+            with self.subTest(dead_sym=dead_sym):
+                self.assertFalse(hasattr(self.todo_md_mod, dead_sym))
+        install_txt = INSTALL_SH.read_text(encoding="utf-8")
+        self.assertIn("$CMD_NAME --init", install_txt)
+        self.assertNotIn("$CMD_NAME init'", install_txt)
 
 
 if __name__ == "__main__":

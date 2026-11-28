@@ -1062,7 +1062,7 @@ class TestCommands(TodoMdTestCase):
             with self.subTest(bad_add=bad_add):
                 r_err = self._run([str(SCRIPT), *bad_add])
                 self.assertNotEqual(r_err.returncode, 0, msg=r_err.stdout)
-                self.assertIn("usage: todo add", r_err.stderr)
+                self.assertIn("usage: todo --add", r_err.stderr)
                 self.assertIn("[--depends SPEC]", r_err.stderr)
 
         self._run([str(SCRIPT), "--check"], check=True)

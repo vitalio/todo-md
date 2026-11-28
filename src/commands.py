@@ -186,7 +186,7 @@ def cmd_init(
         elif a == "--no-commit":
             no_commit = True
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for init: {a}")
+            raise SystemExit(f"{prog}: unknown option for --init: {a}")
         else:
             pos.append(a)
     _sync_upstream(base_dir, commit, no_commit)
@@ -604,17 +604,17 @@ def cmd_reopen(
             note = argv[i + 1]
             i += 2
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for reopen: {a}")
+            raise SystemExit(f"{prog}: unknown option for --reopen: {a}")
         else:
             pos.append(a)
             i += 1
 
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
-        raise SystemExit(f"{prog}: usage: {prog} reopen <ID>... [--status STATUS] [-m NOTE]")
+        raise SystemExit(f"{prog}: usage: {prog} --reopen <ID>... [--status STATUS] [-m NOTE]")
     if target_status not in ACTIVE_STATUS_ORDER:
         raise SystemExit(
-            f"{prog}: reopen --status must be an active status ({', '.join(ACTIVE_STATUS_ORDER)}), got {target_status!r}"
+            f"{prog}: --reopen --status must be an active status ({', '.join(ACTIVE_STATUS_ORDER)}), got {target_status!r}"
         )
     targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     return cmd_transition_batch(
@@ -813,13 +813,13 @@ def cmd_add(
             depends_raw.append(argv[i + 1])
             i += 2
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for add: {a}")
+            raise SystemExit(f"{prog}: unknown option for --add: {a}")
         else:
             pos.append(a)
             i += 1
 
     if status not in ACTIVE_STATUS_ORDER:
-        raise SystemExit(f"{prog}: add status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW (got {status!r})")
+        raise SystemExit(f"{prog}: --add status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW (got {status!r})")
 
     if len(pos) >= 2 and not re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip()):
         cand_proj = pos[0].strip().replace("\\", "/").strip("/")
@@ -850,7 +850,7 @@ def cmd_add(
             raise SystemExit(f"{prog}: invalid ID prefix {first!r}; expected a single letter A-Z (e.g. F, B, P)")
     else:
         raise SystemExit(
-            f"{prog}: usage: {prog} add [<PREFIX>] <TITLE> [-p PREFIX] [-q|--quiet] [--next] [--status STATUS] [-m NOTE] [-b BODY] [--depends SPEC]"
+            f"{prog}: usage: {prog} --add [<PREFIX>] <TITLE> [-p PREFIX] [-q|--quiet] [--next] [--status STATUS] [-m NOTE] [-b BODY] [--depends SPEC]"
         )
 
     if not title:
@@ -949,7 +949,7 @@ def cmd_edit(
             depends_raw.append(argv[i + 1])
             i += 2
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for edit: {a}")
+            raise SystemExit(f"{prog}: unknown option for --edit: {a}")
         else:
             pos.append(a)
             i += 1
@@ -957,22 +957,22 @@ def cmd_edit(
     if new_status is not None:
         if new_status in ("DONE", "CANCELED"):
             raise SystemExit(
-                f"{prog}: edit --status must be an active status (WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW), "
+                f"{prog}: --edit --status must be an active status (WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW), "
                 f"got {new_status!r}; use '{prog} --done' or '{prog} --cancel' to archive tasks"
             )
         if new_status not in ACTIVE_STATUS_ORDER:
-            raise SystemExit(f"{prog}: edit status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW (got {new_status!r})")
+            raise SystemExit(f"{prog}: --edit status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW (got {new_status!r})")
 
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
         raise SystemExit(
-            f"{prog}: usage: {prog} edit <ID>... [--next] [--status STATUS] [-t TITLE] [-m NOTE] [-b BODY] [--depends SPEC]"
+            f"{prog}: usage: {prog} --edit <ID>... [--next] [--status STATUS] [-t TITLE] [-m NOTE] [-b BODY] [--depends SPEC]"
         )
     body = _resolve_body_arg(body_parts or None)
     depends_clauses = _normalize_depends_clauses(depends_raw) if depends_raw is not None else None
     if new_status is None and new_title is None and note is None and body is None and depends_clauses is None:
         raise SystemExit(
-            f"{prog}: edit requires at least one of --next, --status STATUS, -t TITLE, -m NOTE, -b BODY, --depends, or stdin"
+            f"{prog}: --edit requires at least one of --next, --status STATUS, -t TITLE, -m NOTE, -b BODY, --depends, or stdin"
         )
     targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     seen_dirs: set[Path] = set()
@@ -1043,7 +1043,7 @@ def _edit_single_task(
             note_detail = f" (closing note: {old_note})" if old_note else ""
             sys.stderr.write(
                 f"{prog}: task {tid} is archived as [{status}]{note_detail}; "
-                f"use '{prog} reopen {tid}' or pass --reopen with status/next to reopen it\n"
+                f"use '{prog} --reopen {tid}' or pass --reopen with --status/--promote to reopen it\n"
             )
             return 1
         final_status = new_status if new_status is not None else status
@@ -1112,17 +1112,17 @@ def cmd_append(
             body_parts.append(argv[i + 1])
             i += 2
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for append: {a}")
+            raise SystemExit(f"{prog}: unknown option for --append: {a}")
         else:
             pos.append(a)
             i += 1
 
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
-        raise SystemExit(f"{prog}: usage: {prog} append <ID>... [-b TEXT]")
+        raise SystemExit(f"{prog}: usage: {prog} --append <ID>... [-b TEXT]")
     body = _resolve_body_arg(body_parts or None)
     if not body or not body.strip():
-        raise SystemExit(f"{prog}: append requires non-empty text via -b TEXT or stdin")
+        raise SystemExit(f"{prog}: --append requires non-empty text via -b TEXT or stdin")
     targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
@@ -1186,7 +1186,7 @@ def _append_single_task(
     return 1
 
 def _parse_rename_pairs(prog: str, pos: list[str]) -> list[tuple[str, str]]:
-    usage = f"{prog}: usage: {prog} rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>... [-c]"
+    usage = f"{prog}: usage: {prog} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>... [-c]"
     if not pos:
         raise SystemExit(usage)
     if len(pos) == 2 and "=" not in pos[0] and "=" not in pos[1] and "," not in pos[0] and "," not in pos[1]:
@@ -1317,7 +1317,7 @@ def cmd_rename(
         elif a == "--no-commit":
             no_commit = True
         elif a.startswith("-"):
-            raise SystemExit(f"{prog}: unknown option for rename: {a}")
+            raise SystemExit(f"{prog}: unknown option for --rename: {a}")
         else:
             pos.append(a)
     raw_pairs = _parse_rename_pairs(prog, pos)

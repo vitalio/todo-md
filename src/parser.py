@@ -224,6 +224,7 @@ def resolve_last_task_id(
     archive: bool = False,
     include_done: bool = False,
     task_ids: set[str] | None = None,
+    project_label: str | None = None,
 ) -> str | None:
     status_set: frozenset[str] | None = None
     mode_archive = archive
@@ -259,7 +260,7 @@ def resolve_last_task_id(
             return False
         if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _is_task_blocked(base_dir, t)):
             return False
-        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir):
+        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir, project_label=project_label):
             return False
         return True
 

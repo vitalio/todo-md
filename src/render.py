@@ -95,6 +95,7 @@ def cmd_summary(
     include_done: bool = False,
     targets: list[tuple[Path, str]] | None = None,
     limit: int | None = None,
+    project_label: str | None = None,
 ) -> int:
     todo_path = base_dir / "TODO.md"
     arch_path = base_dir / "TODO_ARCHIVE.md"
@@ -184,7 +185,7 @@ def cmd_summary(
             return False
         if has_target_filter and not ((b_res, tid_up) in target_set or tid_up in unscoped_ids):
             return False
-        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir):
+        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir, project_label=project_label):
             return False
         return True
 
@@ -228,73 +229,6 @@ def cmd_ids(base_dir: Path) -> int:
         sys.stdout.write(legend_line + "\n")
     return 0
 
-def cmd_last_id(
-    base_dir: Path,
-    filt: str | frozenset[str] | None = None,
-    prefix: str | None = None,
-    ready: bool = False,
-    search: str | None = None,
-    archive: bool = False,
-    include_done: bool = False,
-    task_ids: set[str] | None = None,
-) -> int:
-    tid = resolve_last_task_id(
-        base_dir,
-        filt=filt,
-        prefix=prefix,
-        ready=ready,
-        search=search,
-        archive=archive,
-        include_done=include_done,
-        task_ids=task_ids,
-    )
-    if not tid:
-        if isinstance(filt, (set, frozenset)) and filt:
-            label = ",".join(sorted(filt))
-        elif isinstance(filt, str) and filt.strip():
-            label = filt.strip()
-        elif archive:
-            label = "archive"
-        else:
-            label = "NEW"
-        sys.stderr.write(f"{prog_name()}: no matching task found for {label!r} under {base_dir}\n")
-        return 1
-    sys.stdout.write(f"{tid}\n")
-    return 0
-
-def cmd_last(
-    base_dir: Path,
-    filt: str | frozenset[str] | None = None,
-    prefix: str | None = None,
-    ready: bool = False,
-    search: str | None = None,
-    archive: bool = False,
-    include_done: bool = False,
-    task_ids: set[str] | None = None,
-) -> int:
-    tid = resolve_last_task_id(
-        base_dir,
-        filt=filt,
-        prefix=prefix,
-        ready=ready,
-        search=search,
-        archive=archive,
-        include_done=include_done,
-        task_ids=task_ids,
-    )
-    if not tid:
-        if isinstance(filt, (set, frozenset)) and filt:
-            label = ",".join(sorted(filt))
-        elif isinstance(filt, str) and filt.strip():
-            label = filt.strip()
-        elif archive:
-            label = "archive"
-        else:
-            label = "NEW"
-        sys.stderr.write(f"{prog_name()}: no matching task found for {label!r} under {base_dir}\n")
-        return 1
-    return cmd_show(base_dir, tid, search=search)
-
 def format_task_card(
     base_dir: Path,
     t: dict[str, object],
@@ -334,6 +268,7 @@ def cmd_show(
     task_id: str,
     search: str | None = None,
     use_color: bool | None = None,
+    project_label: str | None = None,
 ) -> int:
     target = task_id.strip().upper()
     p_res = base_dir.resolve()
@@ -348,7 +283,7 @@ def cmd_show(
     t = task_cache[p_res].get(target)
     if t is not None:
         pat = compile_search_pattern(search) if search is not None else None
-        if pat is not None and not task_matches_pattern(t, pat, base_dir):
+        if pat is not None and not task_matches_pattern(t, pat, base_dir, project_label=project_label):
             sys.stderr.write(f"{prog_name()}: no tasks match {search!r}\n")
             return 1
         sys.stdout.write(format_task_card(base_dir, t, include_headers=True, search_pat=pat, use_color=use_color))
@@ -868,8 +803,8 @@ def cmd_list(
     targets: list[tuple[Path, str]] | None = None,
     focus: list[tuple[Path, str]] | None = None,
     search: str | None = None,
-    highlight_only: bool = False,
     focused: bool = False,
+    project_label: str | None = None,
 ) -> int:
     mode = (filt or "active").strip().lower()
     tasks = collect_all_tasks(base_dir)
@@ -955,9 +890,9 @@ def cmd_list(
             return False
         if has_focus_filter and not ((b_res, tid_up) in focus_set or tid_up in focus_unscoped):
             return False
-        if has_target_filter and not highlight_only and not ((b_res, tid_up) in target_set or tid_up in unscoped_ids):
+        if has_target_filter and not ((b_res, tid_up) in target_set or tid_up in unscoped_ids):
             return False
-        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir):
+        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir, project_label=project_label):
             return False
         return True
 
@@ -970,24 +905,7 @@ def cmd_list(
         or search_pat is not None
     )
 
-    if focused or highlight_only:
-        if not focused and highlight_only:
-            # Legacy highlight_only mode: filter by non-search criteria, highlight search/targets
-            pre_shown = []
-            for t in shown:
-                tid_up = str(t["id"]).upper()
-                st_up = str(t["status"]).upper()
-                if status_set is not None and st_up not in status_set:
-                    continue
-                if wanted_prefix is not None and not _task_matches_prefix(t, wanted_prefix):
-                    continue
-                if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _dep_info(t)[0]):
-                    continue
-                if has_focus_filter and not ((b_res, tid_up) in focus_set or tid_up in focus_unscoped):
-                    continue
-                pre_shown.append(t)
-            shown = pre_shown
-    else:
+    if not focused:
         shown = [t for t in shown if _item_matches(t)]
 
     if limit is not None:
@@ -1036,22 +954,12 @@ def cmd_list(
             rendered = _wrap_table_row(row_prefix, desc, term_width) + "\n"
             is_match = _item_matches(t) if has_any_filter else True
             is_dimmed = bool(focused and has_any_filter and not is_match)
-            is_hl = bool(
-                not focused
-                and highlight_only
-                and (
-                    (b_res, tid_up) in target_set
-                    or tid_up in unscoped_ids
-                    or (search_pat is not None and task_matches_pattern(t, search_pat, base_dir))
-                )
-            )
             sys.stdout.write(
                 _style_task_row(
                     rendered,
                     is_dimmed=is_dimmed,
                     is_done=(st_str == "DONE"),
                     is_canceled=(st_str == "CANCELED"),
-                    is_highlighted=is_hl,
                     search_pat=(search_pat if is_match else None),
                     use_color=use_color,
                 )
@@ -1250,7 +1158,6 @@ def cmd_workspace_list(
     targets: list[tuple[Path, str]] | None = None,
     focus: list[tuple[Path, str]] | None = None,
     search: str | None = None,
-    highlight_only: bool = False,
     focused: bool = False,
     project_filters: set[Path] | None = None,
     explicit_dir: str | None = None,
@@ -1339,7 +1246,7 @@ def cmd_workspace_list(
             return False
         if has_focus_filter and not ((p_res, tid_up) in focus_set or tid_up in focus_unscoped):
             return False
-        if has_target_filter and not highlight_only and not ((p_res, tid_up) in target_set or tid_up in unscoped_ids):
+        if has_target_filter and not ((p_res, tid_up) in target_set or tid_up in unscoped_ids):
             return False
         if search_pat is not None and not task_matches_pattern(t, search_pat, proj_dir, project_label=name):
             return False
@@ -1355,26 +1262,7 @@ def cmd_workspace_list(
         or search_pat is not None
     )
 
-    if focused or highlight_only:
-        if not focused and highlight_only:
-            pre_items = []
-            for name, proj_dir, t in items:
-                p_res = proj_dir.resolve()
-                tid_up = str(t["id"]).upper()
-                st_up = str(t["status"]).upper()
-                if proj_filter_set is not None and p_res not in proj_filter_set:
-                    continue
-                if status_set is not None and st_up not in status_set:
-                    continue
-                if wanted_prefix is not None and not _task_matches_prefix(t, wanted_prefix):
-                    continue
-                if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _ws_dep_info(proj_dir, t)[0]):
-                    continue
-                if has_focus_filter and not ((p_res, tid_up) in focus_set or tid_up in focus_unscoped):
-                    continue
-                pre_items.append((name, proj_dir, t))
-            items = pre_items
-    else:
+    if not focused:
         items = [(name, proj_dir, t) for name, proj_dir, t in items if _ws_item_matches(name, proj_dir, t)]
 
     if limit is not None:
@@ -1427,15 +1315,6 @@ def cmd_workspace_list(
         is_match = _ws_item_matches(name, proj_dir, t) if has_any_filter else True
         is_ext_dim = bool(focused and has_any_filter and not is_match and proj_filter_set and p_res not in proj_filter_set)
         is_dimmed = bool(focused and has_any_filter and not is_match and not is_ext_dim)
-        is_hl = bool(
-            not focused
-            and highlight_only
-            and (
-                (p_res, tid_up) in target_set
-                or tid_up in unscoped_ids
-                or (search_pat is not None and task_matches_pattern(t, search_pat, proj_dir, project_label=name))
-            )
-        )
         sys.stdout.write(
             _style_task_row(
                 rendered,
@@ -1443,7 +1322,6 @@ def cmd_workspace_list(
                 is_dimmed=is_dimmed,
                 is_done=(st_str == "DONE"),
                 is_canceled=(st_str == "CANCELED"),
-                is_highlighted=is_hl,
                 search_pat=(search_pat if is_match else None),
                 use_color=use_color,
             )
@@ -1472,14 +1350,6 @@ def cmd_workspace_check(base_dir: Path, explicit_dir: str | None = None) -> int:
     if had_error:
         return 1
     sys.stdout.write(f"{prog_name()}: OK ({total_tasks} task(s) verified across {len(projects)} project(s))\n")
-    return 0
-
-def cmd_archive_view(base_dir: Path) -> int:
-    arch_path = base_dir / "TODO_ARCHIVE.md"
-    if not arch_path.is_file():
-        sys.stderr.write(f"{prog_name()}: no TODO_ARCHIVE.md found in {base_dir}\n")
-        return 1
-    sys.stdout.write(read_if_exists(arch_path).rstrip() + "\n")
     return 0
 
 def _format_next_id_ref(
@@ -1623,7 +1493,10 @@ def cmd_next_id(
             return 1
         if show_card:
             r_dir, r_tid = resolve_project_task_ref(base_dir, tid_ref, explicit_dir=explicit_dir)
-            return cmd_show(r_dir, r_tid, search=search)
+            b_res_c = base_dir.resolve()
+            ws_res_c = _workspace_root_cached(b_res_c, explicit_dir=explicit_dir).resolve()
+            plabel_c = project_display_name(r_dir.resolve(), ws_res_c, b_res_c)
+            return cmd_show(r_dir, r_tid, search=search, project_label=plabel_c)
         sys.stdout.write(f"{tid_ref}\n")
         return 0
 
@@ -1746,7 +1619,8 @@ def cmd_next_id(
         ),
     )
     if show_card:
-        return cmd_show(best_u[0], best_u[1], search=search)
+        plabel_b = project_display_name(best_u[0].resolve(), ws_res, b_res)
+        return cmd_show(best_u[0], best_u[1], search=search, project_label=plabel_b)
     next_act = _format_next_id_ref(best_u, b_res, ws_res, workspace=workspace)
     sys.stdout.write(f"{next_act}\n")
     return 0
