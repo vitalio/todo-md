@@ -15,6 +15,10 @@
     - Remove dead code left over from the CLI redesign: `QUEST_LOG_USAGE` and `_collect_task_refs()` in `src/cli.py`, and unused `cmd_last_id()`, `cmd_last()`, `cmd_archive_view()`, and `highlight_only` parameters/branches in `src/render.py`.
 - Add regression unit tests in `tests/test_cli.py`, `tests/test_commands.py`, and `tests/test_bundle.py`.
 
+- **Compact `agents/todo.md` (~25-30 lines) & clean up `AGENTS.md` (`agents/todo.md`, `AGENTS.md`)**:
+    - Compress `agents/todo.md` from 82 lines to ~25-30 lines covering only the `{cmd:todo}` CLI command/filter quick reference, `-C`/`-p` target selection, `-q` and single-quoted `-b` mutation safety, and `--depends` syntax contract (removing internal `TODO*.md` heading/emoji/archive-date formatting, parser auto-normalization prose, `-B` stream protocol internals, and role/prefix/status/orchestrator workflow rules duplicated from `vitalio/agents-rules:adapters/todo-md/*`, `role/plan.md`, and `collab/multi-repo.md`).
+    - In `AGENTS.md`, codify the ~25-30 line budget and strict scope boundary for `agents/todo.md` (pure `{cmd:todo}` CLI and `--depends` contract without role workflow rules or parser/format/`-B` internals), remove unimplemented feature specs from `D2`/`D3`/`D6` (`-F/--file` from `F91`, `Blocks: ...` and `todo HOLD -B` from `F92`, and `Lane 1..K` / `[⏳ repo #N]` from `F93`), trim verbose flag and `@_discovery_scoped` function lists to concise 1-3 line module boundaries, and update stale bare commands (`todo --check`, `todo --ids`, `todo <ID> -f`, `todo --next-id <ID>`).
+
 # 🎯 [NEXT] F90: Remove legacy todo_md binary migration shims and output strings
 
 - Depends on: F88 -> B15
@@ -41,6 +45,8 @@
     - Ready view (`todo -r` / `--ready`): annotate each repository's primary lane task with `[🧵 Lane <1..K>]` and same-repository queued ready tasks with `[⏳ repo #<pos>]` when multiple ready tasks or multiple lanes exist.
 - Update `agents/todo.md`, `README.md`, and add unit tests in `tests/test_chain.py`.
 
+- Record the implemented repo-exclusive parallel lane (`Lane 1..K`) and critical-path step invariant concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget.
+
 # 🎯 [NEXT] F92: Implement reverse dependency visibility (Blocks: ...) and explicit HOLD review workflow
 
 - Depends on: D3
@@ -56,6 +62,8 @@
     - In `src/bundle.py`, include `HOLD` filter bundles (`todo HOLD -B`, `todo <project> HOLD -B`) among full-card bundle modes (alongside `<ID>...`, `REVIEW`, `--next`, `--last`) so `todo HOLD -B` emits every held task's full Markdown section, waiting note, `Dependencies:`, and `Blocks:` summary in the bundle prompt.
     - Document the explicit `HOLD` review contract and transition rules in `agents/todo.md` and `README.md`: promote satisfied, fully scoped tasks to `🎯 [NEXT]` (`--promote <ID> -m ...`), move satisfied unscoped tasks to `⚪ [NEW]` (`--status <ID> NEW -m ...`), or update waiting notes in place (`--status <ID> HOLD -m ...`).
 - Add unit tests in `tests/test_deps.py`, `tests/test_commands.py`, and `tests/test_bundle.py`.
+
+- Record the implemented `Blocks: ...` and `todo HOLD -B` full-card bundle behavior concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget (without adding role workflow instructions to `agents/todo.md`).
 
 # 🎯 [NEXT] F91: Implement standalone task file mode (-F / --file) and automatic active/archive file creation
 
@@ -73,6 +81,8 @@
     - Allow all read-only views, `--check`, and in-file mutations (`--edit`, `--append`, `--rename`, `--status`, `--promote`, and first-step `--done` transitioning to `🔎 [REVIEW]`) to succeed even when the paired archive file does not exist on disk (treating the archive as empty without creating an empty file on read-only operations).
     - Skip Git `_sync_upstream()` and `_git_commit_todo()` auto-commit hooks when operating on a `-F <path>` file outside a Git work tree or non-standard filename unless explicitly tracked.
 - Update `src/header.py` (`-h` / `--help`), `agents/todo.md`, `README.md`, and add unit tests in `tests/test_cli.py`, `tests/test_parser.py`, and `tests/test_commands.py`.
+
+- Record the implemented `-F` / `--file` file-pair resolution invariant concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget.
 
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 
