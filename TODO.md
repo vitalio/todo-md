@@ -1,3 +1,18 @@
+# 🎯 [NEXT] F96: Treat ',' and ';' as uniform branch separators around linear '->' dependency chains and update agents/todo.md
+
+- Depends on: F95
+- Bump: `MINOR`
+- Simplify dependency clause parsing across `src/parser.py`, `src/commands.py`, `src/dag.py`, `src/header.py`, `agents/todo.md`, and `README.md` so `,` and `;` both act as uniform branch separators while `->` binds tighter as a strictly linear sequence (`A -> B -> C`):
+  - **Linear `->` chains & uniform `,` / `;` branch separation (`src/parser.py`, `src/commands.py`)**:
+    - In `parse_dependency_clauses()`, `parse_task_dependencies()`, `_normalize_depends_clauses()`, and `_rewrite_depends_text()`, split dependency lines and `--depends` arguments on both `,` and `;` (`re.split(r"[,;\r\n]+", ...)`), where each element is either a single task reference (`A`) or a linear sequence (`B -> C -> D` with one task reference per `->` stage).
+    - Because `->` binds tighter than `,`, `--depends "A, B, C -> D"` parses unambiguously into three independent branches (`[A]`, `[B]`, and `[C -> D]`) instead of creating a hidden stage barrier `(A, B, C) -> D`.
+    - Reject duplicate task references within the same `A -> B -> A` chain in `parse_depends_clause()`.
+  - **Orchestrator parent-to-child direction guard (`src/parser.py` / `src/dag.py`)**:
+    - In `validate_all()` (`todo --check`), when validating an orchestrator `TODO.md`, reject sequential `->` edges where a non-`D*` local orchestrator coordination task appears on the left of `->` before a child `<project>:<ID>` task (e.g. `F22 -> agents-rules:L24`), ensuring child repositories are never blocked by parent coordination milestones.
+  - **Exported agent rule & docs (`agents/todo.md`, `src/header.py`, `README.md`, `AGENTS.md`, `tests/`)**:
+    - Update the `Dependencies (--depends and - Depends on:)` bullet in `agents/todo.md` to teach a single canonical list separator `,` (or repeated `--depends`) with linear `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`, `B -> C`, and `D -> E`), removing the old `,` vs `;` operator-precedence warning.
+    - Add unit tests in `tests/test_deps.py` and `tests/test_commands.py` covering `"A, B, C -> D"` linear branch parsing, orchestrator `F* -> <project>:<ID>` rejection in `todo --check`, and backward compatibility with existing `TODO.md` / `TODO_ARCHIVE.md` files.
+
 # 🎯 [NEXT] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add
 
 - Depends on: F91
