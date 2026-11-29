@@ -1,3 +1,16 @@
+# 🔎 [REVIEW] F94: Emit Bundle-Workdir, Dir, and Cmd headers in bundle mode, preserve {cmd:<prog>} in embedded rule, and enforce in-place task file writes — *Emit Bundle-Workdir, Dir, and Cmd headers, preserve {cmd:<prog>}, and enforce in-place task file writes*
+
+- Depends on: F91
+- Bump: `MINOR`
+- Update `todo` (`todo-md`) bundle preamble headers, embedded rule template rendering, and file write invariants for external ticket workspaces (`~/tickets/`) and custom binary names per `todo-flow` ADR 0006:
+  - **`Bundle-Workdir`, `Dir`, and `Cmd` headers in `-B` / `--bundle` mode & `{cmd:<prog>}` preservation (`src/bundle.py`, `src/header.py`, `src/render.py`)**:
+    - In `src/bundle.py` (`_write_stream()`, `_build_matched_task_preamble()`, `emit_context_bundle()`, `emit_task_bundle()`, `emit_multi_task_bundle()`), emit `Bundle-Workdir: <workdir>` (system protocol header used by `context` to locate `.context.bundle` when launched across projects), `Dir: <task_dir>` (producer header namespaced by `context` as `todo_md.dir` and `vitalio.todo_md.dir`), and `Cmd: <prog_name()>` (producer header namespaced by `context` as `todo_md.cmd` and `vitalio.todo_md.cmd`), while keeping `Workdir: <workdir>` in human/plain `format_task_card()` output.
+    - In `src/header.py` (`get_embedded_todo_rule()`), replace `{cmd:todo}` with `f"{{cmd:{prog_name()}}}"` rather than flattening to plain `prog_name()` text, so `context` can override `cmd` in the upstream `vitalio/todo-md:todo` rule fragment (for example, `let cmd={todo_md.cmd:todo} -C {todo_md.dir:}` in `agents/adapters/todo-md.bundle`) while still defaulting to `prog_name()` when rendered without `todo-md.bundle`.
+  - **Pre-launch paired archive file creation & strict in-place file writes (`src/bundle.py`, `src/commands.py`)**:
+    - Before emitting a `-B` / `--bundle` stream in `src/bundle.py`, if the active task file (`TODO.md` or the `-f <path>` active file from `F91`) exists on disk and its paired archive file (`TODO_ARCHIVE.md` or `<stem>_ARCHIVE.md`) does not yet exist, create an empty archive file (`archive_path.touch(exist_ok=True)`) if the parent directory is writable so file-level `bwrap --bind` mounts always find both inodes present before session launch.
+    - Centralize task file writes in `src/commands.py` through an explicit in-place write helper (`write_text(..., encoding="utf-8")` opening the existing path with `O_WRONLY | O_CREAT | O_TRUNC`, never using temporary-file `os.replace()` / `Path.rename()` and never unlinking the active or archive file) so file-level bind mounts inside a read-only parent directory (`~/tickets/`) succeed across all mutating commands (`--status`, `--done`, `--promote`, `--edit`, `--append`, `--add`, `--rename`, `--reopen`, `--cancel`).
+  - Update `AGENTS.md`, `README.md`, and add unit tests in `tests/test_bundle.py` and `tests/test_commands.py` verifying `Bundle-Workdir` + `Dir` + `Cmd` emission, `{cmd:<prog>}` placeholder preservation in the embedded rule fragment, pre-bundle archive file creation, and inode-preserving in-place writes inside a read-only parent directory.
+
 # 🎯 [NEXT] F96: Treat ',' and ';' as uniform branch separators around linear '->' dependency chains and update agents/todo.md
 
 - Depends on: F95
@@ -12,19 +25,6 @@
   - **Exported agent rule & docs (`agents/todo.md`, `src/header.py`, `README.md`, `AGENTS.md`, `tests/`)**:
     - Update the `Dependencies (--depends and - Depends on:)` bullet in `agents/todo.md` to teach a single canonical list separator `,` (or repeated `--depends`) with linear `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`, `B -> C`, and `D -> E`), removing the old `,` vs `;` operator-precedence warning.
     - Add unit tests in `tests/test_deps.py` and `tests/test_commands.py` covering `"A, B, C -> D"` linear branch parsing, orchestrator `F* -> <project>:<ID>` rejection in `todo --check`, and backward compatibility with existing `TODO.md` / `TODO_ARCHIVE.md` files.
-
-# 🎯 [NEXT] F94: Emit Bundle-Workdir, Dir, and Cmd headers in bundle mode, preserve {cmd:<prog>} in embedded rule, and enforce in-place task file writes
-
-- Depends on: F91
-- Bump: `MINOR`
-- Update `todo` (`todo-md`) bundle preamble headers, embedded rule template rendering, and file write invariants for external ticket workspaces (`~/tickets/`) and custom binary names per `todo-flow` ADR 0006:
-  - **`Bundle-Workdir`, `Dir`, and `Cmd` headers in `-B` / `--bundle` mode & `{cmd:<prog>}` preservation (`src/bundle.py`, `src/header.py`, `src/render.py`)**:
-    - In `src/bundle.py` (`_write_stream()`, `_build_matched_task_preamble()`, `emit_context_bundle()`, `emit_task_bundle()`, `emit_multi_task_bundle()`), emit `Bundle-Workdir: <workdir>` (system protocol header used by `context` to locate `.context.bundle` when launched across projects), `Dir: <task_dir>` (producer header namespaced by `context` as `todo_md.dir` and `vitalio.todo_md.dir`), and `Cmd: <prog_name()>` (producer header namespaced by `context` as `todo_md.cmd` and `vitalio.todo_md.cmd`), while keeping `Workdir: <workdir>` in human/plain `format_task_card()` output.
-    - In `src/header.py` (`get_embedded_todo_rule()`), replace `{cmd:todo}` with `f"{{cmd:{prog_name()}}}"` rather than flattening to plain `prog_name()` text, so `context` can override `cmd` in the upstream `vitalio/todo-md:todo` rule fragment (for example, `let cmd={todo_md.cmd:todo} -C {todo_md.dir:}` in `agents/adapters/todo-md.bundle`) while still defaulting to `prog_name()` when rendered without `todo-md.bundle`.
-  - **Pre-launch paired archive file creation & strict in-place file writes (`src/bundle.py`, `src/commands.py`)**:
-    - Before emitting a `-B` / `--bundle` stream in `src/bundle.py`, if the active task file (`TODO.md` or the `-f <path>` active file from `F91`) exists on disk and its paired archive file (`TODO_ARCHIVE.md` or `<stem>_ARCHIVE.md`) does not yet exist, create an empty archive file (`archive_path.touch(exist_ok=True)`) if the parent directory is writable so file-level `bwrap --bind` mounts always find both inodes present before session launch.
-    - Centralize task file writes in `src/commands.py` through an explicit in-place write helper (`write_text(..., encoding="utf-8")` opening the existing path with `O_WRONLY | O_CREAT | O_TRUNC`, never using temporary-file `os.replace()` / `Path.rename()` and never unlinking the active or archive file) so file-level bind mounts inside a read-only parent directory (`~/tickets/`) succeed across all mutating commands (`--status`, `--done`, `--promote`, `--edit`, `--append`, `--add`, `--rename`, `--reopen`, `--cancel`).
-  - Update `AGENTS.md`, `README.md`, and add unit tests in `tests/test_bundle.py` and `tests/test_commands.py` verifying `Bundle-Workdir` + `Dir` + `Cmd` emission, `{cmd:<prog>}` placeholder preservation in the embedded rule fragment, pre-bundle archive file creation, and inode-preserving in-place writes inside a read-only parent directory.
 
 # 🎯 [NEXT] F93: Implement repo-exclusive parallel execution lanes and critical-path metrics in Quest-Log
 

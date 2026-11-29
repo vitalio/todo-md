@@ -825,12 +825,14 @@ class TestParser(TodoMdTestCase):
             ["--ids"],
             ["--projects"],
             ["--check"],
-            ["-B", "F1"],
         ):
             with self.subTest(ro_args=ro_args):
                 proc = self._run([str(SCRIPT), *ro_args], cwd=str(no_arch_dir), check=True)
                 self.assertFalse(arch_p.exists(), msg=f"read-only {ro_args!r} must not create TODO_ARCHIVE.md")
                 self.assertTrue(proc.stdout.strip())
+        proc_b = self._run([str(SCRIPT), "-B", "F1"], cwd=str(no_arch_dir), check=True)
+        self.assertTrue(arch_p.is_file())
+        self.assertTrue(proc_b.stdout.strip())
 
         # 2. Standalone -f <stem>.md without <stem>_ARCHIVE.md on disk
         custom_md = self.tmp / "ad_hoc_plan.md"

@@ -39,8 +39,46 @@ def _fragment(nonce: str, meta: dict[str, object], body: str) -> str:
     marker = json.dumps(meta, ensure_ascii=False)
     return f"<!-- bundle:{nonce}:part {marker} -->\n{body.rstrip(chr(10))}\n<!-- bundle:{nonce}:end -->\n"
 
-def _with_task_headers(headers: list[str], role: str | None) -> list[str]:
-    out = [h for h in headers if not h.startswith("Role: ")]
+def _ensure_paired_archive_file(task_dir: Path) -> None:
+    try:
+        act_path, archive_path = task_file_pair_for_dir(task_dir)
+        if act_path.is_file() and not archive_path.exists():
+            archive_path.touch(exist_ok=True)
+    except OSError:
+        pass
+
+def _with_task_headers(
+    headers: list[str],
+    role: str | None,
+    task_dir: Path | str | None = None,
+) -> list[str]:
+    workdir = next(
+        (h.split(": ", 1)[1] for h in headers if h.startswith("Workdir: ") or h.startswith("Dir: ")),
+        str(_project_dir_path(Path(task_dir))) if task_dir is not None else "",
+    )
+    dir_val = (
+        str(_project_dir_path(Path(task_dir)))
+        if task_dir is not None
+        else next((h.split(": ", 1)[1] for h in headers if h.startswith("Dir: ")), workdir)
+    )
+    cmd_val = next((h.split(": ", 1)[1] for h in headers if h.startswith("Cmd: ")), prog_name())
+    out: list[str] = []
+    inserted_dir_cmd = False
+    for h in headers:
+        if h.startswith(("Role: ", "Dir: ", "Cmd: ", "Bundle-Workdir: ")):
+            continue
+        if h.startswith("Workdir: ") and not inserted_dir_cmd:
+            if dir_val:
+                out.append(f"Dir: {dir_val}")
+            out.append(f"Cmd: {cmd_val}")
+            inserted_dir_cmd = True
+        out.append(h)
+    if not inserted_dir_cmd:
+        if dir_val:
+            out.append(f"Dir: {dir_val}")
+        out.append(f"Cmd: {cmd_val}")
+        if workdir and not any(h.startswith("Workdir: ") for h in out):
+            out.append(f"Workdir: {workdir}")
     if role:
         out.append(f"Role: {role}")
     return out
@@ -50,14 +88,24 @@ def _write_stream(
     headers: list[str],
     prompt_meta: dict[str, object],
     prompt_body: str,
+    task_dir: Path | str | None = None,
 ) -> None:
     nonce = secrets.token_hex(16)
-    headers = _with_task_headers(headers, opts.role)
+    headers = _with_task_headers(headers, opts.role, task_dir=task_dir)
+    workdir = next(
+        (h.split(": ", 1)[1] for h in headers if h.startswith("Workdir: ") or h.startswith("Dir: ")),
+        str(_project_dir_path(Path(task_dir))) if task_dir is not None else "",
+    )
+    if task_dir is not None:
+        _ensure_paired_archive_file(Path(task_dir))
+    elif workdir:
+        _ensure_paired_archive_file(Path(workdir))
     preamble = [
         f"Bundle-Protocol: {BUNDLE_PROTOCOL_VERSION}",
         f"Bundle-Name: {BUNDLE_NAME}",
         f"Bundle-Command: {shlex.join([prog_name(), *opts.argv])}",
         f"Bundle-Boundary: {nonce}",
+        *([f"Bundle-Workdir: {workdir}"] if workdir else []),
         *headers,
     ]
     rule_meta = {"kind": "rule", "id": BUNDLE_RULE_ID, "chain": BUNDLE_CHAIN}
@@ -75,13 +123,19 @@ def _build_matched_task_preamble(
     default_act = active_task_filename(base_dir)
     b_res = base_dir.resolve()
     b_workdir = _project_dir_path(base_dir)
+    _ensure_paired_archive_file(base_dir)
     if not matched_tasks:
-        return [f"Workdir: {b_workdir}"], "", default_act
+        return [
+            f"Dir: {b_workdir}",
+            f"Cmd: {prog_name()}",
+            f"Workdir: {b_workdir}",
+        ], "", default_act
     proj_targets: list[Path] = []
     seen_targets: set[Path] = set()
     workdir_dirs: list[Path] = []
     seen_workdirs: set[Path] = set()
     for p_dir, _ in matched_tasks:
+        _ensure_paired_archive_file(p_dir)
         p_res = p_dir.resolve()
         if p_res not in seen_targets:
             seen_targets.add(p_res)
@@ -125,6 +179,8 @@ def _build_matched_task_preamble(
     if len(matched_tasks) == 1:
         base_title, _ = _strip_heading_note(str(matched_tasks[0][1]["title"]))
         headers.append(f"Title: {base_title}")
+    headers.append(f"Dir: {workdir}")
+    headers.append(f"Cmd: {prog_name()}")
     headers.append(f"Workdir: {workdir}")
     src_file = files[0] if len(files) == 1 else default_act
     return headers, tid_csv, src_file
@@ -136,6 +192,10 @@ def emit_context_bundle(
     matched_tasks: list[tuple[Path, dict[str, object]]] | None = None,
     explicit_dir: str | None = None,
 ) -> int:
+    _ensure_paired_archive_file(base_dir)
+    if matched_tasks:
+        for p_dir, _ in matched_tasks:
+            _ensure_paired_archive_file(p_dir)
     rc, out = _capture(render)
     if rc != 0 or not out.strip():
         sys.stdout.write(out)
@@ -151,18 +211,26 @@ def emit_context_bundle(
             "chain": BUNDLE_CHAIN,
         }
     else:
-        headers = [f"Workdir: {_project_dir_path(base_dir)}"]
+        b_workdir = _project_dir_path(base_dir)
+        headers = [
+            f"Dir: {b_workdir}",
+            f"Cmd: {prog_name()}",
+            f"Workdir: {b_workdir}",
+        ]
         meta = {"kind": "prompt", "name": "todo", "chain": BUNDLE_CHAIN}
     _write_stream(opts, headers, meta, out)
     return 0
 
 def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, render) -> int:
+    _ensure_paired_archive_file(task_dir)
     rc, out = _capture(render)
     head, sep, body = out.partition("\n\n")
     headers = head.splitlines()
     if rc != 0 or not sep or not headers or not all(CONTEXT_HEADER_RE.match(h) for h in headers):
         sys.stdout.write(out)
         return rc
+    t_workdir = _project_dir_path(task_dir)
+    headers = _with_task_headers(headers, opts.role, task_dir=t_workdir)
     tid = next((h.split(": ", 1)[1] for h in headers if h.startswith("Task: ")), task_id or "")
     src = TASK_SOURCE_RE.search(body)
     meta = {
@@ -171,7 +239,7 @@ def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, r
         "name": f"{src.group(1) if src else active_task_filename(task_dir)}:{tid}",
         "chain": BUNDLE_CHAIN,
     }
-    _write_stream(opts, headers, meta, body)
+    _write_stream(opts, headers, meta, body, task_dir=t_workdir)
     return 0
 
 def emit_multi_task_bundle(
@@ -183,6 +251,9 @@ def emit_multi_task_bundle(
 ) -> int:
     if not matched_tasks:
         return 1
+    _ensure_paired_archive_file(base_dir)
+    for p_dir, _ in matched_tasks:
+        _ensure_paired_archive_file(p_dir)
     pat = compile_search_pattern(search) if search is not None else None
     card_bodies: list[str] = []
     for p_dir, t in matched_tasks:

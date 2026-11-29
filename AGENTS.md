@@ -70,20 +70,24 @@ rules are loaded via `.context.bundle`.
 - `src/render.py` & `src/render_chain.py` — terminal width, ANSI styling, table
   wrapping, read-only view and query renderers (`src/render.py`), and the
   Quest-Log `cmd_chain()` renderer (`src/render_chain.py`).
-- `src/commands.py` — backlog sorting, Git auto-commit helpers, and the
-  mutating/validation subcommands (`--init`, `--add`, `--edit`, `--append`,
-  `--rename`, `--status`, `--promote`, `--reopen`, `--done`, `--cancel`,
-  `--check`). Keep `agents/todo.md`, `-h`/`--help`, and `README.md` in sync in
-  the same commit whenever commands or flags change.
+- `src/commands.py` — backlog sorting, inode-preserving in-place task file
+  writes (`_write_task_file()` opening with `O_WRONLY | O_CREAT | O_TRUNC`),
+  Git auto-commit helpers, and mutating/validation subcommands (`--init`,
+  `--add`, `--edit`, `--append`, `--rename`, `--status`, `--promote`,
+  `--reopen`, `--done`, `--cancel`, `--check`). Keep `agents/todo.md`,
+  `-h`/`--help`, and `README.md` in sync whenever commands or flags change.
 - `agents/todo.md` — pure Markdown agent rule (~25-30 lines) embedded into the
-  compiled `todo` by `build.py` (`EMBEDDED_RULE_TODO`, `get_embedded_todo_rule()`)
-  and emitted as `vitalio/todo-md:todo` in bundle mode; strictly scoped to the
-  `{cmd:todo}` CLI, target selection, mutation quoting, and `--depends` syntax
-  contract without role workflow rules or parser/format/`-B` internals.
+  compiled `todo` by `build.py` (`EMBEDDED_RULE_TODO`, `get_embedded_todo_rule()`
+  preserving `{cmd:<prog_name()>}` for `context` override) and emitted as
+  `vitalio/todo-md:todo` in bundle mode; strictly scoped to
+  in-session `{cmd:todo}` CLI queries, target selection, mutation quoting, and
+  `--depends` syntax without host pre-launch `-B`/`--bundle` flags, role
+  workflow rules, or parser/format internals.
 - `src/bundle.py` — `context-bundle-protocol` v1 producer (`BundleOptions`,
   `emit_task_bundle()`, `emit_multi_task_bundle()`, `emit_context_bundle()`)
-  for explicit `-B` / `--bundle` (or `TODO_MD_BUNDLE=1`, overridden by
-  `--plain` / `TODO_MD_PLAIN=1`); never mutates `TODO.md`.
+  emitting `Bundle-Workdir`, `Dir`, `Cmd`, and `Workdir` headers and ensuring the
+  paired archive file exists before emitting `-B` / `--bundle` streams; never
+  mutates `TODO.md`.
 - `src/cli.py` — option-argument safe CLI dispatch, view/query routing, and
   self-update (`--update`, `--uninstall`).
 - `tests/helpers.py` & `tests/test_*.py` — shared in-process/subprocess test

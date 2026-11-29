@@ -1364,6 +1364,59 @@ class TestCommands(TodoMdTestCase):
         )
         self.assertIn("committed TODO.md", r_proj_commit.stdout)
 
+    def test_in_place_writes_preserve_inodes_inside_readonly_parent_directory(self):
+        tickets_dir = self.tmp / "readonly_tickets"
+        tickets_dir.mkdir()
+        todo_p = tickets_dir / "TODO.md"
+        arch_p = tickets_dir / "TODO_ARCHIVE.md"
+        self._run([str(SCRIPT), "-C", str(tickets_dir), "--init"], check=True)
+        todo_ino = todo_p.stat().st_ino
+        arch_ino = arch_p.stat().st_ino
+
+        # Lock parent directory to 0o555 (simulating file-level bind mounts inside read-only ~/tickets/)
+        tickets_dir.chmod(0o555)
+        try:
+            # --add
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--add", "F", "Ticket one", "-b", "Initial body"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--add", "F", "Ticket two"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+
+            # --status & --promote
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--status", "F1", "WIP", "-m", "working"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--promote", "F2", "-m", "up next"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+
+            # --edit & --append
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--edit", "F1", "-t", "Ticket one edited", "--depends", "F2"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--append", "F1", "-b", "- Appended line"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+
+            # --rename
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--rename", "F2", "F9"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertIn("- Depends on: F9", todo_p.read_text(encoding="utf-8"))
+
+            # --done (active -> REVIEW -> DONE archive)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--done", "F9", "-m", "review ready"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--done", "F9", "-m", "merged"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+            self.assertIn("# ✅ [DONE] F9:", arch_p.read_text(encoding="utf-8"))
+
+            # --reopen
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--reopen", "F9", "--status", "NEXT"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+
+            # --cancel
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--cancel", "F9", "-m", "obsolete"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+            self.assertIn("# ❌ [CANCELED] F9:", arch_p.read_text(encoding="utf-8"))
+        finally:
+            tickets_dir.chmod(0o755)
+
 
 if __name__ == "__main__":
     unittest.main()

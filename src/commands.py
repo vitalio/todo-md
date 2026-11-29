@@ -12,6 +12,13 @@ def cmd_check(base_dir: Path, explicit_dir: str | None = None) -> int:
     sys.stdout.write(f"{prog_name()}: OK ({count} task(s) verified across TODO*.md)\n")
     return 0
 
+def _write_task_file(path: Path, content: str) -> None:
+    if not path.parent.is_dir():
+        path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+    with os.fdopen(fd, "w", encoding="utf-8", closefd=True) as f:
+        f.write(content)
+
 def _default_todo_header(base_dir: Path) -> str:
     return ""
 
@@ -182,7 +189,7 @@ def _sort_todo_file(
     sections = [str(t["section"]).rstrip() for t in ordered]
     new_text = "\n\n".join(sections) + "\n"
     if new_text != raw:
-        todo_path.write_text(new_text, encoding="utf-8")
+        _write_task_file(todo_path, new_text)
 
 def _finalize_mutation(
     base_dir: Path,
@@ -218,7 +225,8 @@ def cmd_init(
             raise SystemExit(f"{prog}: unknown option for --init: {a}")
         else:
             pos.append(a)
-    base_dir.mkdir(parents=True, exist_ok=True)
+    if not base_dir.is_dir():
+        base_dir.mkdir(parents=True, exist_ok=True)
     _sync_upstream(base_dir)
     idea_text = " ".join(pos).strip() if pos else (_read_stdin_if_piped() or "").strip()
     todo_content = ""
@@ -233,8 +241,7 @@ def cmd_init(
     for p, content in templates:
         if p.exists() and not force:
             continue
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8")
+        _write_task_file(p, content)
         created.append(p.name)
     if not created:
         sys.stdout.write(f"{prog}: TODO*.md files already exist in {base_dir} (use --force to overwrite)\n")
@@ -281,18 +288,17 @@ def _format_heading(status: str, tid: str, title: str, note: str | None = None) 
     return f"# {emoji} [{status}] {tid}: {base_title}"
 
 def _insert_task_section(file_path: Path, section_lines: list[str], default_header: str = "", prepend: bool = False) -> None:
-    file_path.parent.mkdir(parents=True, exist_ok=True)
     if not file_path.is_file() or not file_path.read_text(encoding="utf-8").strip():
-        file_path.write_text("\n".join(section_lines) + "\n", encoding="utf-8")
+        _write_task_file(file_path, "\n".join(section_lines) + "\n")
         return
     existing = file_path.read_text(encoding="utf-8")
     if not prepend:
-        file_path.write_text(existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n", encoding="utf-8")
+        _write_task_file(file_path, existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n")
         return
     if is_archive_task_file(file_path.parent, file_path.name):
         updated = section_lines + [""] + existing.splitlines()
         new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated).rstrip()) + "\n"
-        file_path.write_text(new_text, encoding="utf-8")
+        _write_task_file(file_path, new_text)
         return
     lines = existing.splitlines()
     in_fence = False
@@ -307,11 +313,11 @@ def _insert_task_section(file_path: Path, section_lines: list[str], default_head
             insert_idx = idx
             break
     if insert_idx is None:
-        file_path.write_text(existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n", encoding="utf-8")
+        _write_task_file(file_path, existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n")
         return
     updated = lines[:insert_idx] + section_lines + [""] + lines[insert_idx:]
     new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated).rstrip()) + "\n"
-    file_path.write_text(new_text, encoding="utf-8")
+    _write_task_file(file_path, new_text)
 
 def _parse_note_arg(rest: list[str]) -> tuple[list[str], str | None]:
     pos: list[str] = []
@@ -461,7 +467,7 @@ def cmd_transition(
                 if m and m.group(3).upper() == target:
                     orig_lines[idx] = sec_lines[0]
                     break
-        src_path.write_text("\n".join(orig_lines) + "\n", encoding="utf-8")
+        _write_task_file(src_path, "\n".join(orig_lines) + "\n")
         sys.stdout.write(f"{prog_name()}: updated {target} -> [{final_status}] in {source_file}\n")
         rc = _finalize_mutation(base_dir, commit_msg, commit=commit)
         if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
@@ -475,7 +481,7 @@ def cmd_transition(
                 sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
         return rc
 
-    (act_p.parent / source_file).write_text(updated_source_text, encoding="utf-8")
+    _write_task_file(act_p.parent / source_file, updated_source_text)
     default_hdrs = {
         act_fname: _default_todo_header(base_dir),
         arch_fname: _default_archive_header(base_dir),
@@ -915,8 +921,7 @@ def cmd_add(
         return 1
 
     if not arch_p.exists():
-        arch_p.parent.mkdir(parents=True, exist_ok=True)
-        arch_p.write_text("", encoding="utf-8")
+        _write_task_file(arch_p, "")
     _insert_task_section(act_p, sec_lines, _default_todo_header(base_dir), prepend=prepend)
     if quiet:
         sys.stdout.write(f"{tid}\n")
@@ -1116,7 +1121,7 @@ def _edit_single_task(
 
         updated_lines = lines[:start_idx] + new_sec + lines[end_idx:]
         new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated_lines).rstrip()) + "\n"
-        p.write_text(new_text, encoding="utf-8")
+        _write_task_file(p, new_text)
         sys.stdout.write(f"{prog}: updated task {tid} in {fname}\n")
         return _finalize_mutation(
             base_dir,
@@ -1213,7 +1218,7 @@ def _append_single_task(
             return 1
         updated_lines = lines[:start_idx] + sec_lines + lines[end_idx:]
         new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated_lines).rstrip()) + "\n"
-        p.write_text(new_text, encoding="utf-8")
+        _write_task_file(p, new_text)
         sys.stdout.write(f"{prog}: appended to {target} in {fname}\n")
         base_title, _ = _strip_heading_note(matched_title)
         return _finalize_mutation(base_dir, f"Append to task {target}: {base_title}", commit=commit)
@@ -1335,7 +1340,7 @@ def _rewrite_project_tasks_and_deps(
         joined = "\n".join(lines) + ("\n" if raw.endswith("\n") else "")
         rewritten, dep_changed = _rewrite_depends_text(joined, local_map=rename_map, qualified_checker=_qual_self)
         if changed or dep_changed:
-            p.write_text(rewritten, encoding="utf-8")
+            _write_task_file(p, rewritten)
 
 def cmd_rename(
     base_dir: Path,

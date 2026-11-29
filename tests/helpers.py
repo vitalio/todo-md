@@ -137,7 +137,7 @@ class TodoMdTestCase(unittest.TestCase):
             if env is not None:
                 os.environ.clear()
                 os.environ.update(env)
-            sys.argv = [str(SCRIPT), *args[1:]]
+            sys.argv = [str(args[0]), *args[1:]]
             sys.stdin = stdin_buf
             with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
                 try:

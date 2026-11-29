@@ -5,6 +5,7 @@ import json
 import os
 import re
 import unittest
+import unittest.mock
 from tests.helpers import ROOT, SCRIPT, TodoMdTestCase
 
 PART_RE = re.compile(
@@ -47,6 +48,9 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(headers["Status"], "NEXT")
         self.assertEqual(headers["Title"], "Bundle task")
         self.assertNotIn("Files", headers)
+        self.assertEqual(headers["Bundle-Workdir"], str(self.tmp.resolve()))
+        self.assertEqual(headers["Dir"], str(self.tmp.resolve()))
+        self.assertEqual(headers["Cmd"], "todo")
         self.assertEqual(headers["Workdir"], str(self.tmp.resolve()))
         self.assertEqual([m["kind"] for m, _ in parts], ["rule", "prompt"])
         rule_meta, rule_body = parts[0]
@@ -113,6 +117,9 @@ class TestBundle(TodoMdTestCase):
                 self.assertEqual(headers["Bundle-Name"], "vitalio/todo-md")
                 self.assertNotIn("Task", headers)
                 self.assertNotIn("Role", headers)
+                self.assertEqual(headers["Bundle-Workdir"], str(self.tmp.resolve()))
+                self.assertEqual(headers["Dir"], str(self.tmp.resolve()))
+                self.assertEqual(headers["Cmd"], "todo")
                 self.assertEqual(headers["Workdir"], str(self.tmp.resolve()))
                 self.assertEqual([m["kind"] for m, _ in parts], ["rule", "prompt"])
                 self.assertNotIn("# Description:", parts[0][1])
@@ -363,14 +370,71 @@ class TestBundle(TodoMdTestCase):
 
     def test_embedded_rule_is_single_pure_markdown_file(self):
         mod = self.todo_md_mod
-        full = mod.get_embedded_todo_rule()
+        with unittest.mock.patch.object(mod.sys, "argv", [str(SCRIPT)]):
+            full = mod.get_embedded_todo_rule()
         self.assertIn("--depends", full)
         self.assertFalse(hasattr(mod, "EMBEDDED_RULE_TODO_MD_WORK"))
-        self.assertNotIn("{cmd:todo}", full)
+        self.assertIn("{cmd:todo}", full)
+        with unittest.mock.patch.object(mod.sys, "argv", ["/usr/local/bin/custom-todo"]):
+            custom_rule = mod.get_embedded_todo_rule()
+            self.assertIn("{cmd:custom-todo}", custom_rule)
+            self.assertNotIn("{cmd:todo}", custom_rule)
         text = (ROOT / "agents" / "todo.md").read_text(encoding="utf-8")
         self.assertIn("{cmd:todo}", text)
         self.assertNotIn("[if ", text)
         self.assertNotIn("[endif]", text)
+
+    def test_bundle_headers_custom_prog_and_prelaunch_archive_creation(self):
+        # 1. Standard TODO.md without TODO_ARCHIVE.md -> bundle mode creates empty TODO_ARCHIVE.md before stream
+        proj = self.tmp / "prelaunch_std"
+        proj.mkdir()
+        todo_p = proj / "TODO.md"
+        arch_p = proj / "TODO_ARCHIVE.md"
+        todo_p.write_text("# 🎯 [NEXT] F1: Prelaunch archive test\n\n- Body.\n", encoding="utf-8")
+        self.assertFalse(arch_p.exists())
+
+        r = self._run_in_process(["/usr/local/bin/todo-custom", "-C", str(proj), "-B", "F1"], check=True)
+        self.assertTrue(arch_p.is_file())
+        self.assertEqual(arch_p.read_text(encoding="utf-8"), "")
+        headers, parts = self._parse(r.stdout)
+        self.assertEqual(headers["Bundle-Workdir"], str(proj.resolve()))
+        self.assertEqual(headers["Dir"], str(proj.resolve()))
+        self.assertEqual(headers["Cmd"], "todo-custom")
+        self.assertEqual(headers["Workdir"], str(proj.resolve()))
+        self.assertIn("{cmd:todo-custom}", parts[0][1])
+
+        # 2. Standalone -f <stem>.md without <stem>_ARCHIVE.md -> bundle mode creates <stem>_ARCHIVE.md
+        custom_dir = self.tmp / "prelaunch_custom"
+        custom_dir.mkdir()
+        custom_act = custom_dir / "tickets.md"
+        custom_arch = custom_dir / "tickets_ARCHIVE.md"
+        custom_act.write_text("# 🎯 [NEXT] F1: Custom ticket\n", encoding="utf-8")
+        self.assertFalse(custom_arch.exists())
+
+        for b_args in (["-f", str(custom_act), "-B", "F1"], ["-f", str(custom_act), "-B"], ["-f", str(custom_act), "-B", "NEXT"]):
+            with self.subTest(b_args=b_args):
+                if custom_arch.exists():
+                    custom_arch.unlink()
+                r_c = self._run([str(SCRIPT), *b_args], check=True)
+                self.assertTrue(custom_arch.is_file())
+                h_c, _ = self._parse(r_c.stdout)
+                self.assertEqual(h_c["Bundle-Workdir"], str(custom_dir.resolve()))
+                self.assertEqual(h_c["Dir"], str(custom_dir.resolve()))
+                self.assertEqual(h_c["Cmd"], "todo")
+                self.assertEqual(h_c["Workdir"], str(custom_dir.resolve()))
+
+        # 3. Read-only parent directory without archive file -> bundle emission still succeeds without OSError
+        ro_dir = self.tmp / "prelaunch_ro"
+        ro_dir.mkdir()
+        (ro_dir / "TODO.md").write_text("# 🎯 [NEXT] F1: Read-only parent task\n", encoding="utf-8")
+        ro_dir.chmod(0o555)
+        try:
+            r_ro = self._run([str(SCRIPT), "-C", str(ro_dir), "-B", "F1"], check=True)
+            h_ro, _ = self._parse(r_ro.stdout)
+            self.assertEqual(h_ro["Bundle-Workdir"], str(ro_dir.resolve()))
+            self.assertEqual(h_ro["Dir"], str(ro_dir.resolve()))
+        finally:
+            ro_dir.chmod(0o755)
 
 
 if __name__ == "__main__":
