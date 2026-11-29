@@ -73,17 +73,25 @@ def _build_matched_task_preamble(
     explicit_dir: str | None = None,
 ) -> tuple[list[str], str, str]:
     default_act = active_task_filename(base_dir)
+    b_res = base_dir.resolve()
+    b_workdir = _project_dir_path(base_dir)
     if not matched_tasks:
-        return [f"Workdir: {base_dir.resolve()}"], "", default_act
-    proj_dirs: list[Path] = []
-    seen_dirs: set[Path] = set()
+        return [f"Workdir: {b_workdir}"], "", default_act
+    proj_targets: list[Path] = []
+    seen_targets: set[Path] = set()
+    workdir_dirs: list[Path] = []
+    seen_workdirs: set[Path] = set()
     for p_dir, _ in matched_tasks:
         p_res = p_dir.resolve()
-        if p_res not in seen_dirs:
-            seen_dirs.add(p_res)
-            proj_dirs.append(p_res)
-    single_proj = len(proj_dirs) == 1
-    workdir = proj_dirs[0] if single_proj else base_dir.resolve()
+        if p_res not in seen_targets:
+            seen_targets.add(p_res)
+            proj_targets.append(p_res)
+        w_res = _project_dir_path(p_dir)
+        if w_res not in seen_workdirs:
+            seen_workdirs.add(w_res)
+            workdir_dirs.append(w_res)
+    single_proj = len(proj_targets) == 1
+    workdir = workdir_dirs[0] if len(workdir_dirs) == 1 else b_workdir
     ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir).resolve()
 
     task_ids: list[str] = []
@@ -96,8 +104,8 @@ def _build_matched_task_preamble(
         if single_proj:
             task_ids.append(tid)
         else:
-            plabel = project_display_name(p_res, ws_root, base_dir.resolve())
-            task_ids.append(f"{plabel}:{tid}" if p_res != base_dir.resolve() else tid)
+            plabel = project_display_name(p_res, ws_root, b_res)
+            task_ids.append(f"{plabel}:{tid}" if p_res != b_res else tid)
         pref = _task_prefix(tid)
         if pref not in prefixes:
             prefixes.append(pref)
@@ -143,7 +151,7 @@ def emit_context_bundle(
             "chain": BUNDLE_CHAIN,
         }
     else:
-        headers = [f"Workdir: {base_dir.resolve()}"]
+        headers = [f"Workdir: {_project_dir_path(base_dir)}"]
         meta = {"kind": "prompt", "name": "todo", "chain": BUNDLE_CHAIN}
     _write_stream(opts, headers, meta, out)
     return 0

@@ -1,4 +1,4 @@
-# 🔎 [REVIEW] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add — *Isolated same-directory -f task files from project TODO.md resolution and enabled missing -C dir creation on -f --init/--add*
+# 🔎 [REVIEW] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add — *Normalized canonical project targets across in-place transitions, positional project --add, bundle Workdir headers, unblocked refs, and git auto-commit*
 
 - Depends on: F91
 - Bump: `PATCH`

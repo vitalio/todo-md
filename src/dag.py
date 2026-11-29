@@ -933,16 +933,21 @@ def find_newly_unblocked_tasks(
         for p_cfg in read_configured_todo_projects(
             comp_res, _workspace_root_cached(comp_res, explicit_dir=comp_explicit)
         ):
-            _add_project(p_cfg)
+            _add_project(canonical_project_target(p_cfg))
     if active_has_cfg:
-        active_cfg = read_configured_todo_projects(active_base, ws_res)
-        if comp_res == active_base or comp_res in active_cfg:
+        active_cfg = [
+            canonical_project_target(p_cfg)
+            for p_cfg in read_configured_todo_projects(active_base, ws_res)
+        ]
+        if comp_res == active_base or comp_res in active_cfg or _project_dir_path(comp_res) == _project_dir_path(active_base):
             _add_project(active_base)
             for p_cfg in active_cfg:
                 _add_project(p_cfg)
 
+    local_ref_dir = active_base if is_standalone_file_mode() else comp_res
+
     def _format_unblocked_ref(proj_dir: Path, tid: str) -> str:
-        if proj_dir == comp_res:
+        if proj_dir == local_ref_dir:
             return tid
         return f"{project_display_name(proj_dir, ws_res, context_dir)}:{tid}"
 
@@ -952,12 +957,12 @@ def find_newly_unblocked_tasks(
         todo_path = active_task_path(proj_dir)
         if not todo_path.is_file():
             continue
-        proj_explicit = explicit_dir if proj_dir == active_base else str(proj_dir)
+        proj_explicit = explicit_dir if _project_dir_path(proj_dir) == _project_dir_path(active_base) else str(_project_dir_path(proj_dir))
         proj_has_cfg = has_todo_projects_config(proj_dir, explicit_dir=proj_explicit)
         proj_ws = (
             _workspace_root_cached(proj_dir, explicit_dir=proj_explicit).resolve()
             if proj_has_cfg
-            else proj_dir
+            else _project_dir_path(proj_dir)
         )
         for t in parse_tasks_in_text(read_if_exists(todo_path), todo_path.name):
             tid = str(t["id"]).upper()
@@ -981,7 +986,7 @@ def find_newly_unblocked_tasks(
                     p_name = pm.group(1).strip().replace("\\", "/").strip("/")
                     dep_tid = pm.group(2).upper()
                     ext_target = lookup_external_alias(proj_dir, proj_ws, p_name)
-                    if ext_target is not None and _project_dir_path(ext_target) == _project_dir_path(comp_res) and dep_tid == comp_tid:
+                    if ext_target is not None and ext_target == comp_res and dep_tid == comp_tid:
                         references_completed = True
                         break
                 else:

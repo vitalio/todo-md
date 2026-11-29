@@ -94,9 +94,10 @@ def _sync_upstream(base_dir: Path) -> None:
 def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> None:
     if not _git_hooks_allowed(base_dir):
         return
+    git_dir = _project_dir_path(base_dir)
     try:
         r_wt = subprocess.run(
-            ["git", "-C", str(base_dir), "rev-parse", "--is-inside-work-tree"],
+            ["git", "-C", str(git_dir), "rev-parse", "--is-inside-work-tree"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -111,7 +112,7 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
     if not existing:
         return
     r_add = subprocess.run(
-        ["git", "-C", str(base_dir), "add", "--", *existing],
+        ["git", "-C", str(git_dir), "add", "--", *existing],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -120,7 +121,7 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
     if r_add.returncode != 0:
         return
     r_st = subprocess.run(
-        ["git", "-C", str(base_dir), "status", "--porcelain", "--", *existing],
+        ["git", "-C", str(git_dir), "status", "--porcelain", "--", *existing],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
@@ -131,7 +132,7 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
     st_lines = r_st.stdout.splitlines()
     changed = [f for f in existing if any(line.endswith(f) for line in st_lines)] or existing
     r_cm = subprocess.run(
-        ["git", "-C", str(base_dir), "commit", "--only", "-m", commit_msg, "--", *existing],
+        ["git", "-C", str(git_dir), "commit", "--only", "-m", commit_msg, "--", *existing],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -140,7 +141,7 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
     if r_cm.returncode != 0:
         return
     r_sha = subprocess.run(
-        ["git", "-C", str(base_dir), "rev-parse", "--short", "HEAD"],
+        ["git", "-C", str(git_dir), "rev-parse", "--short", "HEAD"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
@@ -150,7 +151,11 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
     if not quiet:
         sys.stdout.write(f"{prog_name()}: committed {', '.join(changed)}{sha}: {commit_msg}\n")
 
-def _sort_todo_file(todo_path: Path, promote_id: str | None = None) -> None:
+def _sort_todo_file(
+    todo_path: Path,
+    promote_id: str | None = None,
+    base_dir: Path | None = None,
+) -> None:
     if not todo_path.is_file():
         return
     raw = todo_path.read_text(encoding="utf-8")
@@ -159,9 +164,18 @@ def _sort_todo_file(todo_path: Path, promote_id: str | None = None) -> None:
     tasks = parse_tasks_in_text(raw, todo_path.name)
     if not tasks:
         return
+    eff_base = (
+        base_dir
+        if base_dir is not None
+        else (
+            canonical_project_target(todo_path.parent)
+            if todo_path.name.lower() == "todo.md"
+            else todo_path.parent
+        )
+    )
     ordered = _order_active_tasks(
         tasks,
-        base_dir=todo_path.parent,
+        base_dir=eff_base,
         promote_id=promote_id,
         ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
     )
@@ -177,7 +191,7 @@ def _finalize_mutation(
     promote_id: str | None = None,
     quiet: bool = False,
 ) -> int:
-    _sort_todo_file(active_task_path(base_dir), promote_id=promote_id)
+    _sort_todo_file(active_task_path(base_dir), promote_id=promote_id, base_dir=base_dir)
     errors, _ = validate_all(base_dir)
     if errors:
         for e in errors:
@@ -436,7 +450,7 @@ def cmd_transition(
         commit_msg = f"Mark task {tid} as {final_status}: {base_title}"
 
     if dest_file == source_file and not promote_top and final_status == cur_status:
-        src_path = base_dir / source_file
+        src_path = act_p.parent / source_file
         orig_lines = read_if_exists(src_path).splitlines()
         in_fence = False
         for idx, line in enumerate(orig_lines):
@@ -855,10 +869,10 @@ def cmd_add(
             ws_root = resolve_workspace_root(base_dir, explicit_dir=explicit_dir)
             ext_dir = lookup_external_alias(base_dir, ws_root, cand_proj)
             if ext_dir is not None and is_todo_project(ext_dir):
-                base_dir = _project_dir_path(ext_dir)
+                base_dir = ext_dir
                 pos = pos[1:]
 
-    base_dir.mkdir(parents=True, exist_ok=True)
+    _project_dir_path(base_dir).mkdir(parents=True, exist_ok=True)
     _sync_upstream(base_dir)
     if len(pos) == 1:
         tid = next_free_id(base_dir, prefix or DEFAULT_TASK_PREFIX)

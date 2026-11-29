@@ -1345,6 +1345,25 @@ class TestCommands(TodoMdTestCase):
         )
         self.assertIn("committed shortlist.md", r_tracked.stdout)
 
+        # Mutating <project>:<ID> with -c while -f shortlist.md is active in the same git repo commits TODO.md
+        (git_repo / ".todo_projects").write_text(".\n", encoding="utf-8")
+        self._run([str(SCRIPT), "--add", "F", "Repo canonical task", "-c"], cwd=str(git_repo), check=True)
+        r_proj_commit = self._run(
+            [
+                str(SCRIPT),
+                "-f",
+                str(untracked_shortlist),
+                "--edit",
+                f"{git_repo.name}:F1",
+                "-t",
+                "Repo canonical task edited",
+                "-c",
+            ],
+            cwd=str(git_repo),
+            check=True,
+        )
+        self.assertIn("committed TODO.md", r_proj_commit.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
