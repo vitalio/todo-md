@@ -163,7 +163,7 @@ def _sort_todo_file(todo_path: Path, promote_id: str | None = None) -> None:
         tasks,
         base_dir=todo_path.parent,
         promote_id=promote_id,
-        ready_statuses=frozenset({"WIP", "NEXT"}),
+        ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
     )
     sections = [str(t["section"]).rstrip() for t in ordered]
     new_text = "\n\n".join(sections) + "\n"

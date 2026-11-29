@@ -649,7 +649,7 @@ def _quest_log(
 
     # 1. Handle --next-id and --next
     if next_id_flag or next_flag:
-        if archive or (status_set and status_set <= {"DONE", "CANCELED", "REVIEW"}):
+        if archive or (status_set and status_set <= {"DONE", "CANCELED"}):
             bad_st = ",".join(statuses) if statuses else "archive"
             raise SystemExit(
                 f"{prog}: --next-id/--next status must be an active actionable status, got {bad_st!r}"

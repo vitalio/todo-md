@@ -22,7 +22,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-VERSION = "0.56.0"
+VERSION = "0.57.0"
 REPO_MARKER = "todo-md-repo: vitalio/todo-md"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/todo-md/main/todo"
 FENCE = chr(96) * 3
@@ -42,14 +42,14 @@ VALID_STATUSES: dict[str, str] = {
 
 ACTIVE_STATUS_ORDER: dict[str, int] = {
     "WIP": 0,
-    "NEXT": 1,
-    "QUESTION": 2,
-    "NEW": 3,
-    "HOLD": 4,
-    "REVIEW": 5,
+    "REVIEW": 1,
+    "NEXT": 2,
+    "QUESTION": 3,
+    "NEW": 4,
+    "HOLD": 5,
 }
 
-SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE", "REVIEW"})
+SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE"})
 
 TASK_FILES = ("TODO.md", "TODO_ARCHIVE.md")
 
@@ -134,7 +134,7 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
      "Print the Markdown overview (full WIP/NEXT/QUESTION or first task, plus compact "
      "backlog; bare --full prints it expanded)"),
     ("--next-id [FILTER...]",
-     "Print the #1 ready WIP/NEXT task ref in chain order within the active filter "
+     "Print the #1 ready WIP/REVIEW/NEXT task ref in chain order within the active filter "
      "(or in <ID>'s dependency queue)"),
     ("--next [FILTER...]",
      "Show full task card for the #1 ready task matching --next-id"),
@@ -2819,23 +2819,7 @@ def build_execution_chain_dag(
     if include_done:
         seen_arch: set[tuple[Path, str]] = set()
         for p_res in seed_dirs:
-            todo_path_a, arch_path = task_file_pair_for_dir(p_res)
-            if todo_path_a.is_file():
-                for t in parse_tasks_in_text(read_if_exists(todo_path_a), todo_path_a.name):
-                    if str(t["status"]) != "REVIEW":
-                        continue
-                    rev_key = (p_res.resolve(), str(t["id"]).upper())
-                    if rev_key in seen_arch:
-                        continue
-                    seen_arch.add(rev_key)
-                    if rev_key not in nodes:
-                        _ensure_node_slot(rev_key)
-                        nodes[rev_key] = {
-                            **t,
-                            "exists": True,
-                            "ref": _format_ref(rev_key),
-                        }
-                    archived_tasks.append(rev_key)
+            _, arch_path = task_file_pair_for_dir(p_res)
             if not arch_path.is_file():
                 continue
             for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
@@ -3178,7 +3162,7 @@ def _prepare_active_plan(
         if bool(done_prereqs.get(u) or done_nodes.get(u))
         and _is_ready_in_dag(nodes, prereqs, u, include_hold=include_hold)
         and active_unblocks.get(u, 0) == 0
-        and str(nodes[u]["status"]) in ("WIP", "NEXT")
+        and str(nodes[u]["status"]) in ("WIP", "REVIEW", "NEXT")
     }
 
     latest_done_task: tuple[Path, str] | None = dag.get("latest_done_task")  # type: ignore[assignment]
@@ -3665,7 +3649,7 @@ def plan_execution_chains(
         )
 
     done_topo_pos = {d: idx for idx, d in enumerate(done_topo_order)}
-    any_wip_in_dag = any(str(nodes[u]["status"]) == "WIP" for u in active_list)
+    any_wip_in_dag = any(str(nodes[u]["status"]) in ("WIP", "REVIEW") for u in active_list)
 
     def _build_chain_entry(
         root: tuple[Path, str],
@@ -3732,7 +3716,7 @@ def plan_execution_chains(
         weighted_velocity = (done_count / weighted_denom) if weighted_denom > 0 else 0.0
 
         raw_best_status = min(open_statuses, default=99)
-        has_wip = any(str(nodes[u]["status"]) == "WIP" for u in comp_open)
+        has_wip = any(str(nodes[u]["status"]) in ("WIP", "REVIEW") for u in comp_open)
         is_active_quest = has_wip or (
             not any_wip_in_dag
             and latest_done_task is not None
@@ -5309,7 +5293,7 @@ def resolve_top_task_id(
         if st_up == "HOLD":
             eff_include_hold = True
     else:
-        wanted_statuses = frozenset({"WIP", "NEXT"})
+        wanted_statuses = frozenset({"WIP", "REVIEW", "NEXT"})
 
     plan = plan_execution_chains(
         dag,
@@ -5386,7 +5370,7 @@ def cmd_next_id(
             elif isinstance(status, str) and status.strip():
                 st_label = status.strip().upper()
             else:
-                st_label = "WIP or NEXT"
+                st_label = "WIP, REVIEW, or NEXT"
             sys.stderr.write(
                 f"{prog_name()}: no active {st_label} task{filter_note} found in {active_task_filename(base_dir)} under {base_dir}\n"
             )
@@ -5773,8 +5757,6 @@ def cmd_chain(
                     tag_parts.append(f"🔓 unblocks: {impact}")
         elif st == "DONE":
             badge = f"{nd['emoji']} DONE"
-        elif st == "REVIEW":
-            badge = f"{nd['emoji']} REVIEW"
         else:
             emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
             badge = f"{emoji} {st}"
@@ -6521,7 +6503,7 @@ def _sort_todo_file(todo_path: Path, promote_id: str | None = None) -> None:
         tasks,
         base_dir=todo_path.parent,
         promote_id=promote_id,
-        ready_statuses=frozenset({"WIP", "NEXT"}),
+        ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
     )
     sections = [str(t["section"]).rstrip() for t in ordered]
     new_text = "\n\n".join(sections) + "\n"
@@ -8621,7 +8603,7 @@ def _quest_log(
 
     # 1. Handle --next-id and --next
     if next_id_flag or next_flag:
-        if archive or (status_set and status_set <= {"DONE", "CANCELED", "REVIEW"}):
+        if archive or (status_set and status_set <= {"DONE", "CANCELED"}):
             bad_st = ",".join(statuses) if statuses else "archive"
             raise SystemExit(
                 f"{prog}: --next-id/--next status must be an active actionable status, got {bad_st!r}"

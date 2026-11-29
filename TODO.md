@@ -1,4 +1,4 @@
-# 🎯 [NEXT] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id
+# 🔎 [REVIEW] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id
 
 - Depends on: F88 -> B15 -> F90
 - Bump: `MINOR`

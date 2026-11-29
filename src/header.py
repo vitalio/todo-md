@@ -42,14 +42,14 @@ VALID_STATUSES: dict[str, str] = {
 
 ACTIVE_STATUS_ORDER: dict[str, int] = {
     "WIP": 0,
-    "NEXT": 1,
-    "QUESTION": 2,
-    "NEW": 3,
-    "HOLD": 4,
-    "REVIEW": 5,
+    "REVIEW": 1,
+    "NEXT": 2,
+    "QUESTION": 3,
+    "NEW": 4,
+    "HOLD": 5,
 }
 
-SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE", "REVIEW"})
+SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE"})
 
 TASK_FILES = ("TODO.md", "TODO_ARCHIVE.md")
 
@@ -134,7 +134,7 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
      "Print the Markdown overview (full WIP/NEXT/QUESTION or first task, plus compact "
      "backlog; bare --full prints it expanded)"),
     ("--next-id [FILTER...]",
-     "Print the #1 ready WIP/NEXT task ref in chain order within the active filter "
+     "Print the #1 ready WIP/REVIEW/NEXT task ref in chain order within the active filter "
      "(or in <ID>'s dependency queue)"),
     ("--next [FILTER...]",
      "Show full task card for the #1 ready task matching --next-id"),

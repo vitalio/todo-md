@@ -1413,7 +1413,7 @@ def resolve_top_task_id(
         if st_up == "HOLD":
             eff_include_hold = True
     else:
-        wanted_statuses = frozenset({"WIP", "NEXT"})
+        wanted_statuses = frozenset({"WIP", "REVIEW", "NEXT"})
 
     plan = plan_execution_chains(
         dag,
@@ -1490,7 +1490,7 @@ def cmd_next_id(
             elif isinstance(status, str) and status.strip():
                 st_label = status.strip().upper()
             else:
-                st_label = "WIP or NEXT"
+                st_label = "WIP, REVIEW, or NEXT"
             sys.stderr.write(
                 f"{prog_name()}: no active {st_label} task{filter_note} found in {active_task_filename(base_dir)} under {base_dir}\n"
             )

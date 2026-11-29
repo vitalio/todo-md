@@ -417,11 +417,25 @@ class TestCli(TodoMdTestCase):
         r_nid_blocked = self._run([str(SCRIPT), "-p", "sub_proj", "--next-id"], cwd=str(outside), env=env_ws)
         self.assertEqual(r_nid_blocked.returncode, 1, msg=r_nid_blocked.stderr)
 
-        # Complete via --done (transitions to REVIEW, immediately unblocking sub_proj!) and archive on second --done
+        # First --done transitions B1 to REVIEW (keeping sub_proj:F1 blocked while selecting proj_a:B1 via --next-id); second --done archives to DONE and unblocks sub_proj:F1
         self._run([str(SCRIPT), "-p", "proj_a", "--done", "B1", "-m", "fixed"], cwd=str(outside), env=env_ws, check=True)
+        self.assertEqual(
+            self._run([str(SCRIPT), "-p", "proj_a", "--next-id"], cwd=str(outside), env=env_ws, check=True).stdout.strip(),
+            "B1",
+        )
+        self.assertEqual(
+            self._run([str(SCRIPT), "-p", "proj_a", "REVIEW", "--next-id"], cwd=str(outside), env=env_ws, check=True).stdout.strip(),
+            "B1",
+        )
+        self.assertEqual(
+            self._run([str(SCRIPT), "-p", "sub_proj", "--next-id"], cwd=str(outside), env=env_ws, check=True).stdout.strip(),
+            "proj_a:B1",
+        )
+        r_nid_still_blocked = self._run([str(SCRIPT), "-p", "sub_proj", "NEXT", "--next-id"], cwd=str(outside), env=env_ws)
+        self.assertEqual(r_nid_still_blocked.returncode, 1, msg=r_nid_still_blocked.stderr)
+        self._run([str(SCRIPT), "-p", "proj_a", "--done", "B1"], cwd=str(outside), env=env_ws, check=True)
         r_nid_top = self._run([str(SCRIPT), "-p", "sub_proj", "--next-id"], cwd=str(outside), env=env_ws, check=True)
         self.assertEqual(r_nid_top.stdout.strip(), "F1")
-        self._run([str(SCRIPT), "-p", "proj_a", "--done", "B1"], cwd=str(outside), env=env_ws, check=True)
         r_arch = self._run([str(SCRIPT), "-p", "proj_a", "--archive"], cwd=str(outside), env=env_ws, check=True)
         self.assertIn("B1", r_arch.stdout)
         self.assertIn("Bug from -C", r_arch.stdout)
@@ -718,13 +732,17 @@ class TestCli(TodoMdTestCase):
         self.assertIn("Task: B1", r_bundle.stdout)
         self.assertIn(f"Workdir: {child_rb.resolve()}", r_bundle.stdout)
 
-        # Complete child tasks (to REVIEW) -> immediately unblocks downstream tasks!
+        # First --done transitions child task to REVIEW -> stays at head of --next-id and blocks downstream until second --done archives it to DONE!
         self._run([str(SCRIPT), "--done", "run-block:B1", "-m", "fixed"], cwd=str(orch), check=True)
-        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "todo-md:F1")
+        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "run-block:B1")
+        self.assertEqual(self._run([str(SCRIPT), "REVIEW", "--next-id"], cwd=str(orch), check=True).stdout.strip(), "run-block:B1")
         self.assertEqual(self._run([str(SCRIPT), "run-block", "REVIEW", "--last-id"], cwd=str(orch), check=True).stdout.strip(), "B1")
         self._run([str(SCRIPT), "--done", "run-block:B1"], cwd=str(orch), check=True)
+        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "todo-md:F1")
         self.assertEqual(self._run([str(SCRIPT), "run-block", "DONE", "--last-id"], cwd=str(orch), check=True).stdout.strip(), "B1")
         self._run([str(SCRIPT), "--done", "todo-md:F1", "-m", "shipped"], cwd=str(orch), check=True)
+        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "todo-md:F1")
+        self._run([str(SCRIPT), "--done", "todo-md:F1"], cwd=str(orch), check=True)
         self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "F1")
 
         # Configured .todo_projects spans projects automatically from orchestrator while -C <child> stays isolated
@@ -737,7 +755,7 @@ class TestCli(TodoMdTestCase):
         env_proj = {**os.environ, "TODO_MD_PROJECTS": "todo-flow,todo-md,run-block"}
         r_c_child = self._run([str(SCRIPT), "-C", str(child_rb), "--next-id"], cwd=str(orch), env=env_proj)
         self.assertNotEqual(r_c_child.returncode, 0, msg=r_c_child.stdout)
-        self.assertIn("no active WIP or NEXT task", r_c_child.stderr)
+        self.assertIn("no active WIP, REVIEW, or NEXT task", r_c_child.stderr)
 
     def test_option_values_and_titles_matching_flags_or_role_do_not_collide(self):
         proj = self.tmp / "flag_val_collision"
@@ -976,7 +994,12 @@ class TestCli(TodoMdTestCase):
         self.assertIn("# sprint.md:1", r_b.stdout)
         self.assertIn('"name": "sprint.md:F1"', r_b.stdout)
 
-        # Completing proj_a:B1 unblocks F1 in sprint.md
+        # First --done transitions proj_a:B1 to REVIEW (keeping sprint.md F1 blocked and selecting proj_a:B1); second --done archives to DONE and unblocks F1
+        self._run([str(SCRIPT), "-C", str(proj_a), "--done", "B1"], check=True)
+        self.assertEqual(
+            self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True).stdout.strip(),
+            "proj_a:B1",
+        )
         self._run([str(SCRIPT), "-C", str(proj_a), "--done", "B1"], check=True)
         self.assertEqual(
             self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True).stdout.strip(),

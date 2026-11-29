@@ -2001,16 +2001,29 @@ class TestChain(TodoMdTestCase):
         )
         self.assertEqual(d_lines[1], "", msg=r_pref_d.stdout)
 
-        # Transitioning F3 to REVIEW via `--done F3` excludes F3 from active Quest-Log chains,
-        # surfaces `🔎 1 review` in the overall progress header, and unblocks any dependents!
+        # Transitioning F3 to REVIEW via `--done F3` keeps F3 as an open ready node in Quest-Log chains,
+        # includes `1 🔎 REVIEW` in ready breakdown alongside `· 🔎 1 review`, and keeps F3 at the head of --next-id!
         self._run([str(SCRIPT), "--done", "F3", "-m", "ready for review"], cwd=str(proj), check=True)
         r_rev_hdr = self._run([str(SCRIPT)], cwd=str(proj), check=True)
         self.assertEqual(
             r_rev_hdr.stdout.splitlines()[0],
-            "50% · ✅ 2/4 · 2 open: 🟢 1 ready (1 🎯 NEXT) · ⏳ 1 blocked · ⏸️ 1 held · 🔎 1 review",
+            "40% · ✅ 2/5 · 3 open: 🟢 2 ready (1 🔎 REVIEW, 1 🎯 NEXT) · ⏳ 1 blocked · ⏸️ 1 held · 🔎 1 review",
             msg=r_rev_hdr.stdout,
         )
-        self.assertNotIn("Active wip", r_rev_hdr.stdout)
+        self.assertIn("🔎 REVIEW", r_rev_hdr.stdout)
+        self.assertIn("Active wip — *ready for review* · 🟢 ready · 🏁 FINAL · 🔥 COMBO", self._flat_text(r_rev_hdr.stdout))
+        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(proj), check=True).stdout.strip(), "F3")
+        self.assertEqual(self._run([str(SCRIPT), "REVIEW", "--next-id"], cwd=str(proj), check=True).stdout.strip(), "F3")
+        # Also verify `--all` does not duplicate REVIEW tasks in standalone/chain nodes
+        r_rev_all = self._run([str(SCRIPT), "--all"], cwd=str(proj), check=True)
+        self.assertEqual(self._row_refs(r_rev_all.stdout).count("F3"), 1, msg=r_rev_all.stdout)
+        # Transitioning F4 (which unblocks F5) to REVIEW keeps F5 blocked (`🔒 blocked by: F4`) and F4 at head of Chain
+        self._run([str(SCRIPT), "--done", "F4", "-m", "awaiting review"], cwd=str(proj), check=True)
+        r_f4_rev = self._run([str(SCRIPT)], cwd=str(proj), check=True)
+        flat_f4_rev = self._flat_text(r_f4_rev.stdout)
+        self.assertIn("Ready next — *awaiting review* · 🟢 ready · 🔓 unblocks: 1", flat_f4_rev)
+        self.assertIn("Blocked new · 🔒 blocked by: F4", flat_f4_rev)
+        self._run([str(SCRIPT), "--status", "F4", "NEXT", "-m", ""], cwd=str(proj), check=True)
         # Re-promote F3 back to WIP for subsequent assertions
         self._run([str(SCRIPT), "--status", "F3", "WIP", "-m", ""], cwd=str(proj), check=True)
 

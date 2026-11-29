@@ -176,8 +176,16 @@ class TestBundle(TodoMdTestCase):
                 self.assertIn("# 🔎 [REVIEW] F2: Alpha two", p_rev[1][1])
                 self.assertIn("Alpha 2 body", p_rev[1][1])
 
-        # 3. todo --next -B and todo --last -B
-        r_next_b = self._run([str(SCRIPT), "proj-a", "--next", "-B"], cwd=str(orch), check=True)
+        # 3. todo --next -B (selects top ready REVIEW task F1 ahead of NEXT B1; status filter NEXT selects B1) and todo --last -B
+        r_next_rev_b = self._run([str(SCRIPT), "proj-a", "--next", "-B"], cwd=str(orch), check=True)
+        h_next_rev_b, p_next_rev_b = self._parse(r_next_rev_b.stdout)
+        self.assertEqual(h_next_rev_b["Task"], "F1")
+        self.assertEqual(h_next_rev_b["Prefix"], "F")
+        self.assertEqual(h_next_rev_b["Status"], "REVIEW")
+        self.assertEqual(h_next_rev_b["Workdir"], str(child_a.resolve()))
+        self.assertIn("# 🔎 [REVIEW] F1: Alpha one", p_next_rev_b[1][1])
+
+        r_next_b = self._run([str(SCRIPT), "proj-a", "NEXT", "--next", "-B"], cwd=str(orch), check=True)
         h_next_b, p_next_b = self._parse(r_next_b.stdout)
         self.assertEqual(h_next_b["Task"], "B1")
         self.assertEqual(h_next_b["Prefix"], "B")

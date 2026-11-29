@@ -816,23 +816,7 @@ def build_execution_chain_dag(
     if include_done:
         seen_arch: set[tuple[Path, str]] = set()
         for p_res in seed_dirs:
-            todo_path_a, arch_path = task_file_pair_for_dir(p_res)
-            if todo_path_a.is_file():
-                for t in parse_tasks_in_text(read_if_exists(todo_path_a), todo_path_a.name):
-                    if str(t["status"]) != "REVIEW":
-                        continue
-                    rev_key = (p_res.resolve(), str(t["id"]).upper())
-                    if rev_key in seen_arch:
-                        continue
-                    seen_arch.add(rev_key)
-                    if rev_key not in nodes:
-                        _ensure_node_slot(rev_key)
-                        nodes[rev_key] = {
-                            **t,
-                            "exists": True,
-                            "ref": _format_ref(rev_key),
-                        }
-                    archived_tasks.append(rev_key)
+            _, arch_path = task_file_pair_for_dir(p_res)
             if not arch_path.is_file():
                 continue
             for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):

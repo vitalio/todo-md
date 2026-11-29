@@ -163,7 +163,7 @@ def _prepare_active_plan(
         if bool(done_prereqs.get(u) or done_nodes.get(u))
         and _is_ready_in_dag(nodes, prereqs, u, include_hold=include_hold)
         and active_unblocks.get(u, 0) == 0
-        and str(nodes[u]["status"]) in ("WIP", "NEXT")
+        and str(nodes[u]["status"]) in ("WIP", "REVIEW", "NEXT")
     }
 
     latest_done_task: tuple[Path, str] | None = dag.get("latest_done_task")  # type: ignore[assignment]
@@ -650,7 +650,7 @@ def plan_execution_chains(
         )
 
     done_topo_pos = {d: idx for idx, d in enumerate(done_topo_order)}
-    any_wip_in_dag = any(str(nodes[u]["status"]) == "WIP" for u in active_list)
+    any_wip_in_dag = any(str(nodes[u]["status"]) in ("WIP", "REVIEW") for u in active_list)
 
     def _build_chain_entry(
         root: tuple[Path, str],
@@ -717,7 +717,7 @@ def plan_execution_chains(
         weighted_velocity = (done_count / weighted_denom) if weighted_denom > 0 else 0.0
 
         raw_best_status = min(open_statuses, default=99)
-        has_wip = any(str(nodes[u]["status"]) == "WIP" for u in comp_open)
+        has_wip = any(str(nodes[u]["status"]) in ("WIP", "REVIEW") for u in comp_open)
         is_active_quest = has_wip or (
             not any_wip_in_dag
             and latest_done_task is not None

@@ -281,7 +281,7 @@ class TestCommands(TodoMdTestCase):
         self._run([str(SCRIPT), "--init"], check=True)
         r_empty = self._run([str(SCRIPT), "--next-id"])
         self.assertEqual(r_empty.returncode, 1, msg=r_empty.stderr)
-        self.assertIn("no active WIP or NEXT task", r_empty.stderr)
+        self.assertIn("no active WIP, REVIEW, or NEXT task", r_empty.stderr)
 
         self._run([str(SCRIPT), "--add", "Next task", "--next", "-b", "Next body."], check=True)
         self._run([str(SCRIPT), "--add", "Wip task", "--status", "WIP", "-b", "Wip body."], check=True)
@@ -316,7 +316,7 @@ class TestCommands(TodoMdTestCase):
         # Feature task F1 is blocked by D1, so next-id --prefix F finds no readyWIP/NEXT F task
         r_f_blocked = self._run([str(SCRIPT), "--next-id", "--prefix", "F"], cwd=str(nid_dir))
         self.assertEqual(r_f_blocked.returncode, 1, msg=r_f_blocked.stderr)
-        self.assertIn("no active WIP or NEXT task (prefix=F)", r_f_blocked.stderr)
+        self.assertIn("no active WIP, REVIEW, or NEXT task (prefix=F)", r_f_blocked.stderr)
 
         # Even if blocked F1 is promoted to WIP, unfiltered next-id skips it and returns ready D1
         self._run([str(SCRIPT), "--status", "F1", "WIP"], cwd=str(nid_dir), check=True)
@@ -330,6 +330,17 @@ class TestCommands(TodoMdTestCase):
             self._run([str(SCRIPT), "--next-id", "--prefix", "B"], cwd=str(nid_dir), check=True).stdout.strip(),
             "B1",
         )
+        # Transitioning B1 to REVIEW keeps B1 at the top of --next-id (REVIEW outranks NEXT D1)
+        self._run([str(SCRIPT), "--done", "B1", "-m", "awaiting review"], cwd=str(nid_dir), check=True)
+        self.assertEqual(
+            self._run([str(SCRIPT), "--next-id"], cwd=str(nid_dir), check=True).stdout.strip(),
+            "B1",
+        )
+        self.assertEqual(
+            self._run([str(SCRIPT), "REVIEW", "--next-id"], cwd=str(nid_dir), check=True).stdout.strip(),
+            "B1",
+        )
+        self._run([str(SCRIPT), "--done", "B1"], cwd=str(nid_dir), check=True)
         # With target <ID>, next-id <ID> --prefix / --status filters actionable tasks in <ID>'s queue
         self.assertEqual(
             self._run([str(SCRIPT), "--next-id", "F1", "--prefix", "D"], cwd=str(nid_dir), check=True).stdout.strip(),

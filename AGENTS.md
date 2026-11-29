@@ -39,9 +39,11 @@ rules are loaded via `.context.bundle`.
   or `TODO.md`, or `(<stem>.md, <stem>_ARCHIVE.md)` for custom filenames) with auto-creation
   on `--init`/`--add`/archiving and archive-optional reads. `-s` / `--search <QUERY>` searches
   within the active filter and highlights matched substrings in bold yellow (`\033[1;93m`).
-  `🔎 [REVIEW]` sits at the bottom of `ACTIVE_STATUS_ORDER` in `TODO.md`, acts as a
-  satisfied prerequisite in DAG resolution, and is transitioned to by `todo --done`
-  on active non-`D*`/`L*` tasks before archiving to `✅ [DONE]`.
+  `🔎 [REVIEW]` sits immediately after `WIP` and ahead of `NEXT` in `ACTIVE_STATUS_ORDER`
+  (`WIP -> REVIEW -> NEXT -> QUESTION -> NEW -> HOLD`) in `TODO.md`, remains visible as an
+  open actionable task in Quest-Log chains and `--next-id` / `--next`, and is transitioned
+  to by `todo --done` on active non-`D*`/`L*` tasks before archiving to `✅ [DONE]` (the
+  sole dependency-satisfying status in `SATISFIED_STATUSES`).
 - Keep `_parse_quest_log_args()` and `_quest_log()` in `src/cli.py` as the single
   parser for views and queries; do not re-implement flag parsing per entry point.
 - Unlock feedback loop: closing a quest (`todo --done <ID>`) reports newly
@@ -118,6 +120,8 @@ rules are loaded via `.context.bundle`.
   and `<project>:<ID>` require `.todo_projects`). `--ready` ranks tasks by their
   best parent chain index before local chain counts.
 - Validation & execution: `todo --check` detects syntax errors, missing refs,
-  and transitive cycles; `DONE` and `REVIEW` unblock while `CANCELED` or
-  `MISSING` blocks; `todo <ID> -F` shows the focused chain context and
-  `todo --next-id <ID>` prints the first unblocked task ID for pipe composition.
+  and transitive cycles; only `DONE` (`SATISFIED_STATUSES = {"DONE"}`) unblocks
+  downstream tasks while `REVIEW`, `CANCELED`, or `MISSING` blocks; `todo <ID> -F`
+  shows the focused chain context and `todo --next-id` (or `todo --next-id <ID>`)
+  prints the #1 ready `WIP`/`REVIEW`/`NEXT` task ref in chain order for pipe
+  composition.

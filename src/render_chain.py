@@ -246,8 +246,6 @@ def cmd_chain(
                     tag_parts.append(f"🔓 unblocks: {impact}")
         elif st == "DONE":
             badge = f"{nd['emoji']} DONE"
-        elif st == "REVIEW":
-            badge = f"{nd['emoji']} REVIEW"
         else:
             emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
             badge = f"{emoji} {st}"

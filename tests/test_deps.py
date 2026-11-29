@@ -98,13 +98,15 @@ class TestDeps(TodoMdTestCase):
         )
         self._run([str(SCRIPT), "--check"], cwd=str(proj_c), check=True)
 
-        # Show surfaces blocked dependency status, then DONE after proj_a:F1 is completed
+        # Show surfaces blocked dependency status while proj_a:F1 is NEW or REVIEW, then ready only after proj_a:F1 is archived as DONE
         r_show_blocked = self._run([str(SCRIPT), "parent_proj/sub_proj:F1"], cwd=str(ws), check=True)
         self.assertIn("Dependencies (blocked): proj_a:F1", r_show_blocked.stdout)
-        self._run([str(SCRIPT), "--done", "proj_a:F1", "-m", "done"], cwd=str(ws), check=True)
+        r_first_done = self._run([str(SCRIPT), "--done", "proj_a:F1", "-m", "done"], cwd=str(ws), check=True)
+        self.assertNotIn("Unblocked:", r_first_done.stdout)
         r_show_review = self._run([str(SCRIPT), "parent_proj/sub_proj:F1"], cwd=str(ws), check=True)
-        self.assertIn("Dependencies (ready): proj_a:F1 🔎 [REVIEW]", r_show_review.stdout)
-        self._run([str(SCRIPT), "--done", "proj_a:F1"], cwd=str(ws), check=True)
+        self.assertIn("Dependencies (blocked): proj_a:F1 🔎 [REVIEW]", r_show_review.stdout)
+        r_second_done = self._run([str(SCRIPT), "--done", "proj_a:F1"], cwd=str(ws), check=True)
+        self.assertIn("Unblocked: parent_proj/sub_proj:F1", r_second_done.stdout)
         r_show_ready = self._run([str(SCRIPT), "parent_proj/sub_proj:F1"], cwd=str(ws), check=True)
         self.assertIn("Dependencies (ready): proj_a:F1 ✅ [DONE]", r_show_ready.stdout)
 
@@ -229,10 +231,12 @@ class TestDeps(TodoMdTestCase):
         )
         self.assertEqual((proj_b / "TODO.md").read_text(encoding="utf-8"), proj_b_before)
 
-        # Complete proj_a:F6 -> proj_b:F1 is next; complete proj_b:F1 -> proj_b:F2 is next
+        # Transitioning proj_a:F6 to REVIEW keeps proj_a:F6 as the #1 actionable task in F1's queue until archived to DONE
         self._run([str(SCRIPT), "--done", "proj_a:F6", "-m", "d6"], cwd=str(orch), check=True)
+        self.assertEqual(self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(orch), check=True).stdout.strip(), "proj_a:F6")
+        self._run([str(SCRIPT), "--done", "proj_a:F6"], cwd=str(orch), check=True)
         self.assertEqual(self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(orch), check=True).stdout.strip(), "proj_b:F1")
-        self._run([str(SCRIPT), "--done", "proj_b:F1", "-m", "db1"], cwd=str(orch), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "proj_b:F1", "-m", "db1"], cwd=str(orch), check=True)
         self.assertEqual(self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(orch), check=True).stdout.strip(), "proj_b:F2")
 
         # CANCELED blocker causes next-id to fail non-zero and queue to mark [blocked]
@@ -421,8 +425,13 @@ class TestDeps(TodoMdTestCase):
         self.assertNotIn("proj_a:F2", r_ws_ready.stdout)
         self.assertNotIn("proj_b:F2", r_ws_ready.stdout)
 
-        # Completing F1 unblocks F2 -> F2 becomes ready with [deps: DONE] and moves before F3/F5
+        # Completing F1 to REVIEW keeps F2 blocked ([blocked: F1 (REVIEW)]); archiving F1 to DONE unblocks F2 with [deps: DONE]
         self._run([str(SCRIPT), "--done", "F1", "-m", "d1"], cwd=str(proj_a), check=True)
+        r_after_rev = self._run([str(SCRIPT), "--list"], cwd=str(proj_b), check=True)
+        ws_rev = self._table_rows(r_after_rev.stdout)
+        self.assertIn("⏳ NEXT", ws_rev["proj_a:F2"])
+        self.assertIn("[blocked: F1 (REVIEW)]", ws_rev["proj_a:F2"])
+        self._run([str(SCRIPT), "--done", "F1"], cwd=str(proj_a), check=True)
         r_after_done = self._run([str(SCRIPT), "--list"], cwd=str(proj_b), check=True)
         ws_after = self._table_rows(r_after_done.stdout)
         self.assertIn("🎯 NEXT", ws_after["proj_a:F2"])
@@ -504,27 +513,33 @@ class TestDeps(TodoMdTestCase):
             check=True,
         )
 
-        # Completing F1 in standalone repo_a unblocks local F3, does NOT unblock F4 or scan parent for orch
-        r_done1 = self._run([str(SCRIPT), "--done", "F1", "-m", "d1"], cwd=str(repo_a), check=True)
+        # First --done transitions F1 to REVIEW without unblocking F3; second --done archives F1 to DONE and unblocks local F3
+        r_rev1 = self._run([str(SCRIPT), "--done", "F1", "-m", "d1"], cwd=str(repo_a), check=True)
+        self.assertNotIn("Unblocked:", r_rev1.stdout)
+        r_done1 = self._run([str(SCRIPT), "--done", "F1"], cwd=str(repo_a), check=True)
         self.assertIn("Unblocked: F3", r_done1.stdout)
         self.assertNotIn("F4", r_done1.stdout)
         self.assertNotIn("F5", r_done1.stdout)
         self.assertNotIn("orch:F1", r_done1.stdout)
 
-        # Completing F2 unblocks local F4
-        r_done2 = self._run([str(SCRIPT), "--done", "F2", "-m", "d2"], cwd=str(repo_a), check=True)
+        # Completing F2 (via two-step --done) unblocks local F4 only on the second --done
+        r_rev2 = self._run([str(SCRIPT), "--done", "F2", "-m", "d2"], cwd=str(repo_a), check=True)
+        self.assertNotIn("Unblocked:", r_rev2.stdout)
+        r_done2 = self._run([str(SCRIPT), "--done", "F2"], cwd=str(repo_a), check=True)
         self.assertIn("Unblocked: F4", r_done2.stdout)
 
         # Completing F3 has no downstream dependents -> no Unblocked: line
-        r_done3 = self._run([str(SCRIPT), "--done", "F3", "-m", "d3"], cwd=str(repo_a), check=True)
+        r_done3 = self._run([str(SCRIPT), "--done", "--archive", "F3", "-m", "d3"], cwd=str(repo_a), check=True)
         self.assertNotIn("Unblocked:", r_done3.stdout)
 
         # Completing repo_b:F1 inside standalone repo_b does not scan parent directories for orch
-        r_done_b_local = self._run([str(SCRIPT), "--done", "F1", "-m", "db1"], cwd=str(repo_b), check=True)
+        r_done_b_local = self._run([str(SCRIPT), "--done", "--archive", "F1", "-m", "db1"], cwd=str(repo_b), check=True)
         self.assertNotIn("orch:F1", r_done_b_local.stdout)
 
-        # Completing repo_b:F2 from orchestrator completes all deps for orch:F1 and reports it
-        r_done_b = self._run([str(SCRIPT), "--done", "repo_b:F2", "-m", "db2"], cwd=str(orch_dir), check=True)
+        # Completing repo_b:F2 from orchestrator reports Unblocked: orch:F1 only when archived to DONE
+        r_rev_b = self._run([str(SCRIPT), "--done", "repo_b:F2", "-m", "db2"], cwd=str(orch_dir), check=True)
+        self.assertNotIn("Unblocked:", r_rev_b.stdout)
+        r_done_b = self._run([str(SCRIPT), "--done", "repo_b:F2"], cwd=str(orch_dir), check=True)
         self.assertIn("Unblocked: orch:F1", r_done_b.stdout)
 
         # Completing via -C <orch> --done <child>:<ID> from outside <orch> reports orchestrator unblocks,
@@ -549,13 +564,19 @@ class TestDeps(TodoMdTestCase):
         self.assertNotIn("Unblocked:", r_c_child.stdout)
         self._run([str(SCRIPT), "--reopen", "repo_b:F3", "--status", "NEXT"], cwd=str(orch_dir), check=True)
         r_p_child = self._run(
-            [str(SCRIPT), "-p", "repo_b", "--done", "F3", "-m", "isolated -p"],
+            [str(SCRIPT), "-p", "repo_b", "--done", "--archive", "F3", "-m", "isolated -p"],
             cwd=str(orch_dir),
             check=True,
         )
         self.assertNotIn("Unblocked:", r_p_child.stdout)
-        r_c_orch = self._run(
+        r_c_orch_rev = self._run(
             [str(SCRIPT), "-C", str(orch_dir), "--done", "repo_b:F4", "-m", "orch -C"],
+            cwd=str(repo_a),
+            check=True,
+        )
+        self.assertNotIn("Unblocked:", r_c_orch_rev.stdout)
+        r_c_orch = self._run(
+            [str(SCRIPT), "-C", str(orch_dir), "--done", "repo_b:F4"],
             cwd=str(repo_a),
             check=True,
         )
@@ -739,7 +760,7 @@ class TestDeps(TodoMdTestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(mock_collect.call_count, 2)
 
-        self._run([str(SCRIPT), "--done", "F1", "-m", "done"], cwd=str(todo_flow), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F1", "-m", "done"], cwd=str(todo_flow), check=True)
         r_orch_after = self._run([str(SCRIPT), "--next-id", "F2"], cwd=str(todo_flow), check=True)
         self.assertEqual(r_orch_after.stdout.strip(), "todo-md:F1")
 
@@ -842,9 +863,13 @@ class TestDeps(TodoMdTestCase):
         self.assertIn("Depends on: todo-md:F9 -> run-block:B1", r_show_orch.stdout)
         self.assertNotIn("IDs in use:", r_show_orch.stdout)
 
-        # Completing all stages unblocks the orchestrator task
+        # Completing all stages to DONE (two-step REVIEW -> DONE) unblocks the orchestrator task
+        r_rev_1 = self._run([str(SCRIPT), "--done", "todo-md:F9"], cwd=str(orch), check=True)
+        self.assertNotIn("todo-flow:F1", r_rev_1.stdout)
         r_done_1 = self._run([str(SCRIPT), "--done", "todo-md:F9"], cwd=str(orch), check=True)
         self.assertNotIn("todo-flow:F1", r_done_1.stdout)
+        r_rev_2 = self._run([str(SCRIPT), "--done", "run-block:B1"], cwd=str(orch), check=True)
+        self.assertNotIn("todo-flow:F1", r_rev_2.stdout)
         r_done_2 = self._run([str(SCRIPT), "--done", "run-block:B1"], cwd=str(orch), check=True)
         self.assertIn("Unblocked: todo-flow:F1", r_done_2.stdout)
 

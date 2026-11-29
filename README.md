@@ -66,7 +66,7 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `todo <ID>...` / `todo --show <ID>...` | Show `Task:`, `Prefix:`, `Status:`, `Title:`, and `Workdir:` headers plus full Markdown task cards (space- or comma-separated, `<project>:<ID>` and `-s <QUERY>` supported), ready for `todo -B <ID> \| context \| run` |
 | `todo -l` / `todo --list [FILTER...] [opts]` | List tasks in a flat status table in dependency order with aligned status badges and `[blocked: ...]` chains (auto-selected when filtering `REVIEW`, `DONE`, `CANCELED`, or `--archive` without `--overview`) |
 | `todo --overview [--full]` | Print the Markdown `TODO.md` or workspace overview (full `WIP`/`NEXT`/`QUESTION` or first task, plus compact backlog; bare `todo --full` prints it expanded) |
-| `todo [FILTER...] --next-id` | Print the #1 ready `WIP`/`NEXT` task ref in chain order within the active filter (`<ID>` locally or `<project>:<ID>` across `.todo_projects`), or the top ready ref in `<ID>`'s queue |
+| `todo [FILTER...] --next-id` | Print the #1 ready `WIP`/`REVIEW`/`NEXT` task ref in chain order within the active filter (`<ID>` locally or `<project>:<ID>` across `.todo_projects`), or the top ready ref in `<ID>`'s queue |
 | `todo [FILTER...] --next` | Show full task card for the #1 ready task matching `--next-id` |
 | `todo [FILTER...] --last-id` | Print the top/most recent task ID matching the active filter (default status: `NEW`) |
 | `todo [FILTER...] --last` | Show full task card for the task matching `--last-id` |
