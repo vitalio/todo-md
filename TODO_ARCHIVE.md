@@ -1,3 +1,14 @@
+# ✅ [DONE] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add — *2026-11-30, Verified same-directory -f project TODO.md isolation, bundle Workdir/task headers, in-place transitions, git auto-commit, unblock notifications, and missing -C dir creation on -f --init/--add*
+
+- Depends on: F91
+- Bump: `PATCH`
+- Fix two standalone `-f` / `--file` edge cases identified during `F91` review:
+  - **Same-directory standalone file vs. project `TODO.md` resolution (`src/workspace.py`, `src/parser.py`, `src/dag.py`)**:
+    - When `-f <stem>.md` targets a non-`TODO.md` file placed inside a directory that is also a configured `.todo_projects` project (e.g. `orch/shortlist.md` alongside `orch/TODO.md`), ensure explicit `<project>:<ID>` references to that project resolve against the project's canonical `(TODO.md, TODO_ARCHIVE.md)` pair rather than colliding with the active `-f <stem>.md` override in `task_file_pair_for_dir()`.
+  - **Missing `-C <dir>` creation when combined with `-f <path>` on `--init` / `--add` (`src/cli.py`)**:
+    - Allow `resolve_target_dir(..., allow_missing=True)` when `--init` or `--add` is invoked together with both `-C <new_dir>` and `-f <path>` so parent directories are created automatically instead of failing with `directory not found`.
+- Add regression tests in `tests/test_cli.py` and `tests/test_commands.py`.
+
 # ✅ [DONE] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id — *2026-11-29*
 
 - Depends on: F88 -> B15 -> F90

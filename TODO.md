@@ -1,14 +1,3 @@
-# 🔎 [REVIEW] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add — *Normalized canonical project targets across in-place transitions, positional project --add, bundle Workdir headers, unblocked refs, and git auto-commit*
-
-- Depends on: F91
-- Bump: `PATCH`
-- Fix two standalone `-f` / `--file` edge cases identified during `F91` review:
-  - **Same-directory standalone file vs. project `TODO.md` resolution (`src/workspace.py`, `src/parser.py`, `src/dag.py`)**:
-    - When `-f <stem>.md` targets a non-`TODO.md` file placed inside a directory that is also a configured `.todo_projects` project (e.g. `orch/shortlist.md` alongside `orch/TODO.md`), ensure explicit `<project>:<ID>` references to that project resolve against the project's canonical `(TODO.md, TODO_ARCHIVE.md)` pair rather than colliding with the active `-f <stem>.md` override in `task_file_pair_for_dir()`.
-  - **Missing `-C <dir>` creation when combined with `-f <path>` on `--init` / `--add` (`src/cli.py`)**:
-    - Allow `resolve_target_dir(..., allow_missing=True)` when `--init` or `--add` is invoked together with both `-C <new_dir>` and `-f <path>` so parent directories are created automatically instead of failing with `directory not found`.
-- Add regression tests in `tests/test_cli.py` and `tests/test_commands.py`.
-
 # 🎯 [NEXT] F96: Treat ',' and ';' as uniform branch separators around linear '->' dependency chains and update agents/todo.md
 
 - Depends on: F95
