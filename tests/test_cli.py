@@ -25,10 +25,11 @@ class TestCli(TodoMdTestCase):
         self.assertIn("--reopen", rh.stdout)
         self.assertIn("-C DIR", rh.stdout)
         self.assertIn("-p PROJ, --project PROJ", rh.stdout)
+        self.assertIn("-f FILE, --file FILE", rh.stdout)
         self.assertIn("--add", rh.stdout)
         self.assertIn("--prefix PREFIX", rh.stdout)
         self.assertIn(
-            "Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, -f/--focused, -n N/--limit N, --archive, --all, --full",
+            "Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, -F/--focused, -n N/--limit N, --archive, --all, --full",
             flat,
         )
         self.assertIn("--edit", rh.stdout)
@@ -49,6 +50,8 @@ class TestCli(TodoMdTestCase):
         self.assertNotIn("Mode: ", rule_txt)
         self.assertIn("-C <dir>", rule_txt)
         self.assertIn("-p <project>` / `--project", rule_txt)
+        self.assertIn("-f <path>` / `--file <path>", rule_txt)
+        self.assertIn("[-F|--focused]", rule_txt)
         self.assertIn("Do not run `{cmd:todo} --all --tree`", rule_txt)
         self.assertIn("-l|--list", rule_txt)
         self.assertIn("-r, --ready", rh.stdout)
@@ -61,7 +64,7 @@ class TestCli(TodoMdTestCase):
             "-n N, --limit N",
             "--prefix PREFIX",
             "--status STATUS",
-            "-f, --focused, --focus",
+            "-F, --focused, --focus",
             "-s, --search QUERY",
             "--show <ID>...",
             "--next-id [FILTER...]",
@@ -115,9 +118,9 @@ class TestCli(TodoMdTestCase):
         self.assertIn("~25-30 lines", agents_doc)
         self.assertIn("todo --check", agents_doc)
         self.assertIn("todo --ids", agents_doc)
-        self.assertIn("todo <ID> -f", agents_doc)
+        self.assertIn("todo <ID> -F", agents_doc)
         self.assertIn("todo --next-id <ID>", agents_doc)
-        for unimpl in ("-F <path>", "--file <path>", "todo HOLD -B", "Lane 1..K", "[⏳ repo #N]"):
+        for unimpl in ("todo HOLD -B", "Lane 1..K", "[⏳ repo #N]"):
             self.assertNotIn(unimpl, agents_doc)
         self.assertIn("-B, --bundle", rh.stdout)
         self.assertFalse((ROOT / "install.ps1").exists())
@@ -202,7 +205,7 @@ class TestCli(TodoMdTestCase):
             "REVIEW",
             "todo -r",
             "todo -t",
-            "todo F4 -f",
+            "todo F4 -F",
         ):
             self.assertIn(token, readme)
         for env_var in (
@@ -432,7 +435,7 @@ class TestCli(TodoMdTestCase):
         self.assertIn("Archived in TODO_ARCHIVE.md: 1 task(s)", r_sum.stdout)
         self._run([str(SCRIPT), "-p", "proj_a", "--reopen", "B1"], cwd=str(outside), env=env_ws, check=True)
         self._run([str(SCRIPT), "-p", "sub_proj", "--reopen", "F1"], cwd=str(outside), env=env_ws, check=True)
-        r_q = self._run([str(SCRIPT), "-p", "sub_proj", "F1", "-f", "--all"], cwd=str(outside), env=env_ws, check=True)
+        r_q = self._run([str(SCRIPT), "-p", "sub_proj", "F1", "-F", "--all"], cwd=str(outside), env=env_ws, check=True)
         self.assertIn("proj_a:B1", r_q.stdout)
 
         # Configured .todo_projects discovery without TODO_MD_WORKSPACE env var (-p project and -C ../proj_a)
@@ -533,7 +536,7 @@ class TestCli(TodoMdTestCase):
         env_color = {**os.environ, "FORCE_COLOR": "1"}
         env_color.pop("NO_COLOR", None)
         out_focus = self._run([str(SCRIPT), "--focused", "F4"], cwd=str(proj), env=env_color, check=True).stdout
-        out_focus_short = self._run([str(SCRIPT), "F4", "-f"], cwd=str(proj), env=env_color, check=True).stdout
+        out_focus_short = self._run([str(SCRIPT), "F4", "-F"], cwd=str(proj), env=env_color, check=True).stdout
         self.assertEqual(out_focus, out_focus_short)
         self.assertIn("Chain 1 -> F2: Beta", out_focus)
         self.assertIn("Delta", out_focus)
@@ -543,7 +546,7 @@ class TestCli(TodoMdTestCase):
         self.assertFalse(delta_line.startswith("\033[2"), msg=delta_line)
         self.assertTrue(beta_line.startswith("\033[2m"), msg=beta_line)
 
-        out_f2_focus = self._run([str(SCRIPT), "F2", "-f"], cwd=str(proj), check=True).stdout
+        out_f2_focus = self._run([str(SCRIPT), "F2", "-F"], cwd=str(proj), check=True).stdout
         self.assertIn("Chain 1 -> F2: Beta", out_f2_focus)
         self.assertIn("Next actionable: F1", out_f2_focus)
 
@@ -557,7 +560,7 @@ class TestCli(TodoMdTestCase):
         self.assertEqual(r_done.returncode, 0, msg=r_done.stderr)
         out_lim = self._run([str(SCRIPT), "-n", "1"], cwd=str(proj), check=True).stdout
         self.assertNotIn("Delta", out_lim)
-        for bad in (["--status", "bogus"], ["--focused"], ["-f"], ["--numbered=middle"]):
+        for bad in (["--status", "bogus"], ["--focused"], ["-F"], ["--numbered=middle"]):
             with self.subTest(bad=bad):
                 self.assertNotEqual(self._run([str(SCRIPT), *bad], cwd=str(proj)).returncode, 0)
 
@@ -596,7 +599,7 @@ class TestCli(TodoMdTestCase):
         self.assertNotEqual(self._run([str(SCRIPT), "F1", "-s", "nonexistent"], cwd=str(proj)).returncode, 0)
 
         # Combining -s with -f: non-matching rows dim to gray while matched rows stay white with bold-yellow spans
-        out_sf = self._run([str(SCRIPT), "-s", "rewrite", "-f"], cwd=str(proj), env=env_color, check=True).stdout
+        out_sf = self._run([str(SCRIPT), "-s", "rewrite", "-F"], cwd=str(proj), env=env_color, check=True).stdout
         sf_f1 = [ln for ln in out_sf.splitlines() if "Parser" in ln][0]
         sf_f3 = [ln for ln in out_sf.splitlines() if "Unrelated cleanup" in ln][0]
         self.assertIn("Parser \033[1;93mrewrite\033[0m", sf_f1)
@@ -881,6 +884,104 @@ class TestCli(TodoMdTestCase):
         install_txt = INSTALL_SH.read_text(encoding="utf-8")
         self.assertIn("$CMD_NAME --init", install_txt)
         self.assertNotIn("$CMD_NAME init'", install_txt)
+
+    def test_standalone_file_mode_resolution_views_cross_project_deps_and_errors(self):
+        mod = self.todo_md_mod
+        base = self.tmp / "file_pair_base"
+        base.mkdir()
+        existing_dir = base / "dir_target"
+        existing_dir.mkdir()
+
+        # 1. Canonical file-pair resolution rules
+        self.assertEqual(
+            mod.resolve_task_file_pair(base, None),
+            (base.resolve() / "TODO.md", base.resolve() / "TODO_ARCHIVE.md"),
+        )
+        self.assertEqual(
+            mod.resolve_task_file_pair(base, str(existing_dir)),
+            (existing_dir.resolve() / "TODO.md", existing_dir.resolve() / "TODO_ARCHIVE.md"),
+        )
+        self.assertEqual(
+            mod.resolve_task_file_pair(base, f"{base / 'new_trailing'}/"),
+            ((base / "new_trailing").resolve() / "TODO.md", (base / "new_trailing").resolve() / "TODO_ARCHIVE.md"),
+        )
+        self.assertEqual(
+            mod.resolve_task_file_pair(base, str(base / "TODO.md")),
+            (base.resolve() / "TODO.md", base.resolve() / "TODO_ARCHIVE.md"),
+        )
+        self.assertEqual(
+            mod.resolve_task_file_pair(base, str(base / "todo.md")),
+            (base.resolve() / "todo.md", base.resolve() / "TODO_ARCHIVE.md"),
+        )
+        self.assertEqual(
+            mod.resolve_task_file_pair(base, str(base / "shortlist.md")),
+            (base.resolve() / "shortlist.md", base.resolve() / "shortlist_ARCHIVE.md"),
+        )
+        self.assertEqual(
+            mod.resolve_task_file_pair(base, str(base / "backlog")),
+            (base.resolve() / "backlog", base.resolve() / "backlog_ARCHIVE.md"),
+        )
+
+        # 2. Positional .md arguments are rejected and missing -f/--file value fails explicitly
+        for bad_args in (
+            ["shortlist.md"],
+            ["TODO.md"],
+            ["-f"],
+            ["--file"],
+            ["-f", ""],
+            ["--file="],
+            ["-F"],
+        ):
+            with self.subTest(bad_args=bad_args):
+                proc = self._run([str(SCRIPT), *bad_args], cwd=str(base))
+                self.assertNotEqual(proc.returncode, 0, msg=proc.stdout)
+
+        # 3. Standalone file mode combined with -C <dir> and TODO_MD_PROJECTS for cross-project <project>:<ID>
+        ws = self.tmp / "ws_file_mode"
+        orch = ws / "orch"
+        proj_a = ws / "proj_a"
+        for d in (orch, proj_a):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "-C", str(d), "--init"], check=True)
+        (orch / ".todo_projects").write_text("orch\nproj_a\n", encoding="utf-8")
+        self._run([str(SCRIPT), "-C", str(proj_a), "--add", "B", "Prerequisite in proj_a", "--next"], check=True)
+
+        shortlist = self.tmp / "nested_shortlists" / "sprint.md"
+        shortlist_arch = self.tmp / "nested_shortlists" / "sprint_ARCHIVE.md"
+        self._run(
+            [str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--add", "F", "Shortlist wave", "--next", "--depends", "proj_a:B1"],
+            check=True,
+        )
+        self.assertTrue(shortlist.is_file())
+        self.assertTrue(shortlist_arch.is_file())
+
+        # Check, Quest-Log, -F focused view, --list, --overview, --next-id, --last-id, --show, and -B bundle on -f shortlist
+        self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--check"], check=True)
+        r_ql = self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist)], check=True)
+        self.assertIn("Chain 1 -> F1: Shortlist wave", r_ql.stdout)
+        self.assertIn("proj_a:B1", r_ql.stdout)
+        self.assertIn("🔒 blocked by: proj_a:B1", r_ql.stdout)
+
+        r_focus = self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "F1", "-F"], check=True)
+        self.assertIn("Next actionable: proj_a:B1", r_focus.stdout)
+
+        r_nid = self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True)
+        self.assertEqual(r_nid.stdout.strip(), "proj_a:B1")
+
+        # Also works via TODO_MD_PROJECTS without -C
+        env_projs = {**os.environ, "TODO_MD_PROJECTS": str(orch / ".todo_projects")}
+        self._run([str(SCRIPT), "--file", str(shortlist), "--check"], env=env_projs, check=True)
+        r_b = self._run([str(SCRIPT), f"--file={shortlist}", "F1", "-B"], env=env_projs, check=True)
+        self.assertIn("Bundle-Protocol: 1", r_b.stdout)
+        self.assertIn("# sprint.md:1", r_b.stdout)
+        self.assertIn('"name": "sprint.md:F1"', r_b.stdout)
+
+        # Completing proj_a:B1 unblocks F1 in sprint.md
+        self._run([str(SCRIPT), "-C", str(proj_a), "--done", "B1"], check=True)
+        self.assertEqual(
+            self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True).stdout.strip(),
+            "F1",
+        )
 
 
 if __name__ == "__main__":

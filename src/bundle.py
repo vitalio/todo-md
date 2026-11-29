@@ -4,7 +4,7 @@ BUNDLE_FLAGS = ("-B", "--bundle", "--plain")
 BUNDLE_CHAIN = ["vitalio/todo-md"]
 BUNDLE_RULE_ID = "vitalio/todo-md:todo"
 CONTEXT_HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z-]*: ")
-TASK_SOURCE_RE = re.compile(r"^# (TODO(?:_ARCHIVE)?\.md):\d+", re.MULTILINE)
+TASK_SOURCE_RE = re.compile(r"^# ([^\n:]+):\d+", re.MULTILINE)
 
 class BundleOptions:
     def __init__(self, enabled: bool | None = None, role: str | None = None,
@@ -72,8 +72,9 @@ def _build_matched_task_preamble(
     matched_tasks: list[tuple[Path, dict[str, object]]],
     explicit_dir: str | None = None,
 ) -> tuple[list[str], str, str]:
+    default_act = active_task_filename(base_dir)
     if not matched_tasks:
-        return [f"Workdir: {base_dir.resolve()}"], "", "TODO.md"
+        return [f"Workdir: {base_dir.resolve()}"], "", default_act
     proj_dirs: list[Path] = []
     seen_dirs: set[Path] = set()
     for p_dir, _ in matched_tasks:
@@ -103,7 +104,7 @@ def _build_matched_task_preamble(
         st = str(t.get("status", "")).upper()
         if st and st not in statuses:
             statuses.append(st)
-        fn = str(t.get("file", "TODO.md"))
+        fn = str(t.get("file", default_act))
         if fn not in files:
             files.append(fn)
 
@@ -117,7 +118,7 @@ def _build_matched_task_preamble(
         base_title, _ = _strip_heading_note(str(matched_tasks[0][1]["title"]))
         headers.append(f"Title: {base_title}")
     headers.append(f"Workdir: {workdir}")
-    src_file = files[0] if len(files) == 1 else "TODO.md"
+    src_file = files[0] if len(files) == 1 else default_act
     return headers, tid_csv, src_file
 
 def emit_context_bundle(
@@ -159,7 +160,7 @@ def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, r
     meta = {
         "kind": "prompt",
         "id": tid,
-        "name": f"{src.group(1) if src else 'TODO.md'}:{tid}",
+        "name": f"{src.group(1) if src else active_task_filename(task_dir)}:{tid}",
         "chain": BUNDLE_CHAIN,
     }
     _write_stream(opts, headers, meta, body)

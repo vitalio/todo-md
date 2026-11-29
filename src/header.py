@@ -109,8 +109,8 @@ HELP_GAP = 2
 HELP_MAX_LEFT = 34
 
 HELP_USAGE = (
-    "{prog} [-C DIR] [-p PROJ] [PROJECT|ID|STATUS...] [opts]",
-    "{prog} [-C DIR] [-p PROJ] --<command> [args] [opts]",
+    "{prog} [-C DIR] [-p PROJ] [-f FILE] [PROJECT|ID|STATUS...] [opts]",
+    "{prog} [-C DIR] [-p PROJ] [-f FILE] --<command> [args] [opts]",
     "{prog} <ID>... [-B]",
 )
 
@@ -129,7 +129,7 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
     ("-l, --list [FILTER...]",
      "List tasks in a flat status table (auto-selected for REVIEW, DONE, CANCELED, and "
      "--archive). Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, "
-     "-f/--focused, -n N/--limit N, --archive, --all, --full"),
+     "-F/--focused, -n N/--limit N, --archive, --all, --full"),
     ("--overview [--full]",
      "Print the Markdown overview (full WIP/NEXT/QUESTION or first task, plus compact "
      "backlog; bare --full prints it expanded)"),
@@ -206,6 +206,9 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
      "Target .todo_projects project name/alias before commands "
      "(precedence: -C/-p/--project > TODO_MD_CWD > <project>:<ID> > cwd; inside '--add', "
      "-p PREFIX sets the task ID prefix)"),
+    ("-f FILE, --file FILE",
+     "Target a standalone task file or directory (pairs TODO.md with TODO_ARCHIVE.md, or "
+     "<stem>.md with <stem>_ARCHIVE.md)"),
     ("--full",
      "Show full task sections without compacting NEW/HOLD/REVIEW"),
     ("-c, --commit",
@@ -224,7 +227,7 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
 )
 
 HELP_QUEST_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("-f, --focused, --focus",
+    ("-F, --focused, --focus",
      "Render the full view in scope with matched filter/search tasks in normal styling and "
      "non-matching projects/tasks dimmed in gray (prints Next actionable for a single ID)"),
     ("-s, --search QUERY",

@@ -406,10 +406,12 @@ def build_execution_chain_dag(
     cwd_resolved = Path.cwd().resolve()
 
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
-    disp_is_proj = (b_res == cwd_resolved) and is_todo_project(cwd_resolved)
-    disp_resolved = cwd_resolved
+    has_cfg = has_todo_projects_config(b_res, explicit_dir=explicit_dir)
+    in_file_mode = is_standalone_file_mode() and _dir_uses_active_file_pair(b_res)
+    disp_is_proj = ((b_res == cwd_resolved) and is_todo_project(cwd_resolved)) or in_file_mode
+    disp_resolved = b_res if in_file_mode else cwd_resolved
 
-    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if is_orch else {}
+    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if has_cfg else {}
     project_lookup: dict[str, Path] = dict(alias_lookup)
 
     seed_dirs: list[Path] = []
@@ -425,7 +427,8 @@ def build_execution_chain_dag(
             project_lookup.setdefault(p_res.name, p_res)
 
     if is_orch:
-        if (b_res / "TODO.md").is_file() or (b_res / "TODO_ARCHIVE.md").is_file():
+        b_act, b_arch = task_file_pair_for_dir(b_res)
+        if b_act.is_file() or b_arch.is_file():
             _add_seed_dir(b_res)
         for _, proj_dir in resolve_workspace_chain_projects(b_res, ws_resolved):
             _add_seed_dir(proj_dir)
@@ -471,7 +474,7 @@ def build_execution_chain_dag(
                     )
                     if ext_alias is not None and is_todo_project(ext_alias):
                         cand = ext_alias
-                    elif c_has_cfg and is_orch and proj_name in project_lookup:
+                    elif c_has_cfg and has_cfg and proj_name in project_lookup:
                         cand = project_lookup[proj_name]
                     else:
                         cand = c_res / "__missing_project__" / proj_name
@@ -496,7 +499,8 @@ def build_execution_chain_dag(
 
     seeds: list[tuple[Path, str]] = []
     for p_res in seed_dirs:
-        for t in parse_tasks_in_text(read_if_exists(p_res / "TODO.md"), "TODO.md"):
+        act_p = active_task_path(p_res)
+        for t in parse_tasks_in_text(read_if_exists(act_p), act_p.name):
             seeds.append((p_res, str(t["id"]).upper()))
 
     nodes: dict[tuple[Path, str], dict[str, object]] = {}
@@ -768,14 +772,14 @@ def build_execution_chain_dag(
     for s_idx, p_res in enumerate(scope_dirs):
         if p_res is None:
             continue
-        arch_path = p_res / "TODO_ARCHIVE.md"
+        arch_path = archive_task_path(p_res)
         if not arch_path.is_file():
             continue
         try:
             mtime_ns = arch_path.stat().st_mtime_ns
         except OSError:
             mtime_ns = 0
-        for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+        for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
             if str(t["status"]) == "DONE":
                 top_done_candidates.append((mtime_ns, -s_idx, (p_res.resolve(), str(t["id"]).upper())))
                 break
@@ -790,18 +794,17 @@ def build_execution_chain_dag(
     for p_res in scope_dirs:
         if p_res is None:
             continue
-        todo_path_s = p_res / "TODO.md"
+        todo_path_s, arch_path = task_file_pair_for_dir(p_res)
         if todo_path_s.is_file():
-            for t in parse_tasks_in_text(read_if_exists(todo_path_s), "TODO.md"):
+            for t in parse_tasks_in_text(read_if_exists(todo_path_s), todo_path_s.name):
                 if str(t["status"]) == "REVIEW":
                     r_key = (p_res.resolve(), str(t["id"]).upper())
                     if r_key not in seen_scope_review:
                         seen_scope_review.add(r_key)
                         scope_review_tasks.append(t)
-        arch_path = p_res / "TODO_ARCHIVE.md"
         if not arch_path.is_file():
             continue
-        for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+        for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
             if str(t["status"]) != "DONE":
                 continue
             d_key = (p_res.resolve(), str(t["id"]).upper())
@@ -813,9 +816,9 @@ def build_execution_chain_dag(
     if include_done:
         seen_arch: set[tuple[Path, str]] = set()
         for p_res in seed_dirs:
-            todo_path_a = p_res / "TODO.md"
+            todo_path_a, arch_path = task_file_pair_for_dir(p_res)
             if todo_path_a.is_file():
-                for t in parse_tasks_in_text(read_if_exists(todo_path_a), "TODO.md"):
+                for t in parse_tasks_in_text(read_if_exists(todo_path_a), todo_path_a.name):
                     if str(t["status"]) != "REVIEW":
                         continue
                     rev_key = (p_res.resolve(), str(t["id"]).upper())
@@ -830,10 +833,9 @@ def build_execution_chain_dag(
                             "ref": _format_ref(rev_key),
                         }
                     archived_tasks.append(rev_key)
-            arch_path = p_res / "TODO_ARCHIVE.md"
             if not arch_path.is_file():
                 continue
-            for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+            for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
                 arch_key = (p_res.resolve(), str(t["id"]).upper())
                 if arch_key in seen_arch:
                     continue
@@ -958,7 +960,7 @@ def find_newly_unblocked_tasks(
     unblocked: list[str] = []
     seen_refs: set[str] = set()
     for proj_dir in candidate_dirs:
-        todo_path = proj_dir / "TODO.md"
+        todo_path = active_task_path(proj_dir)
         if not todo_path.is_file():
             continue
         proj_explicit = explicit_dir if proj_dir == active_base else str(proj_dir)
@@ -968,7 +970,7 @@ def find_newly_unblocked_tasks(
             if proj_has_cfg
             else proj_dir
         )
-        for t in parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"):
+        for t in parse_tasks_in_text(read_if_exists(todo_path), todo_path.name):
             tid = str(t["id"]).upper()
             if proj_dir == comp_res and tid == comp_tid:
                 continue

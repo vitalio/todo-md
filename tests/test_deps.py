@@ -168,7 +168,7 @@ class TestDeps(TodoMdTestCase):
         )
 
         # Queue shows stable topological order with [ready] / [blocked by: ...] and Next actionable
-        r_q1 = self._run([str(SCRIPT), "F5", "-f"], cwd=str(proj_a), check=True)
+        r_q1 = self._run([str(SCRIPT), "F5", "-F"], cwd=str(proj_a), check=True)
         q1_refs = self._row_refs(r_q1.stdout)
         q1_flat = self._flat_text(r_q1.stdout)
         self.assertLess(q1_refs.index("F1"), q1_refs.index("F3"))
@@ -184,12 +184,12 @@ class TestDeps(TodoMdTestCase):
         # Complete F1 and F2 -> DONE tasks hidden by default, shown with --all; F3 becomes ready
         self._run([str(SCRIPT), "--done", "--archive", "F1", "-m", "done1"], cwd=str(proj_a), check=True)
         self._run([str(SCRIPT), "--done", "--archive", "F2", "-m", "done2"], cwd=str(proj_a), check=True)
-        r_q2 = self._run([str(SCRIPT), "F5", "-f"], cwd=str(proj_a), check=True)
+        r_q2 = self._run([str(SCRIPT), "F5", "-F"], cwd=str(proj_a), check=True)
         self.assertNotIn("F1", r_q2.stdout)
         self.assertNotIn("F2", r_q2.stdout)
         self.assertIn("Next actionable: F3", r_q2.stdout)
 
-        r_q2_all = self._run([str(SCRIPT), "F5", "-f", "--all"], cwd=str(proj_a), check=True)
+        r_q2_all = self._run([str(SCRIPT), "F5", "-F", "--all"], cwd=str(proj_a), check=True)
         self.assertIn("F1", r_q2_all.stdout)
         self.assertIn("✅ DONE", r_q2_all.stdout)
         self.assertIn("Next actionable: F3", r_q2_all.stdout)
@@ -217,7 +217,7 @@ class TestDeps(TodoMdTestCase):
         )
         proj_b_before = (proj_b / "TODO.md").read_text(encoding="utf-8")
 
-        r_orch_q = self._run([str(SCRIPT), "F1", "-f"], cwd=str(orch), check=True)
+        r_orch_q = self._run([str(SCRIPT), "F1", "-F"], cwd=str(orch), check=True)
         orch_refs = self._row_refs(r_orch_q.stdout)
         self.assertLess(orch_refs.index("proj_a:F6"), orch_refs.index("proj_b:F2"))
         self.assertLess(orch_refs.index("proj_b:F1"), orch_refs.index("proj_b:F2"))
@@ -237,7 +237,7 @@ class TestDeps(TodoMdTestCase):
 
         # CANCELED blocker causes next-id to fail non-zero and queue to mark [blocked]
         self._run([str(SCRIPT), "--cancel", "proj_b:F2", "-m", "dropped"], cwd=str(orch), check=True)
-        r_q_can = self._run([str(SCRIPT), "F1", "-f"], cwd=str(orch))
+        r_q_can = self._run([str(SCRIPT), "F1", "-F"], cwd=str(orch))
         self.assertEqual(r_q_can.returncode, 1, msg=r_q_can.stderr)
         self.assertIn("unresolved blocker", r_q_can.stderr)
         self.assertIn("❌ CANCELED", r_q_can.stdout)
@@ -314,7 +314,7 @@ class TestDeps(TodoMdTestCase):
         r_chk_cyc = self._run([str(SCRIPT), "--check"], cwd=str(cyc_dir))
         self.assertNotEqual(r_chk_cyc.returncode, 0, msg=r_chk_cyc.stderr)
         self.assertIn("dependency cycle", r_chk_cyc.stderr)
-        r_q_cyc = self._run([str(SCRIPT), "F1", "-f"], cwd=str(cyc_dir))
+        r_q_cyc = self._run([str(SCRIPT), "F1", "-F"], cwd=str(cyc_dir))
         self.assertNotEqual(r_q_cyc.returncode, 0, msg=r_q_cyc.stderr)
         self.assertIn("dependency cycle", r_q_cyc.stderr)
         r_nid_cyc = self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(cyc_dir))
@@ -686,7 +686,7 @@ class TestDeps(TodoMdTestCase):
         r_orch_next = self._run([str(SCRIPT), "--next-id", "F2"], cwd=str(todo_flow), check=True)
         self.assertEqual(r_orch_next.stdout.strip(), "F1")
 
-        r_orch_chain = self._run([str(SCRIPT), "-f", "todo-md:F1"], cwd=str(todo_flow), check=True)
+        r_orch_chain = self._run([str(SCRIPT), "-F", "todo-md:F1"], cwd=str(todo_flow), check=True)
         self.assertIn("🔒 blocked by: F1", self._flat_text(r_orch_chain.stdout))
 
         r_ov = self._run([str(SCRIPT), "--overview"], cwd=str(todo_flow), check=True)

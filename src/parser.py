@@ -144,10 +144,9 @@ def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
 
 def collect_all_tasks(base_dir: Path) -> list[dict[str, object]]:
     all_tasks: list[dict[str, object]] = []
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    for p in task_file_pair_for_dir(base_dir):
         if p.is_file():
-            all_tasks.extend(parse_tasks_in_text(read_if_exists(p), fname))
+            all_tasks.extend(parse_tasks_in_text(read_if_exists(p), p.name))
     return all_tasks
 
 def compile_search_pattern(query: str) -> re.Pattern[str]:
@@ -177,21 +176,21 @@ def search_tasks(
     project_label: str | None = None,
 ) -> list[dict[str, object]]:
     pat = compile_search_pattern(query)
-    fnames = TASK_FILES if include_archive else TASK_FILES[:1]
+    pair = task_file_pair_for_dir(base_dir)
+    paths = pair if include_archive else pair[:1]
     matches: list[dict[str, object]] = []
-    for fname in fnames:
-        path = base_dir / fname
+    for path in paths:
         if not path.is_file():
             continue
-        for t in parse_tasks_in_text(read_if_exists(path), fname):
+        for t in parse_tasks_in_text(read_if_exists(path), path.name):
             if task_matches_pattern(t, pat, base_dir, project_label=project_label):
                 matches.append(t)
     return matches
 
 def highest_ids_in_use(base_dir: Path) -> dict[str, int]:
     top: dict[str, int] = {}
-    for fname in TASK_FILES:
-        text = read_if_exists(base_dir / fname)
+    for path in task_file_pair_for_dir(base_dir):
+        text = read_if_exists(path)
         if not text:
             continue
         in_fence = False
@@ -267,33 +266,33 @@ def resolve_last_task_id(
     only_arch_statuses = bool(status_set and status_set <= {"DONE", "CANCELED"})
     has_arch_statuses = bool(status_set and (status_set & {"DONE", "CANCELED"}))
 
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
+
     if mode_archive or only_arch_statuses:
-        arch_path = base_dir / "TODO_ARCHIVE.md"
         if not arch_path.is_file():
             return None
-        arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md")
+        arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), arch_fname)
         for t in arch_tasks:
             if _matches(t):
                 return str(t["id"]).upper()
         return None
 
     candidates: list[dict[str, object]] = []
-    todo_path = base_dir / "TODO.md"
     if todo_path.is_file():
-        candidates.extend(parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"))
+        candidates.extend(parse_tasks_in_text(read_if_exists(todo_path), act_fname))
     if mode_all or has_arch_statuses:
-        arch_path = base_dir / "TODO_ARCHIVE.md"
         if arch_path.is_file():
-            candidates.extend(parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"))
+            candidates.extend(parse_tasks_in_text(read_if_exists(arch_path), arch_fname))
 
     matching = [t for t in candidates if _matches(t)]
     if not matching:
         return None
     if status_set is not None and status_set <= {"WIP", "NEXT"}:
         return str(matching[0]["id"]).upper()
-    if status_set is None and matching[0]["file"] == "TODO.md" and str(matching[0]["status"]) in ("WIP", "NEXT"):
+    if status_set is None and matching[0]["file"] == act_fname and str(matching[0]["status"]) in ("WIP", "NEXT"):
         return str(matching[0]["id"]).upper()
-    if matching[0]["file"] == "TODO_ARCHIVE.md":
+    if matching[0]["file"] == arch_fname:
         return str(matching[0]["id"]).upper()
     return str(matching[-1]["id"]).upper()
 
@@ -747,11 +746,13 @@ def validate_all(
 ) -> tuple[list[str], int]:
     errors: list[str] = []
     seen_ids: dict[str, str] = {}
-    has_archive = (base_dir / "TODO_ARCHIVE.md").is_file()
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
+    has_archive = arch_path.is_file()
+    for p in (todo_path, arch_path):
         if not p.is_file():
             continue
+        fname = p.name
         text = read_if_exists(p)
         in_fence = False
         for lineno, line in enumerate(text.splitlines(), start=1):
@@ -776,22 +777,22 @@ def validate_all(
                     errors.append(f"{loc}: duplicate task ID {tid} (first seen at {seen_ids[tid]})")
                 else:
                     seen_ids[tid] = loc
-                if fname == "TODO.md" and has_archive and status in ("DONE", "CANCELED"):
-                    errors.append(f"{loc}: {status} task {tid} should be moved to TODO_ARCHIVE.md")
-                if fname == "TODO.md" and status not in ("DONE", "CANCELED"):
+                if fname == act_fname and status in ("DONE", "CANCELED"):
+                    errors.append(f"{loc}: {status} task {tid} should be moved to {arch_fname}")
+                if fname == act_fname and status not in ("DONE", "CANCELED"):
                     _, heading_note = _strip_heading_note(title)
                     if heading_note and STALE_COMPLETION_NOTE_RE.match(heading_note):
                         errors.append(
                             f"{loc}: active task {tid} [{status}] retains completion date note "
-                            f"'— *{heading_note}*' (move it back to TODO_ARCHIVE.md or clear the stale note)"
+                            f"'— *{heading_note}*' (move it back to {arch_fname} or clear the stale note)"
                         )
-                if fname == "TODO_ARCHIVE.md" and status not in ("DONE", "CANCELED"):
-                    errors.append(f"{loc}: non-archived status [{status}] on task {tid} in TODO_ARCHIVE.md")
+                if fname == arch_fname and status not in ("DONE", "CANCELED"):
+                    errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
 
-    for fname in TASK_FILES:
-        fpath = base_dir / fname
+    for fpath in (todo_path, arch_path):
         if not fpath.is_file():
             continue
+        fname = fpath.name
         for t in parse_tasks_in_text(read_if_exists(fpath), fname):
             tid = str(t["id"]).upper()
             lineno = int(t["line"])
@@ -839,15 +840,14 @@ def validate_all(
                     mapping[str(pt["id"]).upper()] = pt
             task_cache[p_res] = mapping
         return task_cache[p_res]
-    todo_path = base_dir / "TODO.md"
     if todo_path.is_file():
-        for t in parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"):
+        for t in parse_tasks_in_text(read_if_exists(todo_path), act_fname):
             tid = str(t["id"]).upper()
             lineno = int(t["line"])
             sec = str(t["section"])
             clauses, syntax_errs = parse_dependency_clauses(sec)
             for serr in syntax_errs:
-                errors.append(f"TODO.md:{lineno}: task {tid} has dependency syntax error: {serr}")
+                errors.append(f"{act_fname}:{lineno}: task {tid} has dependency syntax error: {serr}")
             checked_refs: set[str] = set()
             for clause in clauses:
                 for stage in clause:
@@ -860,32 +860,32 @@ def validate_all(
                             proj_name = pm.group(1).strip().replace("\\", "/").strip("/")
                             target_tid = pm.group(2).upper()
                             if not proj_name or ".." in proj_name.split("/"):
-                                errors.append(f"TODO.md:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
                                 continue
                             if not is_orchestrator:
                                 errors.append(
-                                    f"TODO.md:{lineno}: task {tid} has cross-project dependency {ref!r} in a "
+                                    f"{act_fname}:{lineno}: task {tid} has cross-project dependency {ref!r} in a "
                                     "non-orchestrator repository (keep cross-project dependencies in the "
                                     "workspace orchestrator repository with .todo_projects)"
                                 )
                                 continue
                             ext_dir = lookup_external_alias(base_dir, ws_root, proj_name)
                             if ext_dir is None or not is_todo_project(ext_dir):
-                                errors.append(f"TODO.md:{lineno}: task {tid} depends on unknown project in {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on unknown project in {ref!r}")
                                 continue
                             target_dir = ext_dir
                             if target_tid not in _proj_task_ids(target_dir):
-                                errors.append(f"TODO.md:{lineno}: task {tid} depends on missing task {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                             elif target_dir == base_dir.resolve() and target_tid == tid:
-                                errors.append(f"TODO.md:{lineno}: task {tid} cannot depend on itself")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} cannot depend on itself")
                         elif re.fullmatch(r"[A-Za-z]\d+", ref):
                             target_tid = ref.upper()
                             if target_tid == tid:
-                                errors.append(f"TODO.md:{lineno}: task {tid} cannot depend on itself")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} cannot depend on itself")
                             elif target_tid not in local_ids:
-                                errors.append(f"TODO.md:{lineno}: task {tid} depends on missing task {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                         else:
-                            errors.append(f"TODO.md:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+                            errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
             if clauses:
                 dag = build_dependency_dag(
                     base_dir,
@@ -896,7 +896,7 @@ def validate_all(
                 )
                 if dag["cycle"]:
                     errors.append(
-                        f"TODO.md:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}"
+                        f"{act_fname}:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}"
                     )
 
     return errors, len(seen_ids)

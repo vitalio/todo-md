@@ -1040,7 +1040,7 @@ class TestChain(TodoMdTestCase):
         # - With `todo run-block -f`: full Quest-Log is rendered with run-block tasks in normal styling
         #   and all other projects dimmed in gray ([2;3m)!
         r_color = self._run(
-            [str(SCRIPT), "run-block", "-f", "--numbered=right"],
+            [str(SCRIPT), "run-block", "-F", "--numbered=right"],
             cwd=str(todo_flow),
             env=color_env,
             check=True,
@@ -1235,7 +1235,7 @@ class TestChain(TodoMdTestCase):
 
         # - focused DONE (`todo --numbered=right --all todo_flow:D1 -f`) dims other tasks while keeping todo_flow:D1
         r_all_hl_ext = self._run(
-            [str(SCRIPT), "--numbered=right", "--all", "todo_flow:D1", "-f"],
+            [str(SCRIPT), "--numbered=right", "--all", "todo_flow:D1", "-F"],
             cwd=str(child_rb),
             env=color_env,
             check=True,
@@ -1306,7 +1306,7 @@ class TestChain(TodoMdTestCase):
             msg=r_all_local_done.stdout,
         )
         r_all_hl_local_done = self._run(
-            [str(SCRIPT), "--numbered=right", "--all", "F1", "-f"],
+            [str(SCRIPT), "--numbered=right", "--all", "F1", "-F"],
             cwd=str(child_rb),
             env=color_env,
             check=True,
@@ -1499,13 +1499,13 @@ class TestChain(TodoMdTestCase):
         # 5. Multi-line wrapping at COLUMNS=82 preserves active vertical bars (`│   `) on wrapped continuation lines
         # without `...` truncation, and composes cleanly with `-f` ANSI styling
         r_wrap_plain = self._run(
-            [str(SCRIPT), "--tree", "--numbered=right", "--all", "-f", "run-block:F2", "todo_flow:D1"],
+            [str(SCRIPT), "--tree", "--numbered=right", "--all", "-F", "run-block:F2", "todo_flow:D1"],
             cwd=str(child_rb),
             env=wrap_env,
             check=True,
         )
         r_wrap_color = self._run(
-            [str(SCRIPT), "--tree", "--numbered=right", "--all", "-f", "run-block:F2", "todo_flow:D1"],
+            [str(SCRIPT), "--tree", "--numbered=right", "--all", "-F", "run-block:F2", "todo_flow:D1"],
             cwd=str(child_rb),
             env=color_wrap_env,
             check=True,
@@ -1691,7 +1691,7 @@ class TestChain(TodoMdTestCase):
         self.assertIn("run-block:F1", r_rb_only.stdout)
         self.assertNotIn("todo-md:F1", r_rb_only.stdout)
 
-        r_rb_focus = self._run([str(SCRIPT), "run-block", "-f"], cwd=str(todo_flow), env=color_env, check=True)
+        r_rb_focus = self._run([str(SCRIPT), "run-block", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         rb_line = [ln for ln in r_rb_focus.stdout.splitlines() if "Runner isolation" in ln][0]
         md_line = [ln for ln in r_rb_focus.stdout.splitlines() if "Nested todo_projects" in ln][0]
         self.assertFalse(rb_line.startswith("\033[2"), msg=rb_line)
@@ -1699,7 +1699,7 @@ class TestChain(TodoMdTestCase):
 
         # 2. Project-qualified task focus `todo todo-md:F1 -f` shows todo-md:F1 in white and all other tasks in gray,
         #    plus Next actionable: todo-md:F1
-        r_qual_f = self._run([str(SCRIPT), "todo-md:F1", "-f"], cwd=str(todo_flow), env=color_env, check=True)
+        r_qual_f = self._run([str(SCRIPT), "todo-md:F1", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         plain_qual_f = self.todo_md_mod._strip_ansi(r_qual_f.stdout)
         self.assertIn("todo-md:F1", plain_qual_f)
         self.assertIn("run-block:F1", plain_qual_f)
@@ -1717,7 +1717,7 @@ class TestChain(TodoMdTestCase):
         self.assertIn("\033[1;93mRunner\033[0m isolation", r_s_only.stdout)
         self.assertNotIn("Nested todo_projects", r_s_only.stdout)
 
-        r_s_focus = self._run([str(SCRIPT), "-s", "Runner", "-f"], cwd=str(todo_flow), env=color_env, check=True)
+        r_s_focus = self._run([str(SCRIPT), "-s", "Runner", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         sf_rb = [ln for ln in r_s_focus.stdout.splitlines() if "isolation" in ln][0]
         sf_md = [ln for ln in r_s_focus.stdout.splitlines() if "Nested todo_projects" in ln][0]
         self.assertIn("\033[1;93mRunner\033[0m isolation", sf_rb)
@@ -1740,7 +1740,7 @@ class TestChain(TodoMdTestCase):
         self.assertNotIn("run-block:F2", r_arch_scoped.stdout)
 
         r_arch_focus = self._run(
-            [str(SCRIPT), "--archive", "todo-md:F2", "-f"], cwd=str(todo_flow), check=True
+            [str(SCRIPT), "--archive", "todo-md:F2", "-F"], cwd=str(todo_flow), check=True
         )
         self.assertIn("todo-md:F2", r_arch_focus.stdout)
         self.assertIn("run-block:F2", r_arch_focus.stdout)
@@ -1793,7 +1793,7 @@ class TestChain(TodoMdTestCase):
 
         color_env = {**env, "FORCE_COLOR": "1"}
         out_hl = self._run(
-            [str(SCRIPT), "--tree", "-f", "F1"], cwd=str(proj), env=color_env, check=True
+            [str(SCRIPT), "--tree", "-F", "F1"], cwd=str(proj), env=color_env, check=True
         ).stdout
         branch_hdrs = [ln for ln in out_hl.splitlines() if "Sub-chain -> F5:" in ln or "Sub-chain -> F6:" in ln]
         self.assertEqual(len(branch_hdrs), 2, msg=out_hl)
@@ -1941,7 +1941,7 @@ class TestChain(TodoMdTestCase):
         # When a task inside the DONE sub-chain is explicitly targeted (e.g. chain F1 F6 --all --tree),
         # the sub-chain is expanded in both chains.
         r_targeted = self._run(
-            [str(SCRIPT), "F1", "F6", "-f", "--all", "--tree"],
+            [str(SCRIPT), "F1", "F6", "-F", "--all", "--tree"],
             cwd=str(proj),
             check=True,
         )

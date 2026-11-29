@@ -1,13 +1,144 @@
-def is_todo_project(directory: Path) -> bool:
+_ACTIVE_FILE_PAIR: tuple[Path, Path] | None = None
+_ACTIVE_FILE_CONTEXT_DIR: Path | None = None
+
+
+def resolve_task_file_pair(
+    base_dir: Path | None = None,
+    file_arg: str | Path | None = None,
+) -> tuple[Path, Path]:
+    b_dir = (base_dir or resolve_target_dir(None)).resolve()
+    if file_arg is None:
+        return (b_dir / "TODO.md", b_dir / "TODO_ARCHIVE.md")
+    raw = str(file_arg).strip()
+    if not raw:
+        raise SystemExit(f"{prog_name()}: -f/--file requires a file path argument")
+    ends_with_sep = raw.endswith(("/", "\\"))
+    p_cand = Path(raw).expanduser()
+    if not p_cand.is_absolute():
+        cwd_res = Path.cwd().resolve()
+        if (b_dir / p_cand).exists():
+            p_res = (b_dir / p_cand).resolve()
+        elif (cwd_res / p_cand).exists():
+            p_res = (cwd_res / p_cand).resolve()
+        else:
+            p_res = (b_dir / p_cand).resolve()
+    else:
+        p_res = p_cand.resolve()
+    if ends_with_sep or p_res.is_dir():
+        return (p_res / "TODO.md", p_res / "TODO_ARCHIVE.md")
+    parent = p_res.parent
+    name = p_res.name
+    if name.lower() == "todo.md":
+        return (parent / name, parent / "TODO_ARCHIVE.md")
+    if name.lower().endswith(".md") and len(name) > 3:
+        stem = name[:-3]
+        return (parent / name, parent / f"{stem}_ARCHIVE.md")
+    return (parent / name, parent / f"{name}_ARCHIVE.md")
+
+
+@contextlib.contextmanager
+def task_file_override(
+    file_pair: tuple[Path, Path] | None,
+    context_dir: Path | None = None,
+):
+    global _ACTIVE_FILE_PAIR, _ACTIVE_FILE_CONTEXT_DIR
+    old_pair = _ACTIVE_FILE_PAIR
+    old_ctx = _ACTIVE_FILE_CONTEXT_DIR
+    if file_pair is not None:
+        _ACTIVE_FILE_PAIR = (file_pair[0].resolve(), file_pair[1].resolve())
+        _ACTIVE_FILE_CONTEXT_DIR = (
+            context_dir.resolve() if context_dir is not None else file_pair[0].resolve().parent
+        )
+    else:
+        _ACTIVE_FILE_PAIR = None
+        _ACTIVE_FILE_CONTEXT_DIR = None
     try:
-        return (directory / "TODO.md").is_file() and (directory / "TODO_ARCHIVE.md").is_file()
+        yield
+    finally:
+        _ACTIVE_FILE_PAIR = old_pair
+        _ACTIVE_FILE_CONTEXT_DIR = old_ctx
+
+
+def is_standalone_file_mode() -> bool:
+    return _ACTIVE_FILE_PAIR is not None
+
+
+def _dir_uses_active_file_pair(directory: Path) -> bool:
+    if _ACTIVE_FILE_PAIR is None:
+        return False
+    try:
+        return directory.resolve() == _ACTIVE_FILE_PAIR[0].parent
     except OSError:
         return False
 
-def resolve_target_dir(explicit: str | None = None) -> Path:
+
+def task_file_pair_for_dir(directory: Path) -> tuple[Path, Path]:
+    if _dir_uses_active_file_pair(directory):
+        return _ACTIVE_FILE_PAIR  # type: ignore[return-value]
+    d_res = directory.resolve()
+    return (d_res / "TODO.md", d_res / "TODO_ARCHIVE.md")
+
+
+def task_filenames_for_dir(directory: Path) -> tuple[str, str]:
+    act, arch = task_file_pair_for_dir(directory)
+    return (act.name, arch.name)
+
+
+def active_task_path(directory: Path) -> Path:
+    return task_file_pair_for_dir(directory)[0]
+
+
+def archive_task_path(directory: Path) -> Path:
+    return task_file_pair_for_dir(directory)[1]
+
+
+def active_task_filename(directory: Path) -> str:
+    return task_file_pair_for_dir(directory)[0].name
+
+
+def archive_task_filename(directory: Path) -> str:
+    return task_file_pair_for_dir(directory)[1].name
+
+
+def is_active_task_file(directory: Path, filename: str) -> bool:
+    return filename == active_task_filename(directory)
+
+
+def is_archive_task_file(directory: Path, filename: str) -> bool:
+    return filename == archive_task_filename(directory)
+
+
+def effective_config_dir(base_dir: Path) -> Path:
+    b_res = base_dir.resolve()
+    if (
+        _ACTIVE_FILE_PAIR is not None
+        and _ACTIVE_FILE_CONTEXT_DIR is not None
+        and b_res == _ACTIVE_FILE_PAIR[0].parent
+        and not has_local_todo_projects_config(b_res)
+    ):
+        if not has_local_todo_projects_config(_ACTIVE_FILE_CONTEXT_DIR):
+            env_raw = os.environ.get("TODO_MD_PROJECTS", "").strip()
+            if env_raw:
+                p_env = Path(env_raw).expanduser()
+                if p_env.is_file():
+                    return p_env.resolve().parent
+        return _ACTIVE_FILE_CONTEXT_DIR
+    return b_res
+
+
+def is_todo_project(directory: Path) -> bool:
+    try:
+        act, _ = task_file_pair_for_dir(directory)
+        return act.is_file()
+    except OSError:
+        return False
+
+def resolve_target_dir(explicit: str | None = None, allow_missing: bool = False) -> Path:
     if explicit:
         p = Path(explicit).expanduser().resolve()
         if not p.is_dir():
+            if allow_missing and not p.exists():
+                return p
             raise SystemExit(f"{prog_name()}: directory not found: {explicit}")
         return p
     env_cwd = os.environ.get("TODO_MD_CWD", "").strip()
@@ -35,6 +166,12 @@ def _todo_projects_env_applies(
     if not env_raw:
         return False
     b_res = base_dir.resolve()
+    if (
+        _ACTIVE_FILE_PAIR is not None
+        and _ACTIVE_FILE_CONTEXT_DIR is not None
+        and b_res in (_ACTIVE_FILE_PAIR[0].parent, effective_config_dir(_ACTIVE_FILE_PAIR[0].parent))
+    ):
+        return True
     p_env = Path(env_raw).expanduser()
     if p_env.is_file():
         return p_env.resolve().parent == b_res
@@ -47,7 +184,7 @@ def has_todo_projects_config(
     include_env: bool = True,
     explicit_dir: str | None = None,
 ) -> bool:
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     if has_local_todo_projects_config(b_res):
         return True
     if not include_env:
@@ -75,7 +212,7 @@ def resolve_workspace_root(base_dir: Path, explicit_dir: str | None = None) -> P
         if not p.is_dir():
             raise SystemExit(f"{prog_name()}: workspace directory not found: {env_ws}")
         return p
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     if is_todo_project(b_res) and has_todo_projects_config(
         b_res, explicit_dir=explicit_dir
     ):
@@ -161,7 +298,7 @@ def configured_project_alias_map(
     base_dir: Path,
     ws_root: Path | None = None,
 ) -> dict[str, Path]:
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     ws_res = (ws_root or _workspace_root_cached(b_res)).resolve()
     cache = _ACTIVE_DISCOVERY
     key = (b_res, ws_res)
@@ -228,7 +365,7 @@ def _build_external_alias_maps(
     base_dir: Path,
     ws_root: Path,
 ) -> tuple[dict[str, Path], dict[str, list[str]]]:
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     ws_res = ws_root.resolve()
     cache = _ACTIVE_DISCOVERY
     key = (b_res, ws_res)
@@ -444,7 +581,7 @@ def read_configured_todo_project_entries(
     include_env: bool = True,
     _visited: set[Path] | None = None,
 ) -> list[tuple[str | None, Path]]:
-    cfg_res = config_dir.resolve()
+    cfg_res = effective_config_dir(config_dir) if _visited is None else config_dir.resolve()
     ws_res = (ws_root or _workspace_root_cached(cfg_res)).resolve()
     eff_env = bool(include_env) and _todo_projects_env_applies(cfg_res)
     cache = _ACTIVE_DISCOVERY
@@ -553,6 +690,8 @@ def is_orchestrator_project(
     base_dir: Path,
     explicit_dir: str | None = None,
 ) -> bool:
+    if is_standalone_file_mode() and _dir_uses_active_file_pair(base_dir):
+        return False
     return has_todo_projects_config(
         base_dir, include_env=True, explicit_dir=explicit_dir
     )

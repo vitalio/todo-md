@@ -1,7 +1,8 @@
 @_discovery_scoped
 def cmd_check(base_dir: Path, explicit_dir: str | None = None) -> int:
-    if not (base_dir / "TODO.md").is_file():
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
+    act_p = active_task_path(base_dir)
+    if not act_p.is_file():
+        sys.stderr.write(f"{prog_name()}: no {act_p.name} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
     errors, count = validate_all(base_dir, explicit_dir=explicit_dir)
     if errors:
@@ -46,10 +47,27 @@ def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
         check=False,
     )
 
+def _is_git_tracked_file(base_dir: Path, filename: str) -> bool:
+    if not base_dir.is_dir():
+        return False
+    try:
+        r_ls = _git_run(base_dir, "ls-files", "--error-unmatch", "--", filename)
+    except OSError:
+        return False
+    return r_ls.returncode == 0
+
+def _git_hooks_allowed(base_dir: Path) -> bool:
+    if not base_dir.is_dir() or not _has_git_dir_in_ancestors(base_dir):
+        return False
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    if (act_p.name, arch_p.name) != TASK_FILES:
+        return _is_git_tracked_file(base_dir, act_p.name) or _is_git_tracked_file(base_dir, arch_p.name)
+    return True
+
 def _sync_upstream(base_dir: Path) -> None:
     if os.environ.get("TODO_MD_NO_GIT_PULL", "").strip().lower() in ("1", "true", "yes"):
         return
-    if not _has_git_dir_in_ancestors(base_dir):
+    if not _git_hooks_allowed(base_dir):
         return
     try:
         r_wt = _git_run(base_dir, "rev-parse", "--is-inside-work-tree")
@@ -74,7 +92,7 @@ def _sync_upstream(base_dir: Path) -> None:
         raise SystemExit(msg)
 
 def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> None:
-    if not _has_git_dir_in_ancestors(base_dir):
+    if not _git_hooks_allowed(base_dir):
         return
     try:
         r_wt = subprocess.run(
@@ -88,7 +106,8 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
         return
     if r_wt.returncode != 0 or r_wt.stdout.strip() != "true":
         return
-    existing = [f for f in TASK_FILES if (base_dir / f).is_file()]
+    pair = task_file_pair_for_dir(base_dir)
+    existing = [p.name for p in pair if p.is_file()]
     if not existing:
         return
     r_add = subprocess.run(
@@ -137,7 +156,7 @@ def _sort_todo_file(todo_path: Path, promote_id: str | None = None) -> None:
     raw = todo_path.read_text(encoding="utf-8")
     if not raw.strip():
         return
-    tasks = parse_tasks_in_text(raw, "TODO.md")
+    tasks = parse_tasks_in_text(raw, todo_path.name)
     if not tasks:
         return
     ordered = _order_active_tasks(
@@ -158,7 +177,7 @@ def _finalize_mutation(
     promote_id: str | None = None,
     quiet: bool = False,
 ) -> int:
-    _sort_todo_file(base_dir / "TODO.md", promote_id=promote_id)
+    _sort_todo_file(active_task_path(base_dir), promote_id=promote_id)
     errors, _ = validate_all(base_dir)
     if errors:
         for e in errors:
@@ -185,22 +204,24 @@ def cmd_init(
             raise SystemExit(f"{prog}: unknown option for --init: {a}")
         else:
             pos.append(a)
+    base_dir.mkdir(parents=True, exist_ok=True)
     _sync_upstream(base_dir)
     idea_text = " ".join(pos).strip() if pos else (_read_stdin_if_piped() or "").strip()
     todo_content = ""
     if idea_text:
         todo_content = f"# 🎯 [NEXT] F1: Project concept and initial design\n\n{idea_text}\n"
-    templates = {
-        "TODO.md": todo_content,
-        "TODO_ARCHIVE.md": "",
-    }
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    templates = (
+        (act_p, todo_content),
+        (arch_p, ""),
+    )
     created: list[str] = []
-    for fname, content in templates.items():
-        p = base_dir / fname
+    for p, content in templates:
         if p.exists() and not force:
             continue
+        p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
-        created.append(fname)
+        created.append(p.name)
     if not created:
         sys.stdout.write(f"{prog}: TODO*.md files already exist in {base_dir} (use --force to overwrite)\n")
         return 0
@@ -246,6 +267,7 @@ def _format_heading(status: str, tid: str, title: str, note: str | None = None) 
     return f"# {emoji} [{status}] {tid}: {base_title}"
 
 def _insert_task_section(file_path: Path, section_lines: list[str], default_header: str = "", prepend: bool = False) -> None:
+    file_path.parent.mkdir(parents=True, exist_ok=True)
     if not file_path.is_file() or not file_path.read_text(encoding="utf-8").strip():
         file_path.write_text("\n".join(section_lines) + "\n", encoding="utf-8")
         return
@@ -253,7 +275,7 @@ def _insert_task_section(file_path: Path, section_lines: list[str], default_head
     if not prepend:
         file_path.write_text(existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n", encoding="utf-8")
         return
-    if file_path.name == "TODO_ARCHIVE.md":
+    if is_archive_task_file(file_path.parent, file_path.name):
         updated = section_lines + [""] + existing.splitlines()
         new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated).rstrip()) + "\n"
         file_path.write_text(new_text, encoding="utf-8")
@@ -320,13 +342,19 @@ def cmd_transition(
         raise SystemExit(f"{prog_name()}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
     if sync:
         _sync_upstream(base_dir)
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = act_p.name, arch_p.name
+    if dest_file == "TODO.md":
+        dest_file = act_fname
+    elif dest_file == "TODO_ARCHIVE.md":
+        dest_file = arch_fname
     source_file: str | None = None
     found: dict[str, object] | None = None
     updated_source_text = ""
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    for p in (act_p, arch_p):
         if not p.is_file():
             continue
+        fname = p.name
         info, rem = _extract_and_remove_task(read_if_exists(p), target)
         if info is not None:
             source_file = fname
@@ -338,7 +366,7 @@ def cmd_transition(
         return 1
 
     cur_status = str(found["status"])
-    is_archived = source_file == "TODO_ARCHIVE.md" or cur_status in ("DONE", "CANCELED")
+    is_archived = source_file == arch_fname or cur_status in ("DONE", "CANCELED")
     final_status = new_status or cur_status
     base_title, existing_note = _strip_heading_note(str(found["title"]))
 
@@ -359,22 +387,22 @@ def cmd_transition(
         if not reopen:
             sys.stderr.write(
                 f"{prog_name()}: task {found['id']} is archived as [{cur_status}]{note_detail}; "
-                f"pass --reopen or run '{prog_name()} --reopen {found['id']}' to move it back to TODO.md\n"
+                f"pass --reopen or run '{prog_name()} --reopen {found['id']}' to move it back to {act_fname}\n"
             )
             return 1
 
     if dest_file is None:
         if final_status in ("DONE", "CANCELED"):
-            dest_file = "TODO_ARCHIVE.md"
+            dest_file = arch_fname
         else:
-            dest_file = "TODO.md"
+            dest_file = act_fname
 
     today_iso = date.today().isoformat()
     effective_note = note
     if is_archived and reopen:
         if effective_note is None:
             effective_note = ""
-    elif dest_file == "TODO_ARCHIVE.md" and final_status in ("DONE", "CANCELED"):
+    elif dest_file == arch_fname and final_status in ("DONE", "CANCELED"):
         raw_note = effective_note.strip() if effective_note is not None else (existing_note or "")
         if raw_note:
             if not STALE_COMPLETION_NOTE_RE.match(raw_note) and today_iso not in raw_note:
@@ -435,14 +463,14 @@ def cmd_transition(
 
     (base_dir / source_file).write_text(updated_source_text, encoding="utf-8")
     default_hdrs = {
-        "TODO.md": _default_todo_header(base_dir),
-        "TODO_ARCHIVE.md": _default_archive_header(base_dir),
+        act_fname: _default_todo_header(base_dir),
+        arch_fname: _default_archive_header(base_dir),
     }
     _insert_task_section(
         base_dir / dest_file,
         sec_lines,
-        default_hdrs[dest_file],
-        prepend=(dest_file == "TODO_ARCHIVE.md" or (promote_top and dest_file == "TODO.md")),
+        default_hdrs.get(dest_file, ""),
+        prepend=(dest_file == arch_fname or (promote_top and dest_file == act_fname)),
     )
     if dest_file == source_file:
         if promote_top:
@@ -455,7 +483,7 @@ def cmd_transition(
         base_dir,
         commit_msg,
         commit=commit,
-        promote_id=(target if promote_top and dest_file == "TODO.md" else None),
+        promote_id=(target if promote_top and dest_file == act_fname else None),
     )
     if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
         unblocked = find_newly_unblocked_tasks(
@@ -514,20 +542,21 @@ def _resolve_done_target_status(
     force_archive: bool = False,
 ) -> tuple[str, str]:
     target = tid.strip().upper()
+    todo_path, arch_path = task_file_pair_for_dir(tdir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
     if force_archive or _task_prefix(target) in ("D", "L"):
-        return "DONE", "TODO_ARCHIVE.md"
-    todo_path = tdir / "TODO.md"
+        return "DONE", arch_fname
     if todo_path.is_file():
-        for t in parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"):
+        for t in parse_tasks_in_text(read_if_exists(todo_path), act_fname):
             if str(t["id"]).upper() == target:
                 st = str(t["status"]).upper()
                 if st == "REVIEW":
-                    return "DONE", "TODO_ARCHIVE.md"
+                    return "DONE", arch_fname
                 _, h_note = _strip_heading_note(str(t["title"]))
                 if h_note and STALE_COMPLETION_NOTE_RE.match(h_note):
-                    return "DONE", "TODO_ARCHIVE.md"
-                return "REVIEW", "TODO.md"
-    return "DONE", "TODO_ARCHIVE.md"
+                    return "DONE", arch_fname
+                return "REVIEW", act_fname
+    return "DONE", arch_fname
 
 def cmd_done_batch(
     targets: list[tuple[Path, str]],
@@ -829,6 +858,7 @@ def cmd_add(
                 base_dir = ext_dir
                 pos = pos[1:]
 
+    base_dir.mkdir(parents=True, exist_ok=True)
     _sync_upstream(base_dir)
     if len(pos) == 1:
         tid = next_free_id(base_dir, prefix or DEFAULT_TASK_PREFIX)
@@ -865,15 +895,19 @@ def cmd_add(
     if body_lines:
         sec_lines.extend(["", *body_lines])
 
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
     sec_lines = normalize_task_section_markdown(sec_lines)
-    if _reject_invalid_section_markdown(sec_lines, tid=tid, fname="TODO.md", start_lineno=1):
+    if _reject_invalid_section_markdown(sec_lines, tid=tid, fname=act_p.name, start_lineno=1):
         return 1
 
-    _insert_task_section(base_dir / "TODO.md", sec_lines, _default_todo_header(base_dir), prepend=prepend)
+    if not arch_p.exists():
+        arch_p.parent.mkdir(parents=True, exist_ok=True)
+        arch_p.write_text("", encoding="utf-8")
+    _insert_task_section(act_p, sec_lines, _default_todo_header(base_dir), prepend=prepend)
     if quiet:
         sys.stdout.write(f"{tid}\n")
     else:
-        sys.stdout.write(f"{prog}: added {tid} ([{status}]) to TODO.md\n")
+        sys.stdout.write(f"{prog}: added {tid} ([{status}]) to {act_p.name}\n")
     base_title, _ = _strip_heading_note(title)
     return _finalize_mutation(
         base_dir,
@@ -1005,10 +1039,12 @@ def _edit_single_task(
     promote_top: bool = False,
 ) -> int:
     prog = prog_name()
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = act_p.name, arch_p.name
+    for p in (act_p, arch_p):
         if not p.is_file():
             continue
+        fname = p.name
         lines = read_if_exists(p).splitlines()
         in_fence = False
         start_idx: int | None = None
@@ -1031,7 +1067,7 @@ def _edit_single_task(
             end_idx = len(lines)
         _, status, tid, old_full_title = matched_groups
         base_title, old_note = _strip_heading_note(old_full_title)
-        if new_status is not None and (fname == "TODO_ARCHIVE.md" or status in ("DONE", "CANCELED")):
+        if new_status is not None and (fname == arch_fname or status in ("DONE", "CANCELED")):
             note_detail = f" (closing note: {old_note})" if old_note else ""
             sys.stderr.write(
                 f"{prog}: task {tid} is archived as [{status}]{note_detail}; "
@@ -1072,7 +1108,7 @@ def _edit_single_task(
             base_dir,
             f"Update task {tid}: {final_title}",
             commit=commit,
-            promote_id=(tid if promote_top and fname == "TODO.md" else None),
+            promote_id=(tid if promote_top and fname == act_fname else None),
         )
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
@@ -1130,10 +1166,10 @@ def _append_single_task(
     commit: bool,
 ) -> int:
     prog = prog_name()
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    for p in task_file_pair_for_dir(base_dir):
         if not p.is_file():
             continue
+        fname = p.name
         lines = read_if_exists(p).splitlines()
         in_fence = False
         start_idx: int | None = None
@@ -1263,8 +1299,7 @@ def _rewrite_project_tasks_and_deps(
         r_proj = lookup_external_alias(t_res, ws_root, proj_part)
         return rename_map[tid_up] if r_proj == t_res else None
 
-    for fname in TASK_FILES:
-        p = tdir / fname
+    for p in task_file_pair_for_dir(tdir):
         if not p.is_file():
             continue
         raw = read_if_exists(p)

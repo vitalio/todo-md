@@ -589,14 +589,14 @@ def plan_execution_chains(
                 proj_dirs.append(p_res)
         top_cands: list[tuple[int, int, tuple[Path, str]]] = []
         for s_idx, p_res in enumerate(proj_dirs):
-            arch_path = p_res / "TODO_ARCHIVE.md"
+            arch_path = archive_task_path(p_res)
             if not arch_path.is_file():
                 continue
             try:
                 mtime_ns = arch_path.stat().st_mtime_ns
             except OSError:
                 mtime_ns = 0
-            for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+            for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
                 if str(t["status"]) == "DONE":
                     top_cands.append((mtime_ns, -s_idx, (p_res, str(t["id"]).upper())))
                     break

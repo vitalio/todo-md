@@ -17,7 +17,7 @@ rules are loaded via `.context.bundle`.
   `🟢 ready: +M`).
 - Progressive disclosure: keep default views compact and scannable while
   letting users drill into full quest details, dependency trees (`-t` / `--tree`),
-  and focused execution paths (`-f` / `--focused`, `--full`) on demand.
+  and focused execution paths (`-F` / `--focused`, `--full`) on demand.
 - Default view is the Quest-Log: `todo` (and `todo <project>`)
   renders `cmd_chain()` starting with a single-line overall game progress header
   (`<pct>% · ✅ <done>/<total> · <open> open: 🟢 <ready> ready (...) · ⏳ <blocked> blocked · ⏸️ <held> held · 🔎 <review> review`)
@@ -27,13 +27,17 @@ rules are loaded via `.context.bundle`.
   connectors (`├── `, `└── `, `└─► `, `│   `) and `--numbered[=left|right]` adds
   period-free row numbers padded to the widest number. The Markdown overview lives
   in `todo --overview` (and bare `todo --full`).
-- Positional filters, contextual focus (`-f` / `--focused`), and `--<cmd>` flags:
+- Positional filters, contextual focus (`-F` / `--focused`), standalone file mode
+  (`-f` / `--file`), and `--<cmd>` flags:
   all action and metadata subcommands require `--`. Positional arguments without `--`
   act as combinable `<project>`, `<ID>` / `<project>:<ID>`, and `<STATUS>` filters;
-  bare `todo <ID>...` renders full task cards (`--show`). Without `-f`, views render
-  only matching tasks/chains; with `-f` / `--focused`, views render the full scope
+  bare `todo <ID>...` renders full task cards (`--show`). Without `-F`, views render
+  only matching tasks/chains; with `-F` / `--focused`, views render the full scope
   with non-matching projects/tasks dimmed in gray (`\033[2;3m` / `\033[2m`, plus
-  `Next actionable: <ref>` for a single task ID). `-s` / `--search <QUERY>` searches
+  `Next actionable: <ref>` for a single task ID). `-f <path>` / `--file <path>` targets
+  a standalone task file pair (`(<dir>/TODO.md, <dir>/TODO_ARCHIVE.md)` for directories
+  or `TODO.md`, or `(<stem>.md, <stem>_ARCHIVE.md)` for custom filenames) with auto-creation
+  on `--init`/`--add`/archiving and archive-optional reads. `-s` / `--search <QUERY>` searches
   within the active filter and highlights matched substrings in bold yellow (`\033[1;93m`).
   `🔎 [REVIEW]` sits at the bottom of `ACTIVE_STATUS_ORDER` in `TODO.md`, acts as a
   satisfied prerequisite in DAG resolution, and is transitioned to by `todo --done`
@@ -115,5 +119,5 @@ rules are loaded via `.context.bundle`.
   best parent chain index before local chain counts.
 - Validation & execution: `todo --check` detects syntax errors, missing refs,
   and transitive cycles; `DONE` and `REVIEW` unblock while `CANCELED` or
-  `MISSING` blocks; `todo <ID> -f` shows the focused chain context and
+  `MISSING` blocks; `todo <ID> -F` shows the focused chain context and
   `todo --next-id <ID>` prints the first unblocked task ID for pipe composition.

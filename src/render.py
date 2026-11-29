@@ -97,14 +97,14 @@ def cmd_summary(
     limit: int | None = None,
     project_label: str | None = None,
 ) -> int:
-    todo_path = base_dir / "TODO.md"
-    arch_path = base_dir / "TODO_ARCHIVE.md"
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
     if not todo_path.is_file() and not (archive and arch_path.is_file()):
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
+        sys.stderr.write(f"{prog_name()}: no {act_fname} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
     todo_text = read_if_exists(todo_path).rstrip()
-    active_tasks = parse_tasks_in_text(todo_text, "TODO.md") if todo_path.is_file() else []
-    arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md") if arch_path.is_file() else []
+    active_tasks = parse_tasks_in_text(todo_text, act_fname) if todo_path.is_file() else []
+    arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), arch_fname) if arch_path.is_file() else []
     top = highest_ids_in_use(base_dir)
 
     status_set: frozenset[str] | None = None
@@ -148,10 +148,10 @@ def cmd_summary(
                 ]
                 sys.stdout.write("\n\n".join(rendered) + "\n\n")
         else:
-            sys.stdout.write("*(No open tasks in TODO.md)*\n\n")
+            sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
         sys.stdout.write("---\n")
         sys.stdout.write(f"IDs in use: {format_ids_summary(top)}\n")
-        sys.stdout.write(f"Open in TODO.md: {len(active_tasks)} task(s) · Archived in TODO_ARCHIVE.md: {len(arch_tasks)} task(s)\n")
+        sys.stdout.write(f"Open in {act_fname}: {len(active_tasks)} task(s) · Archived in {arch_fname}: {len(arch_tasks)} task(s)\n")
         return 0
 
     only_arch_st = bool(status_set and status_set <= {"DONE", "CANCELED"})
@@ -216,10 +216,10 @@ def cmd_summary(
             blocks.append(txt)
         sys.stdout.write("\n\n".join(blocks) + "\n\n")
     else:
-        sys.stdout.write("*(No open tasks in TODO.md)*\n\n")
+        sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
     sys.stdout.write("---\n")
     sys.stdout.write(f"IDs in use: {format_ids_summary(top)}\n")
-    sys.stdout.write(f"Open in TODO.md: {len(active_tasks)} task(s) · Archived in TODO_ARCHIVE.md: {len(arch_tasks)} task(s)\n")
+    sys.stdout.write(f"Open in {act_fname}: {len(active_tasks)} task(s) · Archived in {arch_fname}: {len(arch_tasks)} task(s)\n")
     return 0
 
 def cmd_ids(base_dir: Path) -> int:
@@ -813,11 +813,12 @@ def cmd_list(
             base_dir.resolve(),
             {str(t["id"]).upper(): t for t in tasks},
         )
+    act_fname, arch_fname = task_filenames_for_dir(base_dir)
     active_tasks = _order_active_tasks_for_list(
-        [t for t in tasks if t["file"] == "TODO.md"],
+        [t for t in tasks if t["file"] == act_fname],
         base_dir=base_dir,
     )
-    arch_tasks = [t for t in tasks if t["file"] == "TODO_ARCHIVE.md"]
+    arch_tasks = [t for t in tasks if t["file"] == arch_fname]
     if mode in ("active", "open"):
         shown = active_tasks
     elif mode == "archive":
@@ -852,12 +853,12 @@ def cmd_list(
             if filt is None:
                 shown = active_tasks + arch_tasks
         elif st_w in ("ACTIVE", "OPEN"):
-            shown = [t for t in shown if t["file"] == "TODO.md"]
+            shown = [t for t in shown if t["file"] == act_fname]
         elif st_w == "ARCHIVE":
             if filt is None:
                 shown = arch_tasks
             else:
-                shown = [t for t in shown if t["file"] == "TODO_ARCHIVE.md"]
+                shown = [t for t in shown if t["file"] == arch_fname]
         else:
             status_set = frozenset({st_w})
             if filt is None and st_w in ("DONE", "CANCELED"):
@@ -938,6 +939,7 @@ def cmd_list(
     else:
         term_width = _get_terminal_columns()
         use_color = _use_ansi_color()
+        loc_w = max([16, *(_display_width(str(t["file"])) for t in shown)])
         for t in shown:
             is_blocked, dep_suffix = _dep_info(t)
             st_str = str(t["status"])
@@ -948,7 +950,7 @@ def cmd_list(
             row_prefix = (
                 f"  {_pad_display(str(t['id']), 6)}  "
                 f"{_pad_display(badge, 14)}  "
-                f"{_pad_display(loc, 16)}  "
+                f"{_pad_display(loc, loc_w)}  "
             )
             desc = f"{t['title']}{dep_suffix}"
             rendered = _wrap_table_row(row_prefix, desc, term_width) + "\n"
@@ -984,7 +986,8 @@ def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
     term_width = _get_terminal_columns()
     for name, proj_dir in projects:
         p_res = proj_dir.resolve()
-        active = parse_tasks_in_text(read_if_exists(p_res / "TODO.md"), "TODO.md")
+        act_p = active_task_path(p_res)
+        active = parse_tasks_in_text(read_if_exists(act_p), act_p.name)
         counts: dict[str, int] = {}
         for t in active:
             st = str(t["status"])
@@ -1058,8 +1061,9 @@ def cmd_workspace_summary(
         p_res = proj_dir.resolve()
         if not focused and proj_set is not None and p_res not in proj_set:
             continue
-        active = parse_tasks_in_text(read_if_exists(proj_dir / "TODO.md"), "TODO.md")
-        arch = parse_tasks_in_text(read_if_exists(proj_dir / "TODO_ARCHIVE.md"), "TODO_ARCHIVE.md")
+        p_act, p_arch = task_file_pair_for_dir(proj_dir)
+        active = parse_tasks_in_text(read_if_exists(p_act), p_act.name)
+        arch = parse_tasks_in_text(read_if_exists(p_arch), p_arch.name)
         if archive or only_arch_st:
             pool = arch
         elif include_done or has_arch_st:
@@ -1198,12 +1202,13 @@ def cmd_workspace_list(
 
     items: list[tuple[str, Path, dict[str, object]]] = []
     for name, proj_dir in projects:
+        p_act_name, p_arch_name = task_filenames_for_dir(proj_dir)
         tasks = collect_all_tasks(proj_dir)
         active = _order_active_tasks_for_list(
-            [t for t in tasks if t["file"] == "TODO.md"],
+            [t for t in tasks if t["file"] == p_act_name],
             base_dir=proj_dir,
         )
-        arch = [t for t in tasks if t["file"] == "TODO_ARCHIVE.md"]
+        arch = [t for t in tasks if t["file"] == p_arch_name]
         if effective_mode in ("active", "open"):
             matched = active
         elif effective_mode == "archive":
@@ -1377,10 +1382,11 @@ def resolve_top_task_id(
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_res = ws_root.resolve()
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    b_act = active_task_path(b_res)
     if is_orch:
-        if not read_configured_todo_projects(b_res, ws_res, include_env=True) and not (b_res / "TODO.md").is_file():
+        if not read_configured_todo_projects(b_res, ws_res, include_env=True) and not b_act.is_file():
             return None
-    elif not (b_res / "TODO.md").is_file():
+    elif not b_act.is_file():
         return None
 
     dag = build_execution_chain_dag(
@@ -1420,24 +1426,30 @@ def resolve_top_task_id(
     proj_set = {p.resolve() for p in project_filters} if project_filters else None
     search_pat = compile_search_pattern(search) if search is not None else None
 
-    for u in ready_tasks:
-        if target_project is not None and u[0] != target_project:
-            continue
-        if proj_set is not None and u[0].resolve() not in proj_set:
-            continue
-        nd = nodes[u]
-        if not nd.get("exists"):
-            continue
-        if str(nd["status"]) not in wanted_statuses:
-            continue
-        if wanted_prefix is not None and not _task_matches_prefix(nd, wanted_prefix):
-            continue
-        if search_pat is not None:
-            plabel = project_display_name(u[0], ws_res, b_res)
-            if not task_matches_pattern(nd, search_pat, u[0], project_label=plabel):
+    def _pick_ready(restrict_target: bool) -> str | None:
+        for u in ready_tasks:
+            if restrict_target and target_project is not None and u[0] != target_project:
                 continue
-        return _format_next_id_ref(u, b_res, ws_res)
-    return None
+            if proj_set is not None and u[0].resolve() not in proj_set:
+                continue
+            nd = nodes[u]
+            if not nd.get("exists"):
+                continue
+            if str(nd["status"]) not in wanted_statuses:
+                continue
+            if wanted_prefix is not None and not _task_matches_prefix(nd, wanted_prefix):
+                continue
+            if search_pat is not None:
+                plabel = project_display_name(u[0], ws_res, b_res)
+                if not task_matches_pattern(nd, search_pat, u[0], project_label=plabel):
+                    continue
+            return _format_next_id_ref(u, b_res, ws_res)
+        return None
+
+    picked = _pick_ready(restrict_target=True)
+    if picked is None and is_standalone_file_mode() and target_project is not None:
+        picked = _pick_ready(restrict_target=False)
+    return picked
 
 @_discovery_scoped
 def cmd_next_id(
@@ -1480,7 +1492,7 @@ def cmd_next_id(
             else:
                 st_label = "WIP or NEXT"
             sys.stderr.write(
-                f"{prog_name()}: no active {st_label} task{filter_note} found in TODO.md under {base_dir}\n"
+                f"{prog_name()}: no active {st_label} task{filter_note} found in {active_task_filename(base_dir)} under {base_dir}\n"
             )
             return 1
         if show_card:

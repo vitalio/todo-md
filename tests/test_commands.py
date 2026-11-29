@@ -701,7 +701,7 @@ class TestCommands(TodoMdTestCase):
         self.assertEqual(len(s_lim_rows), 2)
 
         color_env = {**os.environ, "FORCE_COLOR": "1"}
-        r_s_hl = self._run([str(SCRIPT), "--list", "-s", "Bug", "-f"], cwd=str(proj_a), env=color_env, check=True)
+        r_s_hl = self._run([str(SCRIPT), "--list", "-s", "Bug", "-F"], cwd=str(proj_a), env=color_env, check=True)
         hl_lines = r_s_hl.stdout.splitlines()
         self.assertTrue(any(not ln.startswith("\033[2") and "  B1 " in ln for ln in hl_lines), msg=r_s_hl.stdout)
         self.assertTrue(
@@ -735,7 +735,7 @@ class TestCommands(TodoMdTestCase):
         self.assertNotIn("proj_a:L1", r_ws_s.stdout)
 
         r_ws_s_hl = self._run(
-            [str(SCRIPT), "--list", "--search", "Other rule", "-f"],
+            [str(SCRIPT), "--list", "--search", "Other rule", "-F"],
             cwd=str(proj_a),
             env=color_env,
             check=True,
@@ -1241,6 +1241,82 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("consecutive spaces", r_bad_reopen.stderr)
 
         self._run([str(SCRIPT), "--check"], check=True)
+
+
+    def test_auto_file_creation_archive_optional_mutations_and_git_hook_skipping(self):
+        # 1. Auto-creation of parent directories and both active & archive files on first --add and --init
+        auto_dir = self.tmp / "auto_parent" / "default_repo"
+        self._run([str(SCRIPT), "-C", str(auto_dir), "--add", "F", "First task in new dir", "--next"], check=True)
+        self.assertTrue((auto_dir / "TODO.md").is_file())
+        self.assertTrue((auto_dir / "TODO_ARCHIVE.md").is_file())
+
+        custom_file = self.tmp / "custom_nested" / "sub" / "shortlist.md"
+        custom_arch = self.tmp / "custom_nested" / "sub" / "shortlist_ARCHIVE.md"
+        self._run([str(SCRIPT), "-f", str(custom_file), "--add", "F", "Shortlist task 1", "--next"], check=True)
+        self.assertTrue(custom_file.is_file())
+        self.assertTrue(custom_arch.is_file())
+        self._run([str(SCRIPT), "-f", str(custom_file), "--add", "D", "Shortlist design 1"], check=True)
+
+        # 2. Delete archive file: in-file mutations (--edit, --append, --rename, --status, --promote, first-step --done -> REVIEW)
+        # succeed without creating the archive file
+        custom_arch.unlink()
+        self.assertFalse(custom_arch.exists())
+
+        self._run([str(SCRIPT), "-f", str(custom_file), "--edit", "F1", "-t", "Shortlist task 1 edited"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--append", "F1", "-b", "- Subpoint A"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--rename", "F1", "F5"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--status", "F5", "WIP"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--promote", "F5"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--done", "F5", "-m", "ready for review"], check=True)
+        self.assertFalse(custom_arch.exists())
+        self.assertIn("# 🔎 [REVIEW] F5: Shortlist task 1 edited", custom_file.read_text(encoding="utf-8"))
+
+        # 3. Archiving transitions (second-step --done on REVIEW, --done on D*, --done --archive, --cancel)
+        # automatically create the paired archive file beside the active file
+        self._run([str(SCRIPT), "-f", str(custom_file), "--done", "F5"], check=True)
+        self.assertTrue(custom_arch.is_file())
+        self.assertIn("# ✅ [DONE] F5: Shortlist task 1 edited", custom_arch.read_text(encoding="utf-8"))
+
+        custom_arch.unlink()
+        self._run([str(SCRIPT), "-f", str(custom_file), "--done", "D1", "-m", "design done"], check=True)
+        self.assertTrue(custom_arch.is_file())
+        self.assertIn("# ✅ [DONE] D1: Shortlist design 1", custom_arch.read_text(encoding="utf-8"))
+
+        self._run([str(SCRIPT), "-f", str(custom_file), "--add", "F", "To cancel"], check=True)
+        custom_arch.unlink()
+        self._run([str(SCRIPT), "-f", str(custom_file), "--cancel", "F1", "-m", "dropped"], check=True)
+        self.assertTrue(custom_arch.is_file())
+        self.assertIn("# ❌ [CANCELED] F1: To cancel", custom_arch.read_text(encoding="utf-8"))
+
+        # Reopen from custom archive back to custom active file
+        self._run([str(SCRIPT), "-f", str(custom_file), "--reopen", "F1", "--status", "NEXT"], check=True)
+        self.assertIn("# 🎯 [NEXT] F1: To cancel", custom_file.read_text(encoding="utf-8"))
+
+        # 4. Git hooks skipped for untracked non-standard -f <path> inside a Git work tree,
+        # and enabled when explicitly tracked by Git
+        git_repo = self.tmp / "git_custom_file_repo"
+        git_repo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(git_repo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(git_repo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(git_repo), check=True)
+        self._run([str(SCRIPT), "--init", "-c"], cwd=str(git_repo), check=True)
+
+        untracked_shortlist = git_repo / "shortlist.md"
+        r_untracked = self._run(
+            [str(SCRIPT), "-f", str(untracked_shortlist), "--add", "F", "Ad-hoc task", "-c"],
+            cwd=str(git_repo),
+            check=True,
+        )
+        self.assertNotIn("committed", r_untracked.stdout)
+
+        # Once explicitly tracked with git add, -c commits the custom task file pair
+        self._run_subprocess(["git", "add", "shortlist.md"], cwd=str(git_repo), check=True)
+        r_tracked = self._run(
+            [str(SCRIPT), "-f", str(untracked_shortlist), "--add", "F", "Tracked shortlist task", "-c"],
+            cwd=str(git_repo),
+            check=True,
+        )
+        self.assertIn("committed shortlist.md", r_tracked.stdout)
 
 
 if __name__ == "__main__":

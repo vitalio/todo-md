@@ -21,13 +21,15 @@ def cmd_chain(
     search_pat = compile_search_pattern(search) if search is not None else None
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_res = ws_root.resolve()
+    b_act = active_task_path(b_res)
+    act_fname = b_act.name
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     if is_orch:
-        if not read_configured_todo_projects(b_res, ws_root, include_env=True) and not (b_res / "TODO.md").is_file():
+        if not read_configured_todo_projects(b_res, ws_root, include_env=True) and not b_act.is_file():
             sys.stdout.write(f"No todo projects found under {ws_root}\n")
             return 0
-    elif not (b_res / "TODO.md").is_file():
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
+    elif not b_act.is_file():
+        sys.stderr.write(f"{prog_name()}: no {act_fname} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
 
     dag = build_execution_chain_dag(
@@ -71,7 +73,7 @@ def cmd_chain(
     )
     scope_review_tasks: list[dict[str, object]] = dag.get("scope_review_tasks", [])  # type: ignore[assignment]
     if not has_open_in_scope and not has_arch_in_scope and not scope_review_tasks:
-        scope_msg = "across workspace projects" if is_orch else "in TODO.md"
+        scope_msg = "across workspace projects" if is_orch else f"in {act_fname}"
         sys.stdout.write(f"No open tasks {scope_msg}\n")
         return 0
 
@@ -172,7 +174,7 @@ def cmd_chain(
         return task_matches_pattern(nd, search_pat, u[0], project_label=plabel)
 
     def _matches_project(u: tuple[Path, str]) -> bool:
-        if target_project is not None and u[0] != target_project:
+        if target_project is not None and proj_filter_set is None and not focus_active and search_pat is None and status is None and wanted_prefix is None and u[0] != target_project:
             return False
         if proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
             return False
@@ -200,7 +202,7 @@ def cmd_chain(
             return (False, False)
         if proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
             return (True, False)
-        if is_orch and u[0].resolve() != b_res:
+        if u[0].resolve() != b_res:
             return (True, False)
         return (False, True)
 
@@ -348,12 +350,13 @@ def cmd_chain(
         overall_done = 0
         overall_review = 0
         for p_dir in proj_filter_set:
-            if (p_dir / "TODO_ARCHIVE.md").is_file():
-                for t in parse_tasks_in_text(read_if_exists(p_dir / "TODO_ARCHIVE.md"), "TODO_ARCHIVE.md"):
+            p_act, p_arch = task_file_pair_for_dir(p_dir)
+            if p_arch.is_file():
+                for t in parse_tasks_in_text(read_if_exists(p_arch), p_arch.name):
                     if str(t["status"]) == "DONE" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
                         overall_done += 1
-            if (p_dir / "TODO.md").is_file():
-                for t in parse_tasks_in_text(read_if_exists(p_dir / "TODO.md"), "TODO.md"):
+            if p_act.is_file():
+                for t in parse_tasks_in_text(read_if_exists(p_act), p_act.name):
                     if str(t["status"]) == "REVIEW" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
                         overall_review += 1
     else:
@@ -369,7 +372,7 @@ def cmd_chain(
         for u in topo_order
         if _is_target_node(u)
         and bool(nodes[u].get("exists"))
-        and nodes[u].get("file") == "TODO.md"
+        and is_active_task_file(u[0], str(nodes[u].get("file", "")))
         and str(nodes[u]["status"]) in ACTIVE_STATUS_ORDER
         and str(nodes[u]["status"]) not in SATISFIED_STATUSES
         and (focused or _matches_prefix(u))

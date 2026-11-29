@@ -22,11 +22,11 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-VERSION = "0.55.0"
+VERSION = "0.56.0"
 REPO_MARKER = "todo-md-repo: vitalio/todo-md"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/todo-md/main/todo"
 FENCE = chr(96) * 3
-EMBEDDED_RULE_TODO = '# Description: Structured Markdown task management (TODO.md and TODO_ARCHIVE.md) via todo\n- Task management (`{cmd:todo}`: `TODO.md`, `TODO_ARCHIVE.md`): Always inspect and\n  modify `TODO.md` and `TODO_ARCHIVE.md` via `{cmd:todo}` (never via `cat` or\n  manual file edits; run `{cmd:todo} -h` for full CLI options).\n  - Target selection & views: pass `-C <dir>` (directory relative to `PWD`) or\n    `-p <project>` / `--project <name>` (`.todo_projects` name/alias) before\n    commands (keeping `-p <P>` inside `--add` for ID prefix, or `<project>:<ID>`\n    on task refs; `-p <project>`, positional `<project>`, and\n    `<project>:<ID>` require `.todo_projects`).\n    Views & queries (combinable filters `[PROJECT|ID|STATUS...]`):\n    `{cmd:todo} [FILTER...] [-t|--tree] [-f|--focused] [-s <QUERY>] [-r|--ready] [--prefix <P>] [--archive] [--all] [-n N]`,\n    `{cmd:todo} <ID>...` (or `--show <ID>...`), `{cmd:todo} -l|--list [FILTER...] [--full]`,\n    `{cmd:todo} --overview [--full]`, `{cmd:todo} --projects`,\n    `{cmd:todo} [FILTER...] --next-id|--next`, `{cmd:todo} [FILTER...] --last-id|--last`,\n    `{cmd:todo} [FILTER...] [-B|--bundle]`. Do not run `{cmd:todo} --all --tree` without `<ID>` or `-n N`.\n  - Mutate & validate: `{cmd:todo} --add [<PROJECT>] [<PREFIX>] "<title>" [-p <P>] [-q|--quiet] [--next] [--status <S>] [-m "<note>"] [-b \'<body_md>\'|-]... [--depends <spec>]`\n    (auto-assigns and prints `<ID>`; capture via `id=$({cmd:todo} --add -q ...)`),\n    `{cmd:todo} --edit <ID>... [--next] [--status <S>] [-t "<title>"] [-m "<note>"] [-b \'<body_md>\'|-]... [--depends <spec>]`,\n    `{cmd:todo} --append <ID>... [-b \'<text>\'|-]...` (quote bodies containing backticks or `$`\n    with single quotes `-b \'...\'` or `-b - <<\'EOF\'`),\n    `{cmd:todo} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,\n    `{cmd:todo} --promote <ID>... [-m "<note>"]`, `{cmd:todo} --status <ID>... <STATUS> [-m "<note>"]`,\n    `{cmd:todo} --reopen <ID>... [--status <S>] [-m "<note>"]`,\n    `{cmd:todo} --done <ID|REVIEW>... [-m "<note>"] [--archive]`, `{cmd:todo} --cancel <ID>... [-m "<reason>"]`, `{cmd:todo} --check`.\n  - Dependencies (`--depends` and `- Depends on:`): use `,` for parallel items (`A,B`),\n    `->` for sequential stages (`"A -> B -> C"`), and `;` (or repeated `--depends`) for\n    independent AND branches (`"A -> B; C -> D"`; do not add a separate `- Order:` field).\n    Because `,` binds tighter than `->`, `"X, A -> B, Y"` parses as `"(X, A) -> (B, Y)"`;\n    separate parallel items with `;` (`"X, Y; A -> B"`).\n'
+EMBEDDED_RULE_TODO = '# Description: Structured Markdown task management (TODO.md and TODO_ARCHIVE.md) via todo\n- Task management (`{cmd:todo}`: `TODO.md`, `TODO_ARCHIVE.md`): Always inspect and\n  modify `TODO.md` and `TODO_ARCHIVE.md` via `{cmd:todo}` (never via `cat` or\n  manual file edits; run `{cmd:todo} -h` for full CLI options).\n  - Target selection & views: pass `-C <dir>` (directory relative to `PWD`),\n    `-p <project>` / `--project <name>` (`.todo_projects` name/alias), or\n    `-f <path>` / `--file <path>` (standalone task file) before commands\n    (keeping `-p <P>` inside `--add` for ID prefix, or `<project>:<ID>` on\n    task refs; `-p <project>`, positional `<project>`, and `<project>:<ID>`\n    require `.todo_projects`). Views & queries (`[PROJECT|ID|STATUS...]`):\n    `{cmd:todo} [FILTER...] [-t|--tree] [-F|--focused] [-s <QUERY>] [-r|--ready] [--prefix <P>] [--archive] [--all] [-n N]`,\n    `{cmd:todo} <ID>...` (or `--show <ID>...`), `{cmd:todo} -l|--list [FILTER...] [--full]`,\n    `{cmd:todo} --overview [--full]`, `{cmd:todo} --projects`,\n    `{cmd:todo} [FILTER...] --next-id|--next`, `{cmd:todo} [FILTER...] --last-id|--last`,\n    `{cmd:todo} [FILTER...] [-B|--bundle]`. Do not run `{cmd:todo} --all --tree` without `<ID>` or `-n N`.\n  - Mutate & validate: `{cmd:todo} --add [<PROJECT>] [<PREFIX>] "<title>" [-p <P>] [-q|--quiet] [--next] [--status <S>] [-m "<note>"] [-b \'<body_md>\'|-]... [--depends <spec>]`\n    (auto-assigns and prints `<ID>`; capture via `id=$({cmd:todo} --add -q ...)`),\n    `{cmd:todo} --edit <ID>... [--next] [--status <S>] [-t "<title>"] [-m "<note>"] [-b \'<body_md>\'|-]... [--depends <spec>]`,\n    `{cmd:todo} --append <ID>... [-b \'<text>\'|-]...` (quote bodies containing backticks or `$`\n    with single quotes `-b \'...\'` or `-b - <<\'EOF\'`),\n    `{cmd:todo} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,\n    `{cmd:todo} --promote <ID>... [-m "<note>"]`, `{cmd:todo} --status <ID>... <STATUS> [-m "<note>"]`,\n    `{cmd:todo} --reopen <ID>... [--status <S>] [-m "<note>"]`,\n    `{cmd:todo} --done <ID|REVIEW>... [-m "<note>"] [--archive]`, `{cmd:todo} --cancel <ID>... [-m "<reason>"]`, `{cmd:todo} --check`.\n  - Dependencies (`--depends` and `- Depends on:`): use `,` for parallel items (`A,B`),\n    `->` for sequential stages (`"A -> B -> C"`), and `;` (or repeated `--depends`) for\n    independent AND branches (`"A -> B; C -> D"`; do not add a separate `- Order:` field).\n    Because `,` binds tighter than `->`, `"X, A -> B, Y"` parses as `"(X, A) -> (B, Y)"`;\n    separate parallel items with `;` (`"X, Y; A -> B"`).\n'
 RULE_SOURCE_PATH = Path(__file__).resolve().parent.parent / "agents" / "todo.md"
 
 VALID_STATUSES: dict[str, str] = {
@@ -109,8 +109,8 @@ HELP_GAP = 2
 HELP_MAX_LEFT = 34
 
 HELP_USAGE = (
-    "{prog} [-C DIR] [-p PROJ] [PROJECT|ID|STATUS...] [opts]",
-    "{prog} [-C DIR] [-p PROJ] --<command> [args] [opts]",
+    "{prog} [-C DIR] [-p PROJ] [-f FILE] [PROJECT|ID|STATUS...] [opts]",
+    "{prog} [-C DIR] [-p PROJ] [-f FILE] --<command> [args] [opts]",
     "{prog} <ID>... [-B]",
 )
 
@@ -129,7 +129,7 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
     ("-l, --list [FILTER...]",
      "List tasks in a flat status table (auto-selected for REVIEW, DONE, CANCELED, and "
      "--archive). Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, "
-     "-f/--focused, -n N/--limit N, --archive, --all, --full"),
+     "-F/--focused, -n N/--limit N, --archive, --all, --full"),
     ("--overview [--full]",
      "Print the Markdown overview (full WIP/NEXT/QUESTION or first task, plus compact "
      "backlog; bare --full prints it expanded)"),
@@ -206,6 +206,9 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
      "Target .todo_projects project name/alias before commands "
      "(precedence: -C/-p/--project > TODO_MD_CWD > <project>:<ID> > cwd; inside '--add', "
      "-p PREFIX sets the task ID prefix)"),
+    ("-f FILE, --file FILE",
+     "Target a standalone task file or directory (pairs TODO.md with TODO_ARCHIVE.md, or "
+     "<stem>.md with <stem>_ARCHIVE.md)"),
     ("--full",
      "Show full task sections without compacting NEW/HOLD/REVIEW"),
     ("-c, --commit",
@@ -224,7 +227,7 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
 )
 
 HELP_QUEST_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("-f, --focused, --focus",
+    ("-F, --focused, --focus",
      "Render the full view in scope with matched filter/search tasks in normal styling and "
      "non-matching projects/tasks dimmed in gray (prints Next actionable for a single ID)"),
     ("-s, --search QUERY",
@@ -383,16 +386,147 @@ def usage_text() -> str:
     return "\n".join(lines) + "\n"
 
 
-def is_todo_project(directory: Path) -> bool:
+_ACTIVE_FILE_PAIR: tuple[Path, Path] | None = None
+_ACTIVE_FILE_CONTEXT_DIR: Path | None = None
+
+
+def resolve_task_file_pair(
+    base_dir: Path | None = None,
+    file_arg: str | Path | None = None,
+) -> tuple[Path, Path]:
+    b_dir = (base_dir or resolve_target_dir(None)).resolve()
+    if file_arg is None:
+        return (b_dir / "TODO.md", b_dir / "TODO_ARCHIVE.md")
+    raw = str(file_arg).strip()
+    if not raw:
+        raise SystemExit(f"{prog_name()}: -f/--file requires a file path argument")
+    ends_with_sep = raw.endswith(("/", "\\"))
+    p_cand = Path(raw).expanduser()
+    if not p_cand.is_absolute():
+        cwd_res = Path.cwd().resolve()
+        if (b_dir / p_cand).exists():
+            p_res = (b_dir / p_cand).resolve()
+        elif (cwd_res / p_cand).exists():
+            p_res = (cwd_res / p_cand).resolve()
+        else:
+            p_res = (b_dir / p_cand).resolve()
+    else:
+        p_res = p_cand.resolve()
+    if ends_with_sep or p_res.is_dir():
+        return (p_res / "TODO.md", p_res / "TODO_ARCHIVE.md")
+    parent = p_res.parent
+    name = p_res.name
+    if name.lower() == "todo.md":
+        return (parent / name, parent / "TODO_ARCHIVE.md")
+    if name.lower().endswith(".md") and len(name) > 3:
+        stem = name[:-3]
+        return (parent / name, parent / f"{stem}_ARCHIVE.md")
+    return (parent / name, parent / f"{name}_ARCHIVE.md")
+
+
+@contextlib.contextmanager
+def task_file_override(
+    file_pair: tuple[Path, Path] | None,
+    context_dir: Path | None = None,
+):
+    global _ACTIVE_FILE_PAIR, _ACTIVE_FILE_CONTEXT_DIR
+    old_pair = _ACTIVE_FILE_PAIR
+    old_ctx = _ACTIVE_FILE_CONTEXT_DIR
+    if file_pair is not None:
+        _ACTIVE_FILE_PAIR = (file_pair[0].resolve(), file_pair[1].resolve())
+        _ACTIVE_FILE_CONTEXT_DIR = (
+            context_dir.resolve() if context_dir is not None else file_pair[0].resolve().parent
+        )
+    else:
+        _ACTIVE_FILE_PAIR = None
+        _ACTIVE_FILE_CONTEXT_DIR = None
     try:
-        return (directory / "TODO.md").is_file() and (directory / "TODO_ARCHIVE.md").is_file()
+        yield
+    finally:
+        _ACTIVE_FILE_PAIR = old_pair
+        _ACTIVE_FILE_CONTEXT_DIR = old_ctx
+
+
+def is_standalone_file_mode() -> bool:
+    return _ACTIVE_FILE_PAIR is not None
+
+
+def _dir_uses_active_file_pair(directory: Path) -> bool:
+    if _ACTIVE_FILE_PAIR is None:
+        return False
+    try:
+        return directory.resolve() == _ACTIVE_FILE_PAIR[0].parent
     except OSError:
         return False
 
-def resolve_target_dir(explicit: str | None = None) -> Path:
+
+def task_file_pair_for_dir(directory: Path) -> tuple[Path, Path]:
+    if _dir_uses_active_file_pair(directory):
+        return _ACTIVE_FILE_PAIR  # type: ignore[return-value]
+    d_res = directory.resolve()
+    return (d_res / "TODO.md", d_res / "TODO_ARCHIVE.md")
+
+
+def task_filenames_for_dir(directory: Path) -> tuple[str, str]:
+    act, arch = task_file_pair_for_dir(directory)
+    return (act.name, arch.name)
+
+
+def active_task_path(directory: Path) -> Path:
+    return task_file_pair_for_dir(directory)[0]
+
+
+def archive_task_path(directory: Path) -> Path:
+    return task_file_pair_for_dir(directory)[1]
+
+
+def active_task_filename(directory: Path) -> str:
+    return task_file_pair_for_dir(directory)[0].name
+
+
+def archive_task_filename(directory: Path) -> str:
+    return task_file_pair_for_dir(directory)[1].name
+
+
+def is_active_task_file(directory: Path, filename: str) -> bool:
+    return filename == active_task_filename(directory)
+
+
+def is_archive_task_file(directory: Path, filename: str) -> bool:
+    return filename == archive_task_filename(directory)
+
+
+def effective_config_dir(base_dir: Path) -> Path:
+    b_res = base_dir.resolve()
+    if (
+        _ACTIVE_FILE_PAIR is not None
+        and _ACTIVE_FILE_CONTEXT_DIR is not None
+        and b_res == _ACTIVE_FILE_PAIR[0].parent
+        and not has_local_todo_projects_config(b_res)
+    ):
+        if not has_local_todo_projects_config(_ACTIVE_FILE_CONTEXT_DIR):
+            env_raw = os.environ.get("TODO_MD_PROJECTS", "").strip()
+            if env_raw:
+                p_env = Path(env_raw).expanduser()
+                if p_env.is_file():
+                    return p_env.resolve().parent
+        return _ACTIVE_FILE_CONTEXT_DIR
+    return b_res
+
+
+def is_todo_project(directory: Path) -> bool:
+    try:
+        act, _ = task_file_pair_for_dir(directory)
+        return act.is_file()
+    except OSError:
+        return False
+
+def resolve_target_dir(explicit: str | None = None, allow_missing: bool = False) -> Path:
     if explicit:
         p = Path(explicit).expanduser().resolve()
         if not p.is_dir():
+            if allow_missing and not p.exists():
+                return p
             raise SystemExit(f"{prog_name()}: directory not found: {explicit}")
         return p
     env_cwd = os.environ.get("TODO_MD_CWD", "").strip()
@@ -420,6 +554,12 @@ def _todo_projects_env_applies(
     if not env_raw:
         return False
     b_res = base_dir.resolve()
+    if (
+        _ACTIVE_FILE_PAIR is not None
+        and _ACTIVE_FILE_CONTEXT_DIR is not None
+        and b_res in (_ACTIVE_FILE_PAIR[0].parent, effective_config_dir(_ACTIVE_FILE_PAIR[0].parent))
+    ):
+        return True
     p_env = Path(env_raw).expanduser()
     if p_env.is_file():
         return p_env.resolve().parent == b_res
@@ -432,7 +572,7 @@ def has_todo_projects_config(
     include_env: bool = True,
     explicit_dir: str | None = None,
 ) -> bool:
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     if has_local_todo_projects_config(b_res):
         return True
     if not include_env:
@@ -460,7 +600,7 @@ def resolve_workspace_root(base_dir: Path, explicit_dir: str | None = None) -> P
         if not p.is_dir():
             raise SystemExit(f"{prog_name()}: workspace directory not found: {env_ws}")
         return p
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     if is_todo_project(b_res) and has_todo_projects_config(
         b_res, explicit_dir=explicit_dir
     ):
@@ -546,7 +686,7 @@ def configured_project_alias_map(
     base_dir: Path,
     ws_root: Path | None = None,
 ) -> dict[str, Path]:
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     ws_res = (ws_root or _workspace_root_cached(b_res)).resolve()
     cache = _ACTIVE_DISCOVERY
     key = (b_res, ws_res)
@@ -613,7 +753,7 @@ def _build_external_alias_maps(
     base_dir: Path,
     ws_root: Path,
 ) -> tuple[dict[str, Path], dict[str, list[str]]]:
-    b_res = base_dir.resolve()
+    b_res = effective_config_dir(base_dir)
     ws_res = ws_root.resolve()
     cache = _ACTIVE_DISCOVERY
     key = (b_res, ws_res)
@@ -829,7 +969,7 @@ def read_configured_todo_project_entries(
     include_env: bool = True,
     _visited: set[Path] | None = None,
 ) -> list[tuple[str | None, Path]]:
-    cfg_res = config_dir.resolve()
+    cfg_res = effective_config_dir(config_dir) if _visited is None else config_dir.resolve()
     ws_res = (ws_root or _workspace_root_cached(cfg_res)).resolve()
     eff_env = bool(include_env) and _todo_projects_env_applies(cfg_res)
     cache = _ACTIVE_DISCOVERY
@@ -938,6 +1078,8 @@ def is_orchestrator_project(
     base_dir: Path,
     explicit_dir: str | None = None,
 ) -> bool:
+    if is_standalone_file_mode() and _dir_uses_active_file_pair(base_dir):
+        return False
     return has_todo_projects_config(
         base_dir, include_env=True, explicit_dir=explicit_dir
     )
@@ -1101,10 +1243,9 @@ def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
 
 def collect_all_tasks(base_dir: Path) -> list[dict[str, object]]:
     all_tasks: list[dict[str, object]] = []
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    for p in task_file_pair_for_dir(base_dir):
         if p.is_file():
-            all_tasks.extend(parse_tasks_in_text(read_if_exists(p), fname))
+            all_tasks.extend(parse_tasks_in_text(read_if_exists(p), p.name))
     return all_tasks
 
 def compile_search_pattern(query: str) -> re.Pattern[str]:
@@ -1134,21 +1275,21 @@ def search_tasks(
     project_label: str | None = None,
 ) -> list[dict[str, object]]:
     pat = compile_search_pattern(query)
-    fnames = TASK_FILES if include_archive else TASK_FILES[:1]
+    pair = task_file_pair_for_dir(base_dir)
+    paths = pair if include_archive else pair[:1]
     matches: list[dict[str, object]] = []
-    for fname in fnames:
-        path = base_dir / fname
+    for path in paths:
         if not path.is_file():
             continue
-        for t in parse_tasks_in_text(read_if_exists(path), fname):
+        for t in parse_tasks_in_text(read_if_exists(path), path.name):
             if task_matches_pattern(t, pat, base_dir, project_label=project_label):
                 matches.append(t)
     return matches
 
 def highest_ids_in_use(base_dir: Path) -> dict[str, int]:
     top: dict[str, int] = {}
-    for fname in TASK_FILES:
-        text = read_if_exists(base_dir / fname)
+    for path in task_file_pair_for_dir(base_dir):
+        text = read_if_exists(path)
         if not text:
             continue
         in_fence = False
@@ -1224,33 +1365,33 @@ def resolve_last_task_id(
     only_arch_statuses = bool(status_set and status_set <= {"DONE", "CANCELED"})
     has_arch_statuses = bool(status_set and (status_set & {"DONE", "CANCELED"}))
 
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
+
     if mode_archive or only_arch_statuses:
-        arch_path = base_dir / "TODO_ARCHIVE.md"
         if not arch_path.is_file():
             return None
-        arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md")
+        arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), arch_fname)
         for t in arch_tasks:
             if _matches(t):
                 return str(t["id"]).upper()
         return None
 
     candidates: list[dict[str, object]] = []
-    todo_path = base_dir / "TODO.md"
     if todo_path.is_file():
-        candidates.extend(parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"))
+        candidates.extend(parse_tasks_in_text(read_if_exists(todo_path), act_fname))
     if mode_all or has_arch_statuses:
-        arch_path = base_dir / "TODO_ARCHIVE.md"
         if arch_path.is_file():
-            candidates.extend(parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"))
+            candidates.extend(parse_tasks_in_text(read_if_exists(arch_path), arch_fname))
 
     matching = [t for t in candidates if _matches(t)]
     if not matching:
         return None
     if status_set is not None and status_set <= {"WIP", "NEXT"}:
         return str(matching[0]["id"]).upper()
-    if status_set is None and matching[0]["file"] == "TODO.md" and str(matching[0]["status"]) in ("WIP", "NEXT"):
+    if status_set is None and matching[0]["file"] == act_fname and str(matching[0]["status"]) in ("WIP", "NEXT"):
         return str(matching[0]["id"]).upper()
-    if matching[0]["file"] == "TODO_ARCHIVE.md":
+    if matching[0]["file"] == arch_fname:
         return str(matching[0]["id"]).upper()
     return str(matching[-1]["id"]).upper()
 
@@ -1704,11 +1845,13 @@ def validate_all(
 ) -> tuple[list[str], int]:
     errors: list[str] = []
     seen_ids: dict[str, str] = {}
-    has_archive = (base_dir / "TODO_ARCHIVE.md").is_file()
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
+    has_archive = arch_path.is_file()
+    for p in (todo_path, arch_path):
         if not p.is_file():
             continue
+        fname = p.name
         text = read_if_exists(p)
         in_fence = False
         for lineno, line in enumerate(text.splitlines(), start=1):
@@ -1733,22 +1876,22 @@ def validate_all(
                     errors.append(f"{loc}: duplicate task ID {tid} (first seen at {seen_ids[tid]})")
                 else:
                     seen_ids[tid] = loc
-                if fname == "TODO.md" and has_archive and status in ("DONE", "CANCELED"):
-                    errors.append(f"{loc}: {status} task {tid} should be moved to TODO_ARCHIVE.md")
-                if fname == "TODO.md" and status not in ("DONE", "CANCELED"):
+                if fname == act_fname and status in ("DONE", "CANCELED"):
+                    errors.append(f"{loc}: {status} task {tid} should be moved to {arch_fname}")
+                if fname == act_fname and status not in ("DONE", "CANCELED"):
                     _, heading_note = _strip_heading_note(title)
                     if heading_note and STALE_COMPLETION_NOTE_RE.match(heading_note):
                         errors.append(
                             f"{loc}: active task {tid} [{status}] retains completion date note "
-                            f"'— *{heading_note}*' (move it back to TODO_ARCHIVE.md or clear the stale note)"
+                            f"'— *{heading_note}*' (move it back to {arch_fname} or clear the stale note)"
                         )
-                if fname == "TODO_ARCHIVE.md" and status not in ("DONE", "CANCELED"):
-                    errors.append(f"{loc}: non-archived status [{status}] on task {tid} in TODO_ARCHIVE.md")
+                if fname == arch_fname and status not in ("DONE", "CANCELED"):
+                    errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
 
-    for fname in TASK_FILES:
-        fpath = base_dir / fname
+    for fpath in (todo_path, arch_path):
         if not fpath.is_file():
             continue
+        fname = fpath.name
         for t in parse_tasks_in_text(read_if_exists(fpath), fname):
             tid = str(t["id"]).upper()
             lineno = int(t["line"])
@@ -1796,15 +1939,14 @@ def validate_all(
                     mapping[str(pt["id"]).upper()] = pt
             task_cache[p_res] = mapping
         return task_cache[p_res]
-    todo_path = base_dir / "TODO.md"
     if todo_path.is_file():
-        for t in parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"):
+        for t in parse_tasks_in_text(read_if_exists(todo_path), act_fname):
             tid = str(t["id"]).upper()
             lineno = int(t["line"])
             sec = str(t["section"])
             clauses, syntax_errs = parse_dependency_clauses(sec)
             for serr in syntax_errs:
-                errors.append(f"TODO.md:{lineno}: task {tid} has dependency syntax error: {serr}")
+                errors.append(f"{act_fname}:{lineno}: task {tid} has dependency syntax error: {serr}")
             checked_refs: set[str] = set()
             for clause in clauses:
                 for stage in clause:
@@ -1817,32 +1959,32 @@ def validate_all(
                             proj_name = pm.group(1).strip().replace("\\", "/").strip("/")
                             target_tid = pm.group(2).upper()
                             if not proj_name or ".." in proj_name.split("/"):
-                                errors.append(f"TODO.md:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
                                 continue
                             if not is_orchestrator:
                                 errors.append(
-                                    f"TODO.md:{lineno}: task {tid} has cross-project dependency {ref!r} in a "
+                                    f"{act_fname}:{lineno}: task {tid} has cross-project dependency {ref!r} in a "
                                     "non-orchestrator repository (keep cross-project dependencies in the "
                                     "workspace orchestrator repository with .todo_projects)"
                                 )
                                 continue
                             ext_dir = lookup_external_alias(base_dir, ws_root, proj_name)
                             if ext_dir is None or not is_todo_project(ext_dir):
-                                errors.append(f"TODO.md:{lineno}: task {tid} depends on unknown project in {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on unknown project in {ref!r}")
                                 continue
                             target_dir = ext_dir
                             if target_tid not in _proj_task_ids(target_dir):
-                                errors.append(f"TODO.md:{lineno}: task {tid} depends on missing task {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                             elif target_dir == base_dir.resolve() and target_tid == tid:
-                                errors.append(f"TODO.md:{lineno}: task {tid} cannot depend on itself")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} cannot depend on itself")
                         elif re.fullmatch(r"[A-Za-z]\d+", ref):
                             target_tid = ref.upper()
                             if target_tid == tid:
-                                errors.append(f"TODO.md:{lineno}: task {tid} cannot depend on itself")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} cannot depend on itself")
                             elif target_tid not in local_ids:
-                                errors.append(f"TODO.md:{lineno}: task {tid} depends on missing task {ref!r}")
+                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                         else:
-                            errors.append(f"TODO.md:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+                            errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
             if clauses:
                 dag = build_dependency_dag(
                     base_dir,
@@ -1853,7 +1995,7 @@ def validate_all(
                 )
                 if dag["cycle"]:
                     errors.append(
-                        f"TODO.md:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}"
+                        f"{act_fname}:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}"
                     )
 
     return errors, len(seen_ids)
@@ -2267,10 +2409,12 @@ def build_execution_chain_dag(
     cwd_resolved = Path.cwd().resolve()
 
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
-    disp_is_proj = (b_res == cwd_resolved) and is_todo_project(cwd_resolved)
-    disp_resolved = cwd_resolved
+    has_cfg = has_todo_projects_config(b_res, explicit_dir=explicit_dir)
+    in_file_mode = is_standalone_file_mode() and _dir_uses_active_file_pair(b_res)
+    disp_is_proj = ((b_res == cwd_resolved) and is_todo_project(cwd_resolved)) or in_file_mode
+    disp_resolved = b_res if in_file_mode else cwd_resolved
 
-    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if is_orch else {}
+    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if has_cfg else {}
     project_lookup: dict[str, Path] = dict(alias_lookup)
 
     seed_dirs: list[Path] = []
@@ -2286,7 +2430,8 @@ def build_execution_chain_dag(
             project_lookup.setdefault(p_res.name, p_res)
 
     if is_orch:
-        if (b_res / "TODO.md").is_file() or (b_res / "TODO_ARCHIVE.md").is_file():
+        b_act, b_arch = task_file_pair_for_dir(b_res)
+        if b_act.is_file() or b_arch.is_file():
             _add_seed_dir(b_res)
         for _, proj_dir in resolve_workspace_chain_projects(b_res, ws_resolved):
             _add_seed_dir(proj_dir)
@@ -2332,7 +2477,7 @@ def build_execution_chain_dag(
                     )
                     if ext_alias is not None and is_todo_project(ext_alias):
                         cand = ext_alias
-                    elif c_has_cfg and is_orch and proj_name in project_lookup:
+                    elif c_has_cfg and has_cfg and proj_name in project_lookup:
                         cand = project_lookup[proj_name]
                     else:
                         cand = c_res / "__missing_project__" / proj_name
@@ -2357,7 +2502,8 @@ def build_execution_chain_dag(
 
     seeds: list[tuple[Path, str]] = []
     for p_res in seed_dirs:
-        for t in parse_tasks_in_text(read_if_exists(p_res / "TODO.md"), "TODO.md"):
+        act_p = active_task_path(p_res)
+        for t in parse_tasks_in_text(read_if_exists(act_p), act_p.name):
             seeds.append((p_res, str(t["id"]).upper()))
 
     nodes: dict[tuple[Path, str], dict[str, object]] = {}
@@ -2629,14 +2775,14 @@ def build_execution_chain_dag(
     for s_idx, p_res in enumerate(scope_dirs):
         if p_res is None:
             continue
-        arch_path = p_res / "TODO_ARCHIVE.md"
+        arch_path = archive_task_path(p_res)
         if not arch_path.is_file():
             continue
         try:
             mtime_ns = arch_path.stat().st_mtime_ns
         except OSError:
             mtime_ns = 0
-        for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+        for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
             if str(t["status"]) == "DONE":
                 top_done_candidates.append((mtime_ns, -s_idx, (p_res.resolve(), str(t["id"]).upper())))
                 break
@@ -2651,18 +2797,17 @@ def build_execution_chain_dag(
     for p_res in scope_dirs:
         if p_res is None:
             continue
-        todo_path_s = p_res / "TODO.md"
+        todo_path_s, arch_path = task_file_pair_for_dir(p_res)
         if todo_path_s.is_file():
-            for t in parse_tasks_in_text(read_if_exists(todo_path_s), "TODO.md"):
+            for t in parse_tasks_in_text(read_if_exists(todo_path_s), todo_path_s.name):
                 if str(t["status"]) == "REVIEW":
                     r_key = (p_res.resolve(), str(t["id"]).upper())
                     if r_key not in seen_scope_review:
                         seen_scope_review.add(r_key)
                         scope_review_tasks.append(t)
-        arch_path = p_res / "TODO_ARCHIVE.md"
         if not arch_path.is_file():
             continue
-        for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+        for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
             if str(t["status"]) != "DONE":
                 continue
             d_key = (p_res.resolve(), str(t["id"]).upper())
@@ -2674,9 +2819,9 @@ def build_execution_chain_dag(
     if include_done:
         seen_arch: set[tuple[Path, str]] = set()
         for p_res in seed_dirs:
-            todo_path_a = p_res / "TODO.md"
+            todo_path_a, arch_path = task_file_pair_for_dir(p_res)
             if todo_path_a.is_file():
-                for t in parse_tasks_in_text(read_if_exists(todo_path_a), "TODO.md"):
+                for t in parse_tasks_in_text(read_if_exists(todo_path_a), todo_path_a.name):
                     if str(t["status"]) != "REVIEW":
                         continue
                     rev_key = (p_res.resolve(), str(t["id"]).upper())
@@ -2691,10 +2836,9 @@ def build_execution_chain_dag(
                             "ref": _format_ref(rev_key),
                         }
                     archived_tasks.append(rev_key)
-            arch_path = p_res / "TODO_ARCHIVE.md"
             if not arch_path.is_file():
                 continue
-            for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+            for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
                 arch_key = (p_res.resolve(), str(t["id"]).upper())
                 if arch_key in seen_arch:
                     continue
@@ -2819,7 +2963,7 @@ def find_newly_unblocked_tasks(
     unblocked: list[str] = []
     seen_refs: set[str] = set()
     for proj_dir in candidate_dirs:
-        todo_path = proj_dir / "TODO.md"
+        todo_path = active_task_path(proj_dir)
         if not todo_path.is_file():
             continue
         proj_explicit = explicit_dir if proj_dir == active_base else str(proj_dir)
@@ -2829,7 +2973,7 @@ def find_newly_unblocked_tasks(
             if proj_has_cfg
             else proj_dir
         )
-        for t in parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"):
+        for t in parse_tasks_in_text(read_if_exists(todo_path), todo_path.name):
             tid = str(t["id"]).upper()
             if proj_dir == comp_res and tid == comp_tid:
                 continue
@@ -3460,14 +3604,14 @@ def plan_execution_chains(
                 proj_dirs.append(p_res)
         top_cands: list[tuple[int, int, tuple[Path, str]]] = []
         for s_idx, p_res in enumerate(proj_dirs):
-            arch_path = p_res / "TODO_ARCHIVE.md"
+            arch_path = archive_task_path(p_res)
             if not arch_path.is_file():
                 continue
             try:
                 mtime_ns = arch_path.stat().st_mtime_ns
             except OSError:
                 mtime_ns = 0
-            for t in parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md"):
+            for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
                 if str(t["status"]) == "DONE":
                     top_cands.append((mtime_ns, -s_idx, (p_res, str(t["id"]).upper())))
                     break
@@ -3849,14 +3993,14 @@ def cmd_summary(
     limit: int | None = None,
     project_label: str | None = None,
 ) -> int:
-    todo_path = base_dir / "TODO.md"
-    arch_path = base_dir / "TODO_ARCHIVE.md"
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
     if not todo_path.is_file() and not (archive and arch_path.is_file()):
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
+        sys.stderr.write(f"{prog_name()}: no {act_fname} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
     todo_text = read_if_exists(todo_path).rstrip()
-    active_tasks = parse_tasks_in_text(todo_text, "TODO.md") if todo_path.is_file() else []
-    arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), "TODO_ARCHIVE.md") if arch_path.is_file() else []
+    active_tasks = parse_tasks_in_text(todo_text, act_fname) if todo_path.is_file() else []
+    arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), arch_fname) if arch_path.is_file() else []
     top = highest_ids_in_use(base_dir)
 
     status_set: frozenset[str] | None = None
@@ -3900,10 +4044,10 @@ def cmd_summary(
                 ]
                 sys.stdout.write("\n\n".join(rendered) + "\n\n")
         else:
-            sys.stdout.write("*(No open tasks in TODO.md)*\n\n")
+            sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
         sys.stdout.write("---\n")
         sys.stdout.write(f"IDs in use: {format_ids_summary(top)}\n")
-        sys.stdout.write(f"Open in TODO.md: {len(active_tasks)} task(s) · Archived in TODO_ARCHIVE.md: {len(arch_tasks)} task(s)\n")
+        sys.stdout.write(f"Open in {act_fname}: {len(active_tasks)} task(s) · Archived in {arch_fname}: {len(arch_tasks)} task(s)\n")
         return 0
 
     only_arch_st = bool(status_set and status_set <= {"DONE", "CANCELED"})
@@ -3968,10 +4112,10 @@ def cmd_summary(
             blocks.append(txt)
         sys.stdout.write("\n\n".join(blocks) + "\n\n")
     else:
-        sys.stdout.write("*(No open tasks in TODO.md)*\n\n")
+        sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
     sys.stdout.write("---\n")
     sys.stdout.write(f"IDs in use: {format_ids_summary(top)}\n")
-    sys.stdout.write(f"Open in TODO.md: {len(active_tasks)} task(s) · Archived in TODO_ARCHIVE.md: {len(arch_tasks)} task(s)\n")
+    sys.stdout.write(f"Open in {act_fname}: {len(active_tasks)} task(s) · Archived in {arch_fname}: {len(arch_tasks)} task(s)\n")
     return 0
 
 def cmd_ids(base_dir: Path) -> int:
@@ -4565,11 +4709,12 @@ def cmd_list(
             base_dir.resolve(),
             {str(t["id"]).upper(): t for t in tasks},
         )
+    act_fname, arch_fname = task_filenames_for_dir(base_dir)
     active_tasks = _order_active_tasks_for_list(
-        [t for t in tasks if t["file"] == "TODO.md"],
+        [t for t in tasks if t["file"] == act_fname],
         base_dir=base_dir,
     )
-    arch_tasks = [t for t in tasks if t["file"] == "TODO_ARCHIVE.md"]
+    arch_tasks = [t for t in tasks if t["file"] == arch_fname]
     if mode in ("active", "open"):
         shown = active_tasks
     elif mode == "archive":
@@ -4604,12 +4749,12 @@ def cmd_list(
             if filt is None:
                 shown = active_tasks + arch_tasks
         elif st_w in ("ACTIVE", "OPEN"):
-            shown = [t for t in shown if t["file"] == "TODO.md"]
+            shown = [t for t in shown if t["file"] == act_fname]
         elif st_w == "ARCHIVE":
             if filt is None:
                 shown = arch_tasks
             else:
-                shown = [t for t in shown if t["file"] == "TODO_ARCHIVE.md"]
+                shown = [t for t in shown if t["file"] == arch_fname]
         else:
             status_set = frozenset({st_w})
             if filt is None and st_w in ("DONE", "CANCELED"):
@@ -4690,6 +4835,7 @@ def cmd_list(
     else:
         term_width = _get_terminal_columns()
         use_color = _use_ansi_color()
+        loc_w = max([16, *(_display_width(str(t["file"])) for t in shown)])
         for t in shown:
             is_blocked, dep_suffix = _dep_info(t)
             st_str = str(t["status"])
@@ -4700,7 +4846,7 @@ def cmd_list(
             row_prefix = (
                 f"  {_pad_display(str(t['id']), 6)}  "
                 f"{_pad_display(badge, 14)}  "
-                f"{_pad_display(loc, 16)}  "
+                f"{_pad_display(loc, loc_w)}  "
             )
             desc = f"{t['title']}{dep_suffix}"
             rendered = _wrap_table_row(row_prefix, desc, term_width) + "\n"
@@ -4736,7 +4882,8 @@ def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
     term_width = _get_terminal_columns()
     for name, proj_dir in projects:
         p_res = proj_dir.resolve()
-        active = parse_tasks_in_text(read_if_exists(p_res / "TODO.md"), "TODO.md")
+        act_p = active_task_path(p_res)
+        active = parse_tasks_in_text(read_if_exists(act_p), act_p.name)
         counts: dict[str, int] = {}
         for t in active:
             st = str(t["status"])
@@ -4810,8 +4957,9 @@ def cmd_workspace_summary(
         p_res = proj_dir.resolve()
         if not focused and proj_set is not None and p_res not in proj_set:
             continue
-        active = parse_tasks_in_text(read_if_exists(proj_dir / "TODO.md"), "TODO.md")
-        arch = parse_tasks_in_text(read_if_exists(proj_dir / "TODO_ARCHIVE.md"), "TODO_ARCHIVE.md")
+        p_act, p_arch = task_file_pair_for_dir(proj_dir)
+        active = parse_tasks_in_text(read_if_exists(p_act), p_act.name)
+        arch = parse_tasks_in_text(read_if_exists(p_arch), p_arch.name)
         if archive or only_arch_st:
             pool = arch
         elif include_done or has_arch_st:
@@ -4950,12 +5098,13 @@ def cmd_workspace_list(
 
     items: list[tuple[str, Path, dict[str, object]]] = []
     for name, proj_dir in projects:
+        p_act_name, p_arch_name = task_filenames_for_dir(proj_dir)
         tasks = collect_all_tasks(proj_dir)
         active = _order_active_tasks_for_list(
-            [t for t in tasks if t["file"] == "TODO.md"],
+            [t for t in tasks if t["file"] == p_act_name],
             base_dir=proj_dir,
         )
-        arch = [t for t in tasks if t["file"] == "TODO_ARCHIVE.md"]
+        arch = [t for t in tasks if t["file"] == p_arch_name]
         if effective_mode in ("active", "open"):
             matched = active
         elif effective_mode == "archive":
@@ -5129,10 +5278,11 @@ def resolve_top_task_id(
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_res = ws_root.resolve()
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
+    b_act = active_task_path(b_res)
     if is_orch:
-        if not read_configured_todo_projects(b_res, ws_res, include_env=True) and not (b_res / "TODO.md").is_file():
+        if not read_configured_todo_projects(b_res, ws_res, include_env=True) and not b_act.is_file():
             return None
-    elif not (b_res / "TODO.md").is_file():
+    elif not b_act.is_file():
         return None
 
     dag = build_execution_chain_dag(
@@ -5172,24 +5322,30 @@ def resolve_top_task_id(
     proj_set = {p.resolve() for p in project_filters} if project_filters else None
     search_pat = compile_search_pattern(search) if search is not None else None
 
-    for u in ready_tasks:
-        if target_project is not None and u[0] != target_project:
-            continue
-        if proj_set is not None and u[0].resolve() not in proj_set:
-            continue
-        nd = nodes[u]
-        if not nd.get("exists"):
-            continue
-        if str(nd["status"]) not in wanted_statuses:
-            continue
-        if wanted_prefix is not None and not _task_matches_prefix(nd, wanted_prefix):
-            continue
-        if search_pat is not None:
-            plabel = project_display_name(u[0], ws_res, b_res)
-            if not task_matches_pattern(nd, search_pat, u[0], project_label=plabel):
+    def _pick_ready(restrict_target: bool) -> str | None:
+        for u in ready_tasks:
+            if restrict_target and target_project is not None and u[0] != target_project:
                 continue
-        return _format_next_id_ref(u, b_res, ws_res)
-    return None
+            if proj_set is not None and u[0].resolve() not in proj_set:
+                continue
+            nd = nodes[u]
+            if not nd.get("exists"):
+                continue
+            if str(nd["status"]) not in wanted_statuses:
+                continue
+            if wanted_prefix is not None and not _task_matches_prefix(nd, wanted_prefix):
+                continue
+            if search_pat is not None:
+                plabel = project_display_name(u[0], ws_res, b_res)
+                if not task_matches_pattern(nd, search_pat, u[0], project_label=plabel):
+                    continue
+            return _format_next_id_ref(u, b_res, ws_res)
+        return None
+
+    picked = _pick_ready(restrict_target=True)
+    if picked is None and is_standalone_file_mode() and target_project is not None:
+        picked = _pick_ready(restrict_target=False)
+    return picked
 
 @_discovery_scoped
 def cmd_next_id(
@@ -5232,7 +5388,7 @@ def cmd_next_id(
             else:
                 st_label = "WIP or NEXT"
             sys.stderr.write(
-                f"{prog_name()}: no active {st_label} task{filter_note} found in TODO.md under {base_dir}\n"
+                f"{prog_name()}: no active {st_label} task{filter_note} found in {active_task_filename(base_dir)} under {base_dir}\n"
             )
             return 1
         if show_card:
@@ -5392,13 +5548,15 @@ def cmd_chain(
     search_pat = compile_search_pattern(search) if search is not None else None
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_res = ws_root.resolve()
+    b_act = active_task_path(b_res)
+    act_fname = b_act.name
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     if is_orch:
-        if not read_configured_todo_projects(b_res, ws_root, include_env=True) and not (b_res / "TODO.md").is_file():
+        if not read_configured_todo_projects(b_res, ws_root, include_env=True) and not b_act.is_file():
             sys.stdout.write(f"No todo projects found under {ws_root}\n")
             return 0
-    elif not (b_res / "TODO.md").is_file():
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
+    elif not b_act.is_file():
+        sys.stderr.write(f"{prog_name()}: no {act_fname} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
 
     dag = build_execution_chain_dag(
@@ -5442,7 +5600,7 @@ def cmd_chain(
     )
     scope_review_tasks: list[dict[str, object]] = dag.get("scope_review_tasks", [])  # type: ignore[assignment]
     if not has_open_in_scope and not has_arch_in_scope and not scope_review_tasks:
-        scope_msg = "across workspace projects" if is_orch else "in TODO.md"
+        scope_msg = "across workspace projects" if is_orch else f"in {act_fname}"
         sys.stdout.write(f"No open tasks {scope_msg}\n")
         return 0
 
@@ -5543,7 +5701,7 @@ def cmd_chain(
         return task_matches_pattern(nd, search_pat, u[0], project_label=plabel)
 
     def _matches_project(u: tuple[Path, str]) -> bool:
-        if target_project is not None and u[0] != target_project:
+        if target_project is not None and proj_filter_set is None and not focus_active and search_pat is None and status is None and wanted_prefix is None and u[0] != target_project:
             return False
         if proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
             return False
@@ -5571,7 +5729,7 @@ def cmd_chain(
             return (False, False)
         if proj_filter_set is not None and u[0].resolve() not in proj_filter_set:
             return (True, False)
-        if is_orch and u[0].resolve() != b_res:
+        if u[0].resolve() != b_res:
             return (True, False)
         return (False, True)
 
@@ -5719,12 +5877,13 @@ def cmd_chain(
         overall_done = 0
         overall_review = 0
         for p_dir in proj_filter_set:
-            if (p_dir / "TODO_ARCHIVE.md").is_file():
-                for t in parse_tasks_in_text(read_if_exists(p_dir / "TODO_ARCHIVE.md"), "TODO_ARCHIVE.md"):
+            p_act, p_arch = task_file_pair_for_dir(p_dir)
+            if p_arch.is_file():
+                for t in parse_tasks_in_text(read_if_exists(p_arch), p_arch.name):
                     if str(t["status"]) == "DONE" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
                         overall_done += 1
-            if (p_dir / "TODO.md").is_file():
-                for t in parse_tasks_in_text(read_if_exists(p_dir / "TODO.md"), "TODO.md"):
+            if p_act.is_file():
+                for t in parse_tasks_in_text(read_if_exists(p_act), p_act.name):
                     if str(t["status"]) == "REVIEW" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
                         overall_review += 1
     else:
@@ -5740,7 +5899,7 @@ def cmd_chain(
         for u in topo_order
         if _is_target_node(u)
         and bool(nodes[u].get("exists"))
-        and nodes[u].get("file") == "TODO.md"
+        and is_active_task_file(u[0], str(nodes[u].get("file", "")))
         and str(nodes[u]["status"]) in ACTIVE_STATUS_ORDER
         and str(nodes[u]["status"]) not in SATISFIED_STATUSES
         and (focused or _matches_prefix(u))
@@ -6199,8 +6358,9 @@ def cmd_chain(
 
 @_discovery_scoped
 def cmd_check(base_dir: Path, explicit_dir: str | None = None) -> int:
-    if not (base_dir / "TODO.md").is_file():
-        sys.stderr.write(f"{prog_name()}: no TODO.md found in {base_dir} (run '{prog_name()} --init' to create one)\n")
+    act_p = active_task_path(base_dir)
+    if not act_p.is_file():
+        sys.stderr.write(f"{prog_name()}: no {act_p.name} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
     errors, count = validate_all(base_dir, explicit_dir=explicit_dir)
     if errors:
@@ -6245,10 +6405,27 @@ def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
         check=False,
     )
 
+def _is_git_tracked_file(base_dir: Path, filename: str) -> bool:
+    if not base_dir.is_dir():
+        return False
+    try:
+        r_ls = _git_run(base_dir, "ls-files", "--error-unmatch", "--", filename)
+    except OSError:
+        return False
+    return r_ls.returncode == 0
+
+def _git_hooks_allowed(base_dir: Path) -> bool:
+    if not base_dir.is_dir() or not _has_git_dir_in_ancestors(base_dir):
+        return False
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    if (act_p.name, arch_p.name) != TASK_FILES:
+        return _is_git_tracked_file(base_dir, act_p.name) or _is_git_tracked_file(base_dir, arch_p.name)
+    return True
+
 def _sync_upstream(base_dir: Path) -> None:
     if os.environ.get("TODO_MD_NO_GIT_PULL", "").strip().lower() in ("1", "true", "yes"):
         return
-    if not _has_git_dir_in_ancestors(base_dir):
+    if not _git_hooks_allowed(base_dir):
         return
     try:
         r_wt = _git_run(base_dir, "rev-parse", "--is-inside-work-tree")
@@ -6273,7 +6450,7 @@ def _sync_upstream(base_dir: Path) -> None:
         raise SystemExit(msg)
 
 def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> None:
-    if not _has_git_dir_in_ancestors(base_dir):
+    if not _git_hooks_allowed(base_dir):
         return
     try:
         r_wt = subprocess.run(
@@ -6287,7 +6464,8 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
         return
     if r_wt.returncode != 0 or r_wt.stdout.strip() != "true":
         return
-    existing = [f for f in TASK_FILES if (base_dir / f).is_file()]
+    pair = task_file_pair_for_dir(base_dir)
+    existing = [p.name for p in pair if p.is_file()]
     if not existing:
         return
     r_add = subprocess.run(
@@ -6336,7 +6514,7 @@ def _sort_todo_file(todo_path: Path, promote_id: str | None = None) -> None:
     raw = todo_path.read_text(encoding="utf-8")
     if not raw.strip():
         return
-    tasks = parse_tasks_in_text(raw, "TODO.md")
+    tasks = parse_tasks_in_text(raw, todo_path.name)
     if not tasks:
         return
     ordered = _order_active_tasks(
@@ -6357,7 +6535,7 @@ def _finalize_mutation(
     promote_id: str | None = None,
     quiet: bool = False,
 ) -> int:
-    _sort_todo_file(base_dir / "TODO.md", promote_id=promote_id)
+    _sort_todo_file(active_task_path(base_dir), promote_id=promote_id)
     errors, _ = validate_all(base_dir)
     if errors:
         for e in errors:
@@ -6384,22 +6562,24 @@ def cmd_init(
             raise SystemExit(f"{prog}: unknown option for --init: {a}")
         else:
             pos.append(a)
+    base_dir.mkdir(parents=True, exist_ok=True)
     _sync_upstream(base_dir)
     idea_text = " ".join(pos).strip() if pos else (_read_stdin_if_piped() or "").strip()
     todo_content = ""
     if idea_text:
         todo_content = f"# 🎯 [NEXT] F1: Project concept and initial design\n\n{idea_text}\n"
-    templates = {
-        "TODO.md": todo_content,
-        "TODO_ARCHIVE.md": "",
-    }
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    templates = (
+        (act_p, todo_content),
+        (arch_p, ""),
+    )
     created: list[str] = []
-    for fname, content in templates.items():
-        p = base_dir / fname
+    for p, content in templates:
         if p.exists() and not force:
             continue
+        p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
-        created.append(fname)
+        created.append(p.name)
     if not created:
         sys.stdout.write(f"{prog}: TODO*.md files already exist in {base_dir} (use --force to overwrite)\n")
         return 0
@@ -6445,6 +6625,7 @@ def _format_heading(status: str, tid: str, title: str, note: str | None = None) 
     return f"# {emoji} [{status}] {tid}: {base_title}"
 
 def _insert_task_section(file_path: Path, section_lines: list[str], default_header: str = "", prepend: bool = False) -> None:
+    file_path.parent.mkdir(parents=True, exist_ok=True)
     if not file_path.is_file() or not file_path.read_text(encoding="utf-8").strip():
         file_path.write_text("\n".join(section_lines) + "\n", encoding="utf-8")
         return
@@ -6452,7 +6633,7 @@ def _insert_task_section(file_path: Path, section_lines: list[str], default_head
     if not prepend:
         file_path.write_text(existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n", encoding="utf-8")
         return
-    if file_path.name == "TODO_ARCHIVE.md":
+    if is_archive_task_file(file_path.parent, file_path.name):
         updated = section_lines + [""] + existing.splitlines()
         new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated).rstrip()) + "\n"
         file_path.write_text(new_text, encoding="utf-8")
@@ -6519,13 +6700,19 @@ def cmd_transition(
         raise SystemExit(f"{prog_name()}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
     if sync:
         _sync_upstream(base_dir)
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = act_p.name, arch_p.name
+    if dest_file == "TODO.md":
+        dest_file = act_fname
+    elif dest_file == "TODO_ARCHIVE.md":
+        dest_file = arch_fname
     source_file: str | None = None
     found: dict[str, object] | None = None
     updated_source_text = ""
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    for p in (act_p, arch_p):
         if not p.is_file():
             continue
+        fname = p.name
         info, rem = _extract_and_remove_task(read_if_exists(p), target)
         if info is not None:
             source_file = fname
@@ -6537,7 +6724,7 @@ def cmd_transition(
         return 1
 
     cur_status = str(found["status"])
-    is_archived = source_file == "TODO_ARCHIVE.md" or cur_status in ("DONE", "CANCELED")
+    is_archived = source_file == arch_fname or cur_status in ("DONE", "CANCELED")
     final_status = new_status or cur_status
     base_title, existing_note = _strip_heading_note(str(found["title"]))
 
@@ -6558,22 +6745,22 @@ def cmd_transition(
         if not reopen:
             sys.stderr.write(
                 f"{prog_name()}: task {found['id']} is archived as [{cur_status}]{note_detail}; "
-                f"pass --reopen or run '{prog_name()} --reopen {found['id']}' to move it back to TODO.md\n"
+                f"pass --reopen or run '{prog_name()} --reopen {found['id']}' to move it back to {act_fname}\n"
             )
             return 1
 
     if dest_file is None:
         if final_status in ("DONE", "CANCELED"):
-            dest_file = "TODO_ARCHIVE.md"
+            dest_file = arch_fname
         else:
-            dest_file = "TODO.md"
+            dest_file = act_fname
 
     today_iso = date.today().isoformat()
     effective_note = note
     if is_archived and reopen:
         if effective_note is None:
             effective_note = ""
-    elif dest_file == "TODO_ARCHIVE.md" and final_status in ("DONE", "CANCELED"):
+    elif dest_file == arch_fname and final_status in ("DONE", "CANCELED"):
         raw_note = effective_note.strip() if effective_note is not None else (existing_note or "")
         if raw_note:
             if not STALE_COMPLETION_NOTE_RE.match(raw_note) and today_iso not in raw_note:
@@ -6634,14 +6821,14 @@ def cmd_transition(
 
     (base_dir / source_file).write_text(updated_source_text, encoding="utf-8")
     default_hdrs = {
-        "TODO.md": _default_todo_header(base_dir),
-        "TODO_ARCHIVE.md": _default_archive_header(base_dir),
+        act_fname: _default_todo_header(base_dir),
+        arch_fname: _default_archive_header(base_dir),
     }
     _insert_task_section(
         base_dir / dest_file,
         sec_lines,
-        default_hdrs[dest_file],
-        prepend=(dest_file == "TODO_ARCHIVE.md" or (promote_top and dest_file == "TODO.md")),
+        default_hdrs.get(dest_file, ""),
+        prepend=(dest_file == arch_fname or (promote_top and dest_file == act_fname)),
     )
     if dest_file == source_file:
         if promote_top:
@@ -6654,7 +6841,7 @@ def cmd_transition(
         base_dir,
         commit_msg,
         commit=commit,
-        promote_id=(target if promote_top and dest_file == "TODO.md" else None),
+        promote_id=(target if promote_top and dest_file == act_fname else None),
     )
     if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
         unblocked = find_newly_unblocked_tasks(
@@ -6713,20 +6900,21 @@ def _resolve_done_target_status(
     force_archive: bool = False,
 ) -> tuple[str, str]:
     target = tid.strip().upper()
+    todo_path, arch_path = task_file_pair_for_dir(tdir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
     if force_archive or _task_prefix(target) in ("D", "L"):
-        return "DONE", "TODO_ARCHIVE.md"
-    todo_path = tdir / "TODO.md"
+        return "DONE", arch_fname
     if todo_path.is_file():
-        for t in parse_tasks_in_text(read_if_exists(todo_path), "TODO.md"):
+        for t in parse_tasks_in_text(read_if_exists(todo_path), act_fname):
             if str(t["id"]).upper() == target:
                 st = str(t["status"]).upper()
                 if st == "REVIEW":
-                    return "DONE", "TODO_ARCHIVE.md"
+                    return "DONE", arch_fname
                 _, h_note = _strip_heading_note(str(t["title"]))
                 if h_note and STALE_COMPLETION_NOTE_RE.match(h_note):
-                    return "DONE", "TODO_ARCHIVE.md"
-                return "REVIEW", "TODO.md"
-    return "DONE", "TODO_ARCHIVE.md"
+                    return "DONE", arch_fname
+                return "REVIEW", act_fname
+    return "DONE", arch_fname
 
 def cmd_done_batch(
     targets: list[tuple[Path, str]],
@@ -7028,6 +7216,7 @@ def cmd_add(
                 base_dir = ext_dir
                 pos = pos[1:]
 
+    base_dir.mkdir(parents=True, exist_ok=True)
     _sync_upstream(base_dir)
     if len(pos) == 1:
         tid = next_free_id(base_dir, prefix or DEFAULT_TASK_PREFIX)
@@ -7064,15 +7253,19 @@ def cmd_add(
     if body_lines:
         sec_lines.extend(["", *body_lines])
 
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
     sec_lines = normalize_task_section_markdown(sec_lines)
-    if _reject_invalid_section_markdown(sec_lines, tid=tid, fname="TODO.md", start_lineno=1):
+    if _reject_invalid_section_markdown(sec_lines, tid=tid, fname=act_p.name, start_lineno=1):
         return 1
 
-    _insert_task_section(base_dir / "TODO.md", sec_lines, _default_todo_header(base_dir), prepend=prepend)
+    if not arch_p.exists():
+        arch_p.parent.mkdir(parents=True, exist_ok=True)
+        arch_p.write_text("", encoding="utf-8")
+    _insert_task_section(act_p, sec_lines, _default_todo_header(base_dir), prepend=prepend)
     if quiet:
         sys.stdout.write(f"{tid}\n")
     else:
-        sys.stdout.write(f"{prog}: added {tid} ([{status}]) to TODO.md\n")
+        sys.stdout.write(f"{prog}: added {tid} ([{status}]) to {act_p.name}\n")
     base_title, _ = _strip_heading_note(title)
     return _finalize_mutation(
         base_dir,
@@ -7204,10 +7397,12 @@ def _edit_single_task(
     promote_top: bool = False,
 ) -> int:
     prog = prog_name()
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = act_p.name, arch_p.name
+    for p in (act_p, arch_p):
         if not p.is_file():
             continue
+        fname = p.name
         lines = read_if_exists(p).splitlines()
         in_fence = False
         start_idx: int | None = None
@@ -7230,7 +7425,7 @@ def _edit_single_task(
             end_idx = len(lines)
         _, status, tid, old_full_title = matched_groups
         base_title, old_note = _strip_heading_note(old_full_title)
-        if new_status is not None and (fname == "TODO_ARCHIVE.md" or status in ("DONE", "CANCELED")):
+        if new_status is not None and (fname == arch_fname or status in ("DONE", "CANCELED")):
             note_detail = f" (closing note: {old_note})" if old_note else ""
             sys.stderr.write(
                 f"{prog}: task {tid} is archived as [{status}]{note_detail}; "
@@ -7271,7 +7466,7 @@ def _edit_single_task(
             base_dir,
             f"Update task {tid}: {final_title}",
             commit=commit,
-            promote_id=(tid if promote_top and fname == "TODO.md" else None),
+            promote_id=(tid if promote_top and fname == act_fname else None),
         )
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
@@ -7329,10 +7524,10 @@ def _append_single_task(
     commit: bool,
 ) -> int:
     prog = prog_name()
-    for fname in TASK_FILES:
-        p = base_dir / fname
+    for p in task_file_pair_for_dir(base_dir):
         if not p.is_file():
             continue
+        fname = p.name
         lines = read_if_exists(p).splitlines()
         in_fence = False
         start_idx: int | None = None
@@ -7462,8 +7657,7 @@ def _rewrite_project_tasks_and_deps(
         r_proj = lookup_external_alias(t_res, ws_root, proj_part)
         return rename_map[tid_up] if r_proj == t_res else None
 
-    for fname in TASK_FILES:
-        p = tdir / fname
+    for p in task_file_pair_for_dir(tdir):
         if not p.is_file():
             continue
         raw = read_if_exists(p)
@@ -7585,7 +7779,7 @@ BUNDLE_FLAGS = ("-B", "--bundle", "--plain")
 BUNDLE_CHAIN = ["vitalio/todo-md"]
 BUNDLE_RULE_ID = "vitalio/todo-md:todo"
 CONTEXT_HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z-]*: ")
-TASK_SOURCE_RE = re.compile(r"^# (TODO(?:_ARCHIVE)?\.md):\d+", re.MULTILINE)
+TASK_SOURCE_RE = re.compile(r"^# ([^\n:]+):\d+", re.MULTILINE)
 
 class BundleOptions:
     def __init__(self, enabled: bool | None = None, role: str | None = None,
@@ -7653,8 +7847,9 @@ def _build_matched_task_preamble(
     matched_tasks: list[tuple[Path, dict[str, object]]],
     explicit_dir: str | None = None,
 ) -> tuple[list[str], str, str]:
+    default_act = active_task_filename(base_dir)
     if not matched_tasks:
-        return [f"Workdir: {base_dir.resolve()}"], "", "TODO.md"
+        return [f"Workdir: {base_dir.resolve()}"], "", default_act
     proj_dirs: list[Path] = []
     seen_dirs: set[Path] = set()
     for p_dir, _ in matched_tasks:
@@ -7684,7 +7879,7 @@ def _build_matched_task_preamble(
         st = str(t.get("status", "")).upper()
         if st and st not in statuses:
             statuses.append(st)
-        fn = str(t.get("file", "TODO.md"))
+        fn = str(t.get("file", default_act))
         if fn not in files:
             files.append(fn)
 
@@ -7698,7 +7893,7 @@ def _build_matched_task_preamble(
         base_title, _ = _strip_heading_note(str(matched_tasks[0][1]["title"]))
         headers.append(f"Title: {base_title}")
     headers.append(f"Workdir: {workdir}")
-    src_file = files[0] if len(files) == 1 else "TODO.md"
+    src_file = files[0] if len(files) == 1 else default_act
     return headers, tid_csv, src_file
 
 def emit_context_bundle(
@@ -7740,7 +7935,7 @@ def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, r
     meta = {
         "kind": "prompt",
         "id": tid,
-        "name": f"{src.group(1) if src else 'TODO.md'}:{tid}",
+        "name": f"{src.group(1) if src else active_task_filename(task_dir)}:{tid}",
         "chain": BUNDLE_CHAIN,
     }
     _write_stream(opts, headers, meta, body)
@@ -8084,7 +8279,7 @@ def _parse_quest_log_args(
         elif a.startswith("--status="):
             add_status(a.split("=", 1)[1])
             i += 1
-        elif a in ("-f", "--focused", "--focus"):
+        elif a in ("-F", "--focused", "--focus"):
             o["focused"] = True
             i += 1
         elif a in ("--search", "-s"):
@@ -8190,9 +8385,10 @@ def _collect_filtered_tasks(
         p_res = p_dir.resolve()
         if proj_set is not None and p_res not in proj_set:
             continue
+        p_act_name, p_arch_name = task_filenames_for_dir(p_res)
         all_t = collect_all_tasks(p_res)
-        act_t = _order_active_tasks_for_list([t for t in all_t if t["file"] == "TODO.md"], base_dir=p_res)
-        arch_t = [t for t in all_t if t["file"] == "TODO_ARCHIVE.md"]
+        act_t = _order_active_tasks_for_list([t for t in all_t if t["file"] == p_act_name], base_dir=p_res)
+        arch_t = [t for t in all_t if t["file"] == p_arch_name]
         if archive or only_arch_st:
             pool = arch_t
         elif include_done or has_arch_st:
@@ -8420,7 +8616,7 @@ def _quest_log(
 
     if focused and not has_any_filter:
         raise SystemExit(
-            f"{prog}: -f/--focused requires at least one filter (project, task ID, status, --prefix, --ready, or -s/--search)"
+            f"{prog}: -F/--focused requires at least one filter (project, task ID, status, --prefix, --ready, or -s/--search)"
         )
 
     # 1. Handle --next-id and --next
@@ -8825,6 +9021,8 @@ ALWAYS_VALUE_OPTIONS = frozenset({
     "-C",
     "-p",
     "--project",
+    "-f",
+    "--file",
     "-m",
     "--note",
     "--reason",
@@ -8983,7 +9181,7 @@ def _is_mutating_status_invocation(
     view_query_flags = {
         "-l", "--list", "-t", "--tree", "--overview", "--show",
         "--next-id", "--next", "--last-id", "--last",
-        "-r", "--ready", "-f", "--focused", "--focus",
+        "-r", "--ready", "-F", "--focused", "--focus",
         "-s", "--search", "--archive", "--all", "-B", "--bundle",
         "--prefix", "-n", "--limit", "--numbered", "--include-hold",
     }
@@ -9101,6 +9299,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
     bundle_flags: set[str] = set()
     dir_selector: str | None = None
     project_selector: str | None = None
+    file_selector: str | None = None
 
     i = 0
     while i < len(initial_tokens):
@@ -9133,6 +9332,17 @@ def _dispatch(argv: list[str] | None = None) -> int:
             project_selector = val
             dir_selector = None
             i += 1
+        elif a in ("-f", "--file"):
+            if i + 1 >= len(initial_tokens) or not initial_tokens[i + 1][0].strip():
+                raise SystemExit(f"{prog}: {a} requires a file path argument")
+            file_selector = initial_tokens[i + 1][0]
+            i += 2
+        elif a.startswith("--file="):
+            val = a.split("=", 1)[1]
+            if not val.strip():
+                raise SystemExit(f"{prog}: --file requires a non-empty file path argument")
+            file_selector = val
+            i += 1
         elif a == "--full":
             full = True
             i += 1
@@ -9146,15 +9356,32 @@ def _dispatch(argv: list[str] | None = None) -> int:
             break
 
     rem_tokens: list[tuple[str, bool]] = []
-    for a, is_val in initial_tokens[i:]:
+    j = i
+    while j < len(initial_tokens):
+        a, is_val = initial_tokens[j]
         if not is_val and a == "--full":
             full = True
+            j += 1
         elif not is_val and a in ("--commit", "-c"):
             commit = True
+            j += 1
         elif not is_val and a in BUNDLE_FLAGS:
             bundle_flags.add(a)
+            j += 1
+        elif not is_val and a in ("-f", "--file"):
+            if j + 1 >= len(initial_tokens) or not initial_tokens[j + 1][0].strip():
+                raise SystemExit(f"{prog}: {a} requires a file path argument")
+            file_selector = initial_tokens[j + 1][0]
+            j += 2
+        elif not is_val and a.startswith("--file="):
+            val = a.split("=", 1)[1]
+            if not val.strip():
+                raise SystemExit(f"{prog}: --file requires a non-empty file path argument")
+            file_selector = val
+            j += 1
         else:
             rem_tokens.append((a, is_val))
+            j += 1
 
     bundle = BundleOptions(
         argv=orig_args,
@@ -9162,216 +9389,224 @@ def _dispatch(argv: list[str] | None = None) -> int:
         plain_flag="--plain" in bundle_flags,
     )
 
+    allow_create_dir = file_selector is None and ("--init" in top_flags or "--add" in top_flags)
     if dir_selector is not None:
-        explicit_dir: str | None = str(resolve_target_dir(dir_selector))
+        explicit_dir: str | None = str(resolve_target_dir(dir_selector, allow_missing=allow_create_dir))
     elif project_selector is not None:
         explicit_dir = resolve_project_selector(project_selector)
     else:
         explicit_dir = None
 
-    base_dir = resolve_target_dir(explicit_dir)
+    context_dir = resolve_target_dir(explicit_dir, allow_missing=allow_create_dir)
+    if file_selector is not None:
+        file_pair = resolve_task_file_pair(context_dir, file_selector)
+        base_dir = file_pair[0].parent.resolve()
+    else:
+        file_pair = None
+        base_dir = context_dir
 
-    bundle.role, args = _extract_session_role(prog, [a for a, _ in rem_tokens], classified=rem_tokens)
-    tokens = _classify_cli_tokens(args)
-    flag_tokens = [a for a, is_val in tokens if not is_val]
+    with task_file_override(file_pair, context_dir=context_dir):
+        bundle.role, args = _extract_session_role(prog, [a for a, _ in rem_tokens], classified=rem_tokens)
+        tokens = _classify_cli_tokens(args)
+        flag_tokens = [a for a, is_val in tokens if not is_val]
 
-    if "--init" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--init")
-        return cmd_init(base_dir, argv=rest, commit=commit)
+        if "--init" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--init")
+            return cmd_init(base_dir, argv=rest, commit=commit)
 
-    if "--add" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--add")
-        return cmd_add(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--add" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--add")
+            return cmd_add(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--edit" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--edit")
-        return cmd_edit(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--edit" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--edit")
+            return cmd_edit(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--append" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--append")
-        return cmd_append(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--append" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--append")
+            return cmd_append(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--rename" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--rename")
-        return cmd_rename(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--rename" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--rename")
+            return cmd_rename(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if (
-        "--reopen" in flag_tokens
-        and "--promote" not in flag_tokens
-        and ("--status" not in flag_tokens or flag_tokens.index("--reopen") < flag_tokens.index("--status"))
-    ):
-        rest = _strip_first_flag(tokens, "--reopen")
-        return cmd_reopen(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if (
+            "--reopen" in flag_tokens
+            and "--promote" not in flag_tokens
+            and ("--status" not in flag_tokens or flag_tokens.index("--reopen") < flag_tokens.index("--status"))
+        ):
+            rest = _strip_first_flag(tokens, "--reopen")
+            return cmd_reopen(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--promote" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--promote"})
-        pos, note = _parse_note_arg(rest)
-        reopen = "--reopen" in pos
-        pos = [p for p in pos if p != "--reopen"]
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --promote: {bad_flags[0]}")
-        raw_ids = _expand_task_id_args(pos)
-        if not raw_ids:
-            raise SystemExit(f"{prog}: usage: {prog} --promote <ID>... [-m NOTE] [--reopen]")
-        targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
-        return cmd_transition_batch(
-            targets,
-            new_status="NEXT",
-            dest_file="TODO.md",
-            note=note,
-            promote_top=True,
-            reopen=reopen,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
-
-    if "--done" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--done"})
-        pos, note = _parse_note_arg(rest)
-        force_archive = "--archive" in pos
-        pos = [p for p in pos if p != "--archive"]
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --done: {bad_flags[0]}")
-        raw_tokens = _expand_task_id_args(pos)
-        if not raw_tokens:
-            raise SystemExit(f"{prog}: usage: {prog} --done <ID|REVIEW>... [-m NOTE] [--archive]")
-
-        proj_dirs_for_review: list[Path] = []
-        explicit_refs: list[str] = []
-        wants_review_batch = False
-        for tok in raw_tokens:
-            if tok.upper() == "REVIEW":
-                wants_review_batch = True
-            elif tok.upper().endswith(":REVIEW"):
-                wants_review_batch = True
-                p_name = tok.rsplit(":", 1)[0]
-                proj_dirs_for_review.append(resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir))
-            else:
-                p_cand = _resolve_positional_project(prog, base_dir, tok, explicit_dir=explicit_dir)
-                if p_cand is not None:
-                    proj_dirs_for_review.append(p_cand)
-                else:
-                    explicit_refs.append(tok)
-
-        if proj_dirs_for_review:
-            scan_dirs = proj_dirs_for_review
-        elif is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
-            ws_root_rev = resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
-            scan_dirs = [p_dir for _, p_dir in resolve_workspace_chain_projects(base_dir, ws_root_rev)] or [base_dir]
-        else:
-            scan_dirs = [base_dir]
-
-        targets: list[tuple[Path, str]] = []
-        if wants_review_batch and not explicit_refs:
-            for s_dir in scan_dirs:
-                todo_p = s_dir / "TODO.md"
-                if todo_p.is_file():
-                    for t in parse_tasks_in_text(read_if_exists(todo_p), "TODO.md"):
-                        if str(t["status"]).upper() == "REVIEW":
-                            targets.append((s_dir, str(t["id"]).upper()))
-            if not targets:
-                target_d = scan_dirs[0] if len(scan_dirs) == 1 else base_dir
-                sys.stderr.write(f"{prog}: no REVIEW tasks found in TODO.md under {target_d}\n")
-                return 1
-            return cmd_done_batch(
+        if "--promote" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--promote"})
+            pos, note = _parse_note_arg(rest)
+            reopen = "--reopen" in pos
+            pos = [p for p in pos if p != "--reopen"]
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --promote: {bad_flags[0]}")
+            raw_ids = _expand_task_id_args(pos)
+            if not raw_ids:
+                raise SystemExit(f"{prog}: usage: {prog} --promote <ID>... [-m NOTE] [--reopen]")
+            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            return cmd_transition_batch(
                 targets,
+                new_status="NEXT",
+                dest_file="TODO.md",
                 note=note,
-                force_archive=True,
+                promote_top=True,
+                reopen=reopen,
                 commit=commit,
                 base_dir=base_dir,
                 explicit_dir=explicit_dir,
             )
 
-        target_base = proj_dirs_for_review[0] if len(proj_dirs_for_review) == 1 else base_dir
-        for ref in explicit_refs:
-            targets.append(resolve_project_task_ref(target_base, ref, explicit_dir=explicit_dir))
-        if wants_review_batch:
-            for s_dir in scan_dirs:
-                todo_p = s_dir / "TODO.md"
-                if todo_p.is_file():
-                    for t in parse_tasks_in_text(read_if_exists(todo_p), "TODO.md"):
-                        if str(t["status"]).upper() == "REVIEW":
-                            targets.append((s_dir, str(t["id"]).upper()))
-        return cmd_done_batch(
-            targets,
-            note=note,
-            force_archive=force_archive,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
+        if "--done" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--done"})
+            pos, note = _parse_note_arg(rest)
+            force_archive = "--archive" in pos
+            pos = [p for p in pos if p != "--archive"]
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --done: {bad_flags[0]}")
+            raw_tokens = _expand_task_id_args(pos)
+            if not raw_tokens:
+                raise SystemExit(f"{prog}: usage: {prog} --done <ID|REVIEW>... [-m NOTE] [--archive]")
 
-    if "--cancel" in flag_tokens or "--canceled" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--cancel", "--canceled"})
-        pos, note = _parse_note_arg(rest)
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --cancel: {bad_flags[0]}")
-        raw_ids = _expand_task_id_args(pos)
-        if not raw_ids:
-            raise SystemExit(f"{prog}: usage: {prog} --cancel <ID>... [-m REASON]")
-        targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
-        return cmd_transition_batch(
-            targets,
-            new_status="CANCELED",
-            dest_file="TODO_ARCHIVE.md",
-            note=note,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
+            proj_dirs_for_review: list[Path] = []
+            explicit_refs: list[str] = []
+            wants_review_batch = False
+            for tok in raw_tokens:
+                if tok.upper() == "REVIEW":
+                    wants_review_batch = True
+                elif tok.upper().endswith(":REVIEW"):
+                    wants_review_batch = True
+                    p_name = tok.rsplit(":", 1)[0]
+                    proj_dirs_for_review.append(resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir))
+                else:
+                    p_cand = _resolve_positional_project(prog, base_dir, tok, explicit_dir=explicit_dir)
+                    if p_cand is not None:
+                        proj_dirs_for_review.append(p_cand)
+                    else:
+                        explicit_refs.append(tok)
 
-    if "--projects" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--projects"})
-        if rest:
-            raise SystemExit(f"{prog}: usage: {prog} --projects")
-        return cmd_projects(base_dir, explicit_dir=explicit_dir)
+            if proj_dirs_for_review:
+                scan_dirs = proj_dirs_for_review
+            elif is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
+                ws_root_rev = resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
+                scan_dirs = [p_dir for _, p_dir in resolve_workspace_chain_projects(base_dir, ws_root_rev)] or [base_dir]
+            else:
+                scan_dirs = [base_dir]
 
-    if "--ids" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--ids"})
-        if rest:
-            raise SystemExit(f"{prog}: usage: {prog} --ids")
-        return cmd_ids(base_dir)
+            targets: list[tuple[Path, str]] = []
+            if wants_review_batch and not explicit_refs:
+                for s_dir in scan_dirs:
+                    todo_p = active_task_path(s_dir)
+                    if todo_p.is_file():
+                        for t in parse_tasks_in_text(read_if_exists(todo_p), todo_p.name):
+                            if str(t["status"]).upper() == "REVIEW":
+                                targets.append((s_dir, str(t["id"]).upper()))
+                if not targets:
+                    target_d = scan_dirs[0] if len(scan_dirs) == 1 else base_dir
+                    sys.stderr.write(f"{prog}: no REVIEW tasks found in {active_task_filename(target_d)} under {target_d}\n")
+                    return 1
+                return cmd_done_batch(
+                    targets,
+                    note=note,
+                    force_archive=True,
+                    commit=commit,
+                    base_dir=base_dir,
+                    explicit_dir=explicit_dir,
+                )
 
-    if "--check" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--check"})
-        if rest:
-            raise SystemExit(f"{prog}: usage: {prog} --check")
-        if has_todo_projects_config(base_dir, explicit_dir=explicit_dir):
-            return cmd_workspace_check(base_dir, explicit_dir=explicit_dir)
-        return cmd_check(base_dir, explicit_dir=explicit_dir)
+            target_base = proj_dirs_for_review[0] if len(proj_dirs_for_review) == 1 else base_dir
+            for ref in explicit_refs:
+                targets.append(resolve_project_task_ref(target_base, ref, explicit_dir=explicit_dir))
+            if wants_review_batch:
+                for s_dir in scan_dirs:
+                    todo_p = active_task_path(s_dir)
+                    if todo_p.is_file():
+                        for t in parse_tasks_in_text(read_if_exists(todo_p), todo_p.name):
+                            if str(t["status"]).upper() == "REVIEW":
+                                targets.append((s_dir, str(t["id"]).upper()))
+            return cmd_done_batch(
+                targets,
+                note=note,
+                force_archive=force_archive,
+                commit=commit,
+                base_dir=base_dir,
+                explicit_dir=explicit_dir,
+            )
 
-    if _is_mutating_status_invocation(args, classified=tokens, bundle_enabled=bundle.enabled):
-        rest = _strip_all_flags(tokens, {"--status"})
-        pos, note = _parse_note_arg(rest)
-        reopen = "--reopen" in pos
-        pos = [p for p in pos if p != "--reopen"]
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --status: {bad_flags[0]}")
-        if len(pos) < 2:
-            raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
-        raw_ids = _expand_task_id_args(pos[:-1])
-        if not raw_ids:
-            raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
-        targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
-        st_up = pos[-1].upper()
-        return cmd_transition_batch(
-            targets,
-            new_status=st_up,
-            dest_file=None,
-            note=note,
-            promote_top=(st_up in ("WIP", "NEXT")),
-            reopen=reopen,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
+        if "--cancel" in flag_tokens or "--canceled" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--cancel", "--canceled"})
+            pos, note = _parse_note_arg(rest)
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --cancel: {bad_flags[0]}")
+            raw_ids = _expand_task_id_args(pos)
+            if not raw_ids:
+                raise SystemExit(f"{prog}: usage: {prog} --cancel <ID>... [-m REASON]")
+            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            return cmd_transition_batch(
+                targets,
+                new_status="CANCELED",
+                dest_file="TODO_ARCHIVE.md",
+                note=note,
+                commit=commit,
+                base_dir=base_dir,
+                explicit_dir=explicit_dir,
+            )
 
-    return _quest_log(prog, base_dir, explicit_dir, full, args, bundle=bundle)
+        if "--projects" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--projects"})
+            if rest:
+                raise SystemExit(f"{prog}: usage: {prog} --projects")
+            return cmd_projects(base_dir, explicit_dir=explicit_dir)
+
+        if "--ids" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--ids"})
+            if rest:
+                raise SystemExit(f"{prog}: usage: {prog} --ids")
+            return cmd_ids(base_dir)
+
+        if "--check" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--check"})
+            if rest:
+                raise SystemExit(f"{prog}: usage: {prog} --check")
+            if is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
+                return cmd_workspace_check(base_dir, explicit_dir=explicit_dir)
+            return cmd_check(base_dir, explicit_dir=explicit_dir)
+
+        if _is_mutating_status_invocation(args, classified=tokens, bundle_enabled=bundle.enabled):
+            rest = _strip_all_flags(tokens, {"--status"})
+            pos, note = _parse_note_arg(rest)
+            reopen = "--reopen" in pos
+            pos = [p for p in pos if p != "--reopen"]
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --status: {bad_flags[0]}")
+            if len(pos) < 2:
+                raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
+            raw_ids = _expand_task_id_args(pos[:-1])
+            if not raw_ids:
+                raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
+            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            st_up = pos[-1].upper()
+            return cmd_transition_batch(
+                targets,
+                new_status=st_up,
+                dest_file=None,
+                note=note,
+                promote_top=(st_up in ("WIP", "NEXT")),
+                reopen=reopen,
+                commit=commit,
+                base_dir=base_dir,
+                explicit_dir=explicit_dir,
+            )
+
+        return _quest_log(prog, base_dir, explicit_dir, full, args, bundle=bundle)
 
 
 def main(argv: list[str] | None = None) -> int:

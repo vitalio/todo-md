@@ -307,7 +307,7 @@ def _parse_quest_log_args(
         elif a.startswith("--status="):
             add_status(a.split("=", 1)[1])
             i += 1
-        elif a in ("-f", "--focused", "--focus"):
+        elif a in ("-F", "--focused", "--focus"):
             o["focused"] = True
             i += 1
         elif a in ("--search", "-s"):
@@ -413,9 +413,10 @@ def _collect_filtered_tasks(
         p_res = p_dir.resolve()
         if proj_set is not None and p_res not in proj_set:
             continue
+        p_act_name, p_arch_name = task_filenames_for_dir(p_res)
         all_t = collect_all_tasks(p_res)
-        act_t = _order_active_tasks_for_list([t for t in all_t if t["file"] == "TODO.md"], base_dir=p_res)
-        arch_t = [t for t in all_t if t["file"] == "TODO_ARCHIVE.md"]
+        act_t = _order_active_tasks_for_list([t for t in all_t if t["file"] == p_act_name], base_dir=p_res)
+        arch_t = [t for t in all_t if t["file"] == p_arch_name]
         if archive or only_arch_st:
             pool = arch_t
         elif include_done or has_arch_st:
@@ -643,7 +644,7 @@ def _quest_log(
 
     if focused and not has_any_filter:
         raise SystemExit(
-            f"{prog}: -f/--focused requires at least one filter (project, task ID, status, --prefix, --ready, or -s/--search)"
+            f"{prog}: -F/--focused requires at least one filter (project, task ID, status, --prefix, --ready, or -s/--search)"
         )
 
     # 1. Handle --next-id and --next
@@ -1048,6 +1049,8 @@ ALWAYS_VALUE_OPTIONS = frozenset({
     "-C",
     "-p",
     "--project",
+    "-f",
+    "--file",
     "-m",
     "--note",
     "--reason",
@@ -1206,7 +1209,7 @@ def _is_mutating_status_invocation(
     view_query_flags = {
         "-l", "--list", "-t", "--tree", "--overview", "--show",
         "--next-id", "--next", "--last-id", "--last",
-        "-r", "--ready", "-f", "--focused", "--focus",
+        "-r", "--ready", "-F", "--focused", "--focus",
         "-s", "--search", "--archive", "--all", "-B", "--bundle",
         "--prefix", "-n", "--limit", "--numbered", "--include-hold",
     }
@@ -1324,6 +1327,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
     bundle_flags: set[str] = set()
     dir_selector: str | None = None
     project_selector: str | None = None
+    file_selector: str | None = None
 
     i = 0
     while i < len(initial_tokens):
@@ -1356,6 +1360,17 @@ def _dispatch(argv: list[str] | None = None) -> int:
             project_selector = val
             dir_selector = None
             i += 1
+        elif a in ("-f", "--file"):
+            if i + 1 >= len(initial_tokens) or not initial_tokens[i + 1][0].strip():
+                raise SystemExit(f"{prog}: {a} requires a file path argument")
+            file_selector = initial_tokens[i + 1][0]
+            i += 2
+        elif a.startswith("--file="):
+            val = a.split("=", 1)[1]
+            if not val.strip():
+                raise SystemExit(f"{prog}: --file requires a non-empty file path argument")
+            file_selector = val
+            i += 1
         elif a == "--full":
             full = True
             i += 1
@@ -1369,15 +1384,32 @@ def _dispatch(argv: list[str] | None = None) -> int:
             break
 
     rem_tokens: list[tuple[str, bool]] = []
-    for a, is_val in initial_tokens[i:]:
+    j = i
+    while j < len(initial_tokens):
+        a, is_val = initial_tokens[j]
         if not is_val and a == "--full":
             full = True
+            j += 1
         elif not is_val and a in ("--commit", "-c"):
             commit = True
+            j += 1
         elif not is_val and a in BUNDLE_FLAGS:
             bundle_flags.add(a)
+            j += 1
+        elif not is_val and a in ("-f", "--file"):
+            if j + 1 >= len(initial_tokens) or not initial_tokens[j + 1][0].strip():
+                raise SystemExit(f"{prog}: {a} requires a file path argument")
+            file_selector = initial_tokens[j + 1][0]
+            j += 2
+        elif not is_val and a.startswith("--file="):
+            val = a.split("=", 1)[1]
+            if not val.strip():
+                raise SystemExit(f"{prog}: --file requires a non-empty file path argument")
+            file_selector = val
+            j += 1
         else:
             rem_tokens.append((a, is_val))
+            j += 1
 
     bundle = BundleOptions(
         argv=orig_args,
@@ -1385,216 +1417,224 @@ def _dispatch(argv: list[str] | None = None) -> int:
         plain_flag="--plain" in bundle_flags,
     )
 
+    allow_create_dir = file_selector is None and ("--init" in top_flags or "--add" in top_flags)
     if dir_selector is not None:
-        explicit_dir: str | None = str(resolve_target_dir(dir_selector))
+        explicit_dir: str | None = str(resolve_target_dir(dir_selector, allow_missing=allow_create_dir))
     elif project_selector is not None:
         explicit_dir = resolve_project_selector(project_selector)
     else:
         explicit_dir = None
 
-    base_dir = resolve_target_dir(explicit_dir)
+    context_dir = resolve_target_dir(explicit_dir, allow_missing=allow_create_dir)
+    if file_selector is not None:
+        file_pair = resolve_task_file_pair(context_dir, file_selector)
+        base_dir = file_pair[0].parent.resolve()
+    else:
+        file_pair = None
+        base_dir = context_dir
 
-    bundle.role, args = _extract_session_role(prog, [a for a, _ in rem_tokens], classified=rem_tokens)
-    tokens = _classify_cli_tokens(args)
-    flag_tokens = [a for a, is_val in tokens if not is_val]
+    with task_file_override(file_pair, context_dir=context_dir):
+        bundle.role, args = _extract_session_role(prog, [a for a, _ in rem_tokens], classified=rem_tokens)
+        tokens = _classify_cli_tokens(args)
+        flag_tokens = [a for a, is_val in tokens if not is_val]
 
-    if "--init" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--init")
-        return cmd_init(base_dir, argv=rest, commit=commit)
+        if "--init" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--init")
+            return cmd_init(base_dir, argv=rest, commit=commit)
 
-    if "--add" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--add")
-        return cmd_add(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--add" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--add")
+            return cmd_add(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--edit" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--edit")
-        return cmd_edit(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--edit" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--edit")
+            return cmd_edit(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--append" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--append")
-        return cmd_append(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--append" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--append")
+            return cmd_append(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--rename" in flag_tokens:
-        rest = _strip_first_flag(tokens, "--rename")
-        return cmd_rename(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if "--rename" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--rename")
+            return cmd_rename(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if (
-        "--reopen" in flag_tokens
-        and "--promote" not in flag_tokens
-        and ("--status" not in flag_tokens or flag_tokens.index("--reopen") < flag_tokens.index("--status"))
-    ):
-        rest = _strip_first_flag(tokens, "--reopen")
-        return cmd_reopen(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
+        if (
+            "--reopen" in flag_tokens
+            and "--promote" not in flag_tokens
+            and ("--status" not in flag_tokens or flag_tokens.index("--reopen") < flag_tokens.index("--status"))
+        ):
+            rest = _strip_first_flag(tokens, "--reopen")
+            return cmd_reopen(base_dir, rest, commit=commit, explicit_dir=explicit_dir)
 
-    if "--promote" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--promote"})
-        pos, note = _parse_note_arg(rest)
-        reopen = "--reopen" in pos
-        pos = [p for p in pos if p != "--reopen"]
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --promote: {bad_flags[0]}")
-        raw_ids = _expand_task_id_args(pos)
-        if not raw_ids:
-            raise SystemExit(f"{prog}: usage: {prog} --promote <ID>... [-m NOTE] [--reopen]")
-        targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
-        return cmd_transition_batch(
-            targets,
-            new_status="NEXT",
-            dest_file="TODO.md",
-            note=note,
-            promote_top=True,
-            reopen=reopen,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
-
-    if "--done" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--done"})
-        pos, note = _parse_note_arg(rest)
-        force_archive = "--archive" in pos
-        pos = [p for p in pos if p != "--archive"]
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --done: {bad_flags[0]}")
-        raw_tokens = _expand_task_id_args(pos)
-        if not raw_tokens:
-            raise SystemExit(f"{prog}: usage: {prog} --done <ID|REVIEW>... [-m NOTE] [--archive]")
-
-        proj_dirs_for_review: list[Path] = []
-        explicit_refs: list[str] = []
-        wants_review_batch = False
-        for tok in raw_tokens:
-            if tok.upper() == "REVIEW":
-                wants_review_batch = True
-            elif tok.upper().endswith(":REVIEW"):
-                wants_review_batch = True
-                p_name = tok.rsplit(":", 1)[0]
-                proj_dirs_for_review.append(resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir))
-            else:
-                p_cand = _resolve_positional_project(prog, base_dir, tok, explicit_dir=explicit_dir)
-                if p_cand is not None:
-                    proj_dirs_for_review.append(p_cand)
-                else:
-                    explicit_refs.append(tok)
-
-        if proj_dirs_for_review:
-            scan_dirs = proj_dirs_for_review
-        elif is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
-            ws_root_rev = resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
-            scan_dirs = [p_dir for _, p_dir in resolve_workspace_chain_projects(base_dir, ws_root_rev)] or [base_dir]
-        else:
-            scan_dirs = [base_dir]
-
-        targets: list[tuple[Path, str]] = []
-        if wants_review_batch and not explicit_refs:
-            for s_dir in scan_dirs:
-                todo_p = s_dir / "TODO.md"
-                if todo_p.is_file():
-                    for t in parse_tasks_in_text(read_if_exists(todo_p), "TODO.md"):
-                        if str(t["status"]).upper() == "REVIEW":
-                            targets.append((s_dir, str(t["id"]).upper()))
-            if not targets:
-                target_d = scan_dirs[0] if len(scan_dirs) == 1 else base_dir
-                sys.stderr.write(f"{prog}: no REVIEW tasks found in TODO.md under {target_d}\n")
-                return 1
-            return cmd_done_batch(
+        if "--promote" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--promote"})
+            pos, note = _parse_note_arg(rest)
+            reopen = "--reopen" in pos
+            pos = [p for p in pos if p != "--reopen"]
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --promote: {bad_flags[0]}")
+            raw_ids = _expand_task_id_args(pos)
+            if not raw_ids:
+                raise SystemExit(f"{prog}: usage: {prog} --promote <ID>... [-m NOTE] [--reopen]")
+            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            return cmd_transition_batch(
                 targets,
+                new_status="NEXT",
+                dest_file="TODO.md",
                 note=note,
-                force_archive=True,
+                promote_top=True,
+                reopen=reopen,
                 commit=commit,
                 base_dir=base_dir,
                 explicit_dir=explicit_dir,
             )
 
-        target_base = proj_dirs_for_review[0] if len(proj_dirs_for_review) == 1 else base_dir
-        for ref in explicit_refs:
-            targets.append(resolve_project_task_ref(target_base, ref, explicit_dir=explicit_dir))
-        if wants_review_batch:
-            for s_dir in scan_dirs:
-                todo_p = s_dir / "TODO.md"
-                if todo_p.is_file():
-                    for t in parse_tasks_in_text(read_if_exists(todo_p), "TODO.md"):
-                        if str(t["status"]).upper() == "REVIEW":
-                            targets.append((s_dir, str(t["id"]).upper()))
-        return cmd_done_batch(
-            targets,
-            note=note,
-            force_archive=force_archive,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
+        if "--done" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--done"})
+            pos, note = _parse_note_arg(rest)
+            force_archive = "--archive" in pos
+            pos = [p for p in pos if p != "--archive"]
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --done: {bad_flags[0]}")
+            raw_tokens = _expand_task_id_args(pos)
+            if not raw_tokens:
+                raise SystemExit(f"{prog}: usage: {prog} --done <ID|REVIEW>... [-m NOTE] [--archive]")
 
-    if "--cancel" in flag_tokens or "--canceled" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--cancel", "--canceled"})
-        pos, note = _parse_note_arg(rest)
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --cancel: {bad_flags[0]}")
-        raw_ids = _expand_task_id_args(pos)
-        if not raw_ids:
-            raise SystemExit(f"{prog}: usage: {prog} --cancel <ID>... [-m REASON]")
-        targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
-        return cmd_transition_batch(
-            targets,
-            new_status="CANCELED",
-            dest_file="TODO_ARCHIVE.md",
-            note=note,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
+            proj_dirs_for_review: list[Path] = []
+            explicit_refs: list[str] = []
+            wants_review_batch = False
+            for tok in raw_tokens:
+                if tok.upper() == "REVIEW":
+                    wants_review_batch = True
+                elif tok.upper().endswith(":REVIEW"):
+                    wants_review_batch = True
+                    p_name = tok.rsplit(":", 1)[0]
+                    proj_dirs_for_review.append(resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir))
+                else:
+                    p_cand = _resolve_positional_project(prog, base_dir, tok, explicit_dir=explicit_dir)
+                    if p_cand is not None:
+                        proj_dirs_for_review.append(p_cand)
+                    else:
+                        explicit_refs.append(tok)
 
-    if "--projects" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--projects"})
-        if rest:
-            raise SystemExit(f"{prog}: usage: {prog} --projects")
-        return cmd_projects(base_dir, explicit_dir=explicit_dir)
+            if proj_dirs_for_review:
+                scan_dirs = proj_dirs_for_review
+            elif is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
+                ws_root_rev = resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
+                scan_dirs = [p_dir for _, p_dir in resolve_workspace_chain_projects(base_dir, ws_root_rev)] or [base_dir]
+            else:
+                scan_dirs = [base_dir]
 
-    if "--ids" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--ids"})
-        if rest:
-            raise SystemExit(f"{prog}: usage: {prog} --ids")
-        return cmd_ids(base_dir)
+            targets: list[tuple[Path, str]] = []
+            if wants_review_batch and not explicit_refs:
+                for s_dir in scan_dirs:
+                    todo_p = active_task_path(s_dir)
+                    if todo_p.is_file():
+                        for t in parse_tasks_in_text(read_if_exists(todo_p), todo_p.name):
+                            if str(t["status"]).upper() == "REVIEW":
+                                targets.append((s_dir, str(t["id"]).upper()))
+                if not targets:
+                    target_d = scan_dirs[0] if len(scan_dirs) == 1 else base_dir
+                    sys.stderr.write(f"{prog}: no REVIEW tasks found in {active_task_filename(target_d)} under {target_d}\n")
+                    return 1
+                return cmd_done_batch(
+                    targets,
+                    note=note,
+                    force_archive=True,
+                    commit=commit,
+                    base_dir=base_dir,
+                    explicit_dir=explicit_dir,
+                )
 
-    if "--check" in flag_tokens:
-        rest = _strip_all_flags(tokens, {"--check"})
-        if rest:
-            raise SystemExit(f"{prog}: usage: {prog} --check")
-        if has_todo_projects_config(base_dir, explicit_dir=explicit_dir):
-            return cmd_workspace_check(base_dir, explicit_dir=explicit_dir)
-        return cmd_check(base_dir, explicit_dir=explicit_dir)
+            target_base = proj_dirs_for_review[0] if len(proj_dirs_for_review) == 1 else base_dir
+            for ref in explicit_refs:
+                targets.append(resolve_project_task_ref(target_base, ref, explicit_dir=explicit_dir))
+            if wants_review_batch:
+                for s_dir in scan_dirs:
+                    todo_p = active_task_path(s_dir)
+                    if todo_p.is_file():
+                        for t in parse_tasks_in_text(read_if_exists(todo_p), todo_p.name):
+                            if str(t["status"]).upper() == "REVIEW":
+                                targets.append((s_dir, str(t["id"]).upper()))
+            return cmd_done_batch(
+                targets,
+                note=note,
+                force_archive=force_archive,
+                commit=commit,
+                base_dir=base_dir,
+                explicit_dir=explicit_dir,
+            )
 
-    if _is_mutating_status_invocation(args, classified=tokens, bundle_enabled=bundle.enabled):
-        rest = _strip_all_flags(tokens, {"--status"})
-        pos, note = _parse_note_arg(rest)
-        reopen = "--reopen" in pos
-        pos = [p for p in pos if p != "--reopen"]
-        bad_flags = [p for p in pos if p.startswith("-")]
-        if bad_flags:
-            raise SystemExit(f"{prog}: unknown option for --status: {bad_flags[0]}")
-        if len(pos) < 2:
-            raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
-        raw_ids = _expand_task_id_args(pos[:-1])
-        if not raw_ids:
-            raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
-        targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
-        st_up = pos[-1].upper()
-        return cmd_transition_batch(
-            targets,
-            new_status=st_up,
-            dest_file=None,
-            note=note,
-            promote_top=(st_up in ("WIP", "NEXT")),
-            reopen=reopen,
-            commit=commit,
-            base_dir=base_dir,
-            explicit_dir=explicit_dir,
-        )
+        if "--cancel" in flag_tokens or "--canceled" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--cancel", "--canceled"})
+            pos, note = _parse_note_arg(rest)
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --cancel: {bad_flags[0]}")
+            raw_ids = _expand_task_id_args(pos)
+            if not raw_ids:
+                raise SystemExit(f"{prog}: usage: {prog} --cancel <ID>... [-m REASON]")
+            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            return cmd_transition_batch(
+                targets,
+                new_status="CANCELED",
+                dest_file="TODO_ARCHIVE.md",
+                note=note,
+                commit=commit,
+                base_dir=base_dir,
+                explicit_dir=explicit_dir,
+            )
 
-    return _quest_log(prog, base_dir, explicit_dir, full, args, bundle=bundle)
+        if "--projects" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--projects"})
+            if rest:
+                raise SystemExit(f"{prog}: usage: {prog} --projects")
+            return cmd_projects(base_dir, explicit_dir=explicit_dir)
+
+        if "--ids" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--ids"})
+            if rest:
+                raise SystemExit(f"{prog}: usage: {prog} --ids")
+            return cmd_ids(base_dir)
+
+        if "--check" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--check"})
+            if rest:
+                raise SystemExit(f"{prog}: usage: {prog} --check")
+            if is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
+                return cmd_workspace_check(base_dir, explicit_dir=explicit_dir)
+            return cmd_check(base_dir, explicit_dir=explicit_dir)
+
+        if _is_mutating_status_invocation(args, classified=tokens, bundle_enabled=bundle.enabled):
+            rest = _strip_all_flags(tokens, {"--status"})
+            pos, note = _parse_note_arg(rest)
+            reopen = "--reopen" in pos
+            pos = [p for p in pos if p != "--reopen"]
+            bad_flags = [p for p in pos if p.startswith("-")]
+            if bad_flags:
+                raise SystemExit(f"{prog}: unknown option for --status: {bad_flags[0]}")
+            if len(pos) < 2:
+                raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
+            raw_ids = _expand_task_id_args(pos[:-1])
+            if not raw_ids:
+                raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
+            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            st_up = pos[-1].upper()
+            return cmd_transition_batch(
+                targets,
+                new_status=st_up,
+                dest_file=None,
+                note=note,
+                promote_top=(st_up in ("WIP", "NEXT")),
+                reopen=reopen,
+                commit=commit,
+                base_dir=base_dir,
+                explicit_dir=explicit_dir,
+            )
+
+        return _quest_log(prog, base_dir, explicit_dir, full, args, bundle=bundle)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -430,7 +430,7 @@ class TestParser(TodoMdTestCase):
 
         # 5. Wrapped columns in queue (alias for a focused chain, COLUMNS=66 -> avail_first = 66 - 44 = 22 >= 20)
         r_q = self._run(
-            [str(SCRIPT), "F2", "-f", "--all"],
+            [str(SCRIPT), "F2", "-F", "--all"],
             cwd=str(proj_a),
             env={**os.environ, "COLUMNS": "66"},
             check=True,
@@ -579,7 +579,7 @@ class TestParser(TodoMdTestCase):
                 self.assertFalse(ln.startswith("\033[2"), msg=ln)
 
         # 2. `todo run_block -f` renders run_block tasks in normal styling and other projects dimmed in gray ([2;3m)
-        r_proj_f = self._run([str(SCRIPT), "run-block", "-f"], cwd=str(todo_flow), env=color_env, check=True)
+        r_proj_f = self._run([str(SCRIPT), "run-block", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         for ln in r_proj_f.stdout.splitlines():
             if "RB finale task" in ln and "Chain " not in ln:
                 self.assertFalse(ln.startswith("\033[2"), msg=ln)
@@ -587,7 +587,7 @@ class TestParser(TodoMdTestCase):
                 self.assertTrue(ln.startswith("\033[2;3m"), msg=ln)
 
         # 3. `todo run-block:F1 -f` shows run-block:F1 in white and all other tasks in gray, plus Next actionable
-        r_task_f = self._run([str(SCRIPT), "run-block:F1", "-f"], cwd=str(todo_flow), env=color_env, check=True)
+        r_task_f = self._run([str(SCRIPT), "run-block:F1", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         self.assertIn("Next actionable: run-block:F1", mod._strip_ansi(r_task_f.stdout))
         for ln in r_task_f.stdout.splitlines():
             if "RB finale task" in ln and "Chain " not in ln:
@@ -796,6 +796,60 @@ class TestParser(TodoMdTestCase):
         clean_lines = list(norm_lines)
         clean_lines[9] = clean_lines[9].replace("and  `code.  keep`", "and `code.  keep`")
         self.assertEqual(mod.validate_task_section_markdown(clean_lines, tid="F1"), [])
+
+
+    def test_archive_optional_reads_and_check_in_default_and_file_mode(self):
+        # 1. Default directory mode with only TODO.md and no TODO_ARCHIVE.md on disk
+        no_arch_dir = self.tmp / "no_arch_repo"
+        no_arch_dir.mkdir()
+        todo_p = no_arch_dir / "TODO.md"
+        arch_p = no_arch_dir / "TODO_ARCHIVE.md"
+        todo_p.write_text(
+            "# 🎯 [NEXT] F1: Active without archive\n\n- First line.\n\n"
+            "# ⚪ [NEW] F2: Dependent task\n- Depends on: F1\n\n- Second line.\n",
+            encoding="utf-8",
+        )
+        self.assertFalse(arch_p.exists())
+
+        for ro_args in (
+            [],
+            ["-t"],
+            ["-r"],
+            ["-l"],
+            ["--overview"],
+            ["--full"],
+            ["F1"],
+            ["F2", "-F"],
+            ["--next-id"],
+            ["--last-id"],
+            ["--ids"],
+            ["--projects"],
+            ["--check"],
+            ["-B", "F1"],
+        ):
+            with self.subTest(ro_args=ro_args):
+                proc = self._run([str(SCRIPT), *ro_args], cwd=str(no_arch_dir), check=True)
+                self.assertFalse(arch_p.exists(), msg=f"read-only {ro_args!r} must not create TODO_ARCHIVE.md")
+                self.assertTrue(proc.stdout.strip())
+
+        # 2. Standalone -f <stem>.md without <stem>_ARCHIVE.md on disk
+        custom_md = self.tmp / "ad_hoc_plan.md"
+        custom_arch = self.tmp / "ad_hoc_plan_ARCHIVE.md"
+        custom_md.write_text(
+            "# 🎯 [NEXT] D1: Standalone design item\n\n- Details.\n",
+            encoding="utf-8",
+        )
+        for ro_args in (
+            ["-f", str(custom_md)],
+            ["-f", str(custom_md), "-l"],
+            ["-f", str(custom_md), "--overview"],
+            ["-f", str(custom_md), "D1"],
+            ["-f", str(custom_md), "--check"],
+        ):
+            with self.subTest(custom_ro_args=ro_args):
+                proc = self._run([str(SCRIPT), *ro_args], check=True)
+                self.assertFalse(custom_arch.exists())
+                self.assertIn("OK" if "--check" in ro_args else "D1", proc.stdout)
 
 
 if __name__ == "__main__":
