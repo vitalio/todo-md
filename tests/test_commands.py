@@ -1261,6 +1261,22 @@ class TestCommands(TodoMdTestCase):
         self.assertTrue((auto_dir / "TODO.md").is_file())
         self.assertTrue((auto_dir / "TODO_ARCHIVE.md").is_file())
 
+        missing_c_init = self.tmp / "missing_c_init_dir"
+        self._run(
+            [str(SCRIPT), "-C", str(missing_c_init), "-f", "plan.md", "--init", "Initial custom plan"],
+            check=True,
+        )
+        self.assertTrue((missing_c_init / "plan.md").is_file())
+        self.assertTrue((missing_c_init / "plan_ARCHIVE.md").is_file())
+
+        missing_c_add = self.tmp / "missing_c_add_dir"
+        self._run(
+            [str(SCRIPT), "-C", str(missing_c_add), "-f", "nested/shortlist.md", "--add", "F", "Task in missing -C dir", "--next"],
+            check=True,
+        )
+        self.assertTrue((missing_c_add / "nested" / "shortlist.md").is_file())
+        self.assertTrue((missing_c_add / "nested" / "shortlist_ARCHIVE.md").is_file())
+
         custom_file = self.tmp / "custom_nested" / "sub" / "shortlist.md"
         custom_arch = self.tmp / "custom_nested" / "sub" / "shortlist_ARCHIVE.md"
         self._run([str(SCRIPT), "-f", str(custom_file), "--add", "F", "Shortlist task 1", "--next"], check=True)

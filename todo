@@ -22,7 +22,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-VERSION = "0.57.0"
+VERSION = "0.57.1"
 REPO_MARKER = "todo-md-repo: vitalio/todo-md"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/todo-md/main/todo"
 FENCE = chr(96) * 3
@@ -404,7 +404,7 @@ def resolve_task_file_pair(
     p_cand = Path(raw).expanduser()
     if not p_cand.is_absolute():
         cwd_res = Path.cwd().resolve()
-        if (b_dir / p_cand).exists():
+        if not b_dir.exists() or (b_dir / p_cand).exists():
             p_res = (b_dir / p_cand).resolve()
         elif (cwd_res / p_cand).exists():
             p_res = (cwd_res / p_cand).resolve()
@@ -451,19 +451,50 @@ def is_standalone_file_mode() -> bool:
     return _ACTIVE_FILE_PAIR is not None
 
 
+def _project_dir_path(directory: Path) -> Path:
+    d_res = directory.resolve()
+    if d_res.name.lower() == "todo.md" and not d_res.is_dir():
+        return d_res.parent
+    return d_res
+
+
+def _dir_has_custom_active_file_pair(directory: Path) -> bool:
+    if _ACTIVE_FILE_PAIR is None:
+        return False
+    if _ACTIVE_FILE_PAIR[0].name.lower() == "todo.md":
+        return False
+    try:
+        d_res = directory.resolve()
+    except OSError:
+        return False
+    if d_res.name.lower() == "todo.md" and not d_res.is_dir():
+        return False
+    return d_res == _ACTIVE_FILE_PAIR[0].parent
+
+
+def canonical_project_target(directory: Path) -> Path:
+    d_res = _project_dir_path(directory)
+    if _dir_has_custom_active_file_pair(d_res):
+        return d_res / "TODO.md"
+    return d_res
+
+
 def _dir_uses_active_file_pair(directory: Path) -> bool:
     if _ACTIVE_FILE_PAIR is None:
         return False
     try:
-        return directory.resolve() == _ACTIVE_FILE_PAIR[0].parent
+        d_res = directory.resolve()
     except OSError:
         return False
+    if d_res.name.lower() == "todo.md" and not d_res.is_dir():
+        return False
+    return d_res == _ACTIVE_FILE_PAIR[0].parent
 
 
 def task_file_pair_for_dir(directory: Path) -> tuple[Path, Path]:
     if _dir_uses_active_file_pair(directory):
         return _ACTIVE_FILE_PAIR  # type: ignore[return-value]
-    d_res = directory.resolve()
+    d_res = _project_dir_path(directory)
     return (d_res / "TODO.md", d_res / "TODO_ARCHIVE.md")
 
 
@@ -497,7 +528,7 @@ def is_archive_task_file(directory: Path, filename: str) -> bool:
 
 
 def effective_config_dir(base_dir: Path) -> Path:
-    b_res = base_dir.resolve()
+    b_res = _project_dir_path(base_dir)
     if (
         _ACTIVE_FILE_PAIR is not None
         and _ACTIVE_FILE_CONTEXT_DIR is not None
@@ -537,7 +568,7 @@ def resolve_target_dir(explicit: str | None = None, allow_missing: bool = False)
 TODO_PROJECTS_FILES = (".todo_projects", ".todo_projects.local")
 
 def has_local_todo_projects_config(directory: Path) -> bool:
-    d_res = directory.resolve()
+    d_res = _project_dir_path(directory)
     if d_res.name == ".todo_projects" and is_todo_project(d_res):
         return True
     for fname in TODO_PROJECTS_FILES:
@@ -553,7 +584,7 @@ def _todo_projects_env_applies(
     env_raw = os.environ.get("TODO_MD_PROJECTS", "").strip()
     if not env_raw:
         return False
-    b_res = base_dir.resolve()
+    b_res = _project_dir_path(base_dir)
     if (
         _ACTIVE_FILE_PAIR is not None
         and _ACTIVE_FILE_CONTEXT_DIR is not None
@@ -661,7 +692,7 @@ def _home_dir() -> Path | None:
         return None
 
 def project_label(proj_dir: Path, ws_root: Path) -> str:
-    p_res = proj_dir.resolve()
+    p_res = _project_dir_path(proj_dir)
     for base in (ws_root.resolve(), _home_dir()):
         if base is None:
             continue
@@ -710,7 +741,7 @@ def _reverse_project_alias_map(
     base_dir: Path,
     ws_root: Path,
 ) -> dict[Path, str]:
-    b_res = base_dir.resolve()
+    b_res = _project_dir_path(base_dir)
     ws_res = ws_root.resolve()
     cache = _ACTIVE_DISCOVERY
     key = (b_res, ws_res)
@@ -719,7 +750,7 @@ def _reverse_project_alias_map(
     alias_map = configured_project_alias_map(b_res, ws_res)
     rev: dict[Path, str] = {}
     for alias, target in alias_map.items():
-        rev.setdefault(target, alias)
+        rev.setdefault(_project_dir_path(target), alias)
     if cache is not None:
         cache.reverse_alias_maps[key] = rev
     return rev
@@ -729,9 +760,9 @@ def project_display_name(
     ws_root: Path,
     base_dir: Path | None = None,
 ) -> str:
-    p_res = proj_dir.resolve()
+    p_res = _project_dir_path(proj_dir)
     ws_res = ws_root.resolve()
-    b_res = base_dir.resolve() if base_dir is not None else None
+    b_res = _project_dir_path(base_dir) if base_dir is not None else None
     cache = _ACTIVE_DISCOVERY
     if cache is not None:
         d_key = (b_res, ws_res)
@@ -798,7 +829,8 @@ def lookup_external_alias(base_dir: Path, ws_root: Path, name: str) -> Path | No
     norm = name.strip().replace("\\", "/").strip("/")
     if not norm or ".." in norm.split("/"):
         return None
-    return _external_alias_lookup_map(base_dir, ws_root).get(norm)
+    res = _external_alias_lookup_map(base_dir, ws_root).get(norm)
+    return canonical_project_target(res) if res is not None else None
 
 def resolve_project_dir(
     base_dir: Path,
@@ -844,7 +876,7 @@ def resolve_project_selector(selector: str) -> str:
     ws_root = _workspace_root_cached(base).resolve()
     ext = lookup_external_alias(base, ws_root, norm)
     if ext is not None:
-        return str(ext)
+        return str(_project_dir_path(ext))
     ambig = _ambiguous_project_matches(base, ws_root, norm)
     if ambig:
         matches = ", ".join(ambig)
@@ -948,7 +980,7 @@ def _resolve_todo_project_path(
     cfg_res = config_dir.resolve()
     ws_res = (ws_root or _workspace_root_cached(cfg_res)).resolve()
     if raw in (".", "./"):
-        return cfg_res if is_todo_project(cfg_res) else None
+        return cfg_res if is_todo_project(canonical_project_target(cfg_res)) else None
     p_cand = Path(raw).expanduser()
     candidates: list[Path] = []
     if p_cand.is_absolute():
@@ -959,7 +991,7 @@ def _resolve_todo_project_path(
         if cfg_res.parent != cfg_res:
             candidates.append((cfg_res.parent / p_cand).resolve())
     for cand in candidates:
-        if is_todo_project(cand):
+        if is_todo_project(canonical_project_target(cand)):
             return cand
     return None
 
@@ -1028,8 +1060,8 @@ def read_configured_todo_project_entries(
     def _add(alias: str | None, p: Path | None) -> None:
         if p is None:
             return
-        p_res = p.resolve()
-        if not is_todo_project(p_res):
+        p_res = _project_dir_path(p)
+        if not is_todo_project(canonical_project_target(p_res)):
             return
         if p_res in idx_by_path:
             idx = idx_by_path[p_res]
@@ -1040,10 +1072,10 @@ def read_configured_todo_project_entries(
         idx_by_path[p_res] = len(resolved)
         resolved.append((alias, p_res))
 
-    if is_todo_project(cfg_res):
+    if is_todo_project(canonical_project_target(cfg_res)):
         _add(None, cfg_res)
     for src_dir, entry in raw_entries:
-        if is_todo_project(src_dir):
+        if is_todo_project(canonical_project_target(src_dir)):
             _add(None, src_dir)
         alias, target = _split_project_alias_entry(entry)
         _add(alias, _resolve_todo_project_path(target, src_dir, ws_res))
@@ -1969,10 +2001,10 @@ def validate_all(
                                 )
                                 continue
                             ext_dir = lookup_external_alias(base_dir, ws_root, proj_name)
-                            if ext_dir is None or not is_todo_project(ext_dir):
+                            target_dir = canonical_project_target(ext_dir) if ext_dir is not None else None
+                            if target_dir is None or not is_todo_project(target_dir):
                                 errors.append(f"{act_fname}:{lineno}: task {tid} depends on unknown project in {ref!r}")
                                 continue
-                            target_dir = ext_dir
                             if target_tid not in _proj_task_ids(target_dir):
                                 errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                             elif target_dir == base_dir.resolve() and target_tid == tid:
@@ -2414,7 +2446,10 @@ def build_execution_chain_dag(
     disp_is_proj = ((b_res == cwd_resolved) and is_todo_project(cwd_resolved)) or in_file_mode
     disp_resolved = b_res if in_file_mode else cwd_resolved
 
-    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if has_cfg else {}
+    alias_lookup = {
+        k: canonical_project_target(v)
+        for k, v in (configured_project_alias_map(b_res, ws_resolved) if has_cfg else {}).items()
+    }
     project_lookup: dict[str, Path] = dict(alias_lookup)
 
     seed_dirs: list[Path] = []
@@ -2425,9 +2460,11 @@ def build_execution_chain_dag(
         if p_res not in seen_seed_dirs and is_todo_project(p_res):
             seen_seed_dirs.add(p_res)
             seed_dirs.append(p_res)
-            project_lookup.setdefault(project_display_name(p_res, ws_resolved, b_res), p_res)
-            project_lookup.setdefault(project_label(p_res, ws_resolved), p_res)
-            project_lookup.setdefault(p_res.name, p_res)
+            proj_target = canonical_project_target(p_res)
+            if is_todo_project(proj_target):
+                project_lookup.setdefault(project_display_name(p_res, ws_resolved, b_res), proj_target)
+                project_lookup.setdefault(project_label(p_res, ws_resolved), proj_target)
+                project_lookup.setdefault(p_res.name, proj_target)
 
     if is_orch:
         b_act, b_arch = task_file_pair_for_dir(b_res)
@@ -2979,7 +3016,7 @@ def find_newly_unblocked_tasks(
                     p_name = pm.group(1).strip().replace("\\", "/").strip("/")
                     dep_tid = pm.group(2).upper()
                     ext_target = lookup_external_alias(proj_dir, proj_ws, p_name)
-                    if ext_target == comp_res and dep_tid == comp_tid:
+                    if ext_target is not None and _project_dir_path(ext_target) == _project_dir_path(comp_res) and dep_tid == comp_tid:
                         references_completed = True
                         break
                 else:
@@ -4134,7 +4171,7 @@ def format_task_card(
             f"Prefix: {prefix}",
             f"Status: {status}",
             f"Title: {base_title}",
-            f"Workdir: {workdir}",
+            f"Workdir: {_project_dir_path(base_dir)}",
         ]
         headers = "\n".join(header_lines)
         out = f"{headers}\n\n{body_block}"
@@ -6367,7 +6404,7 @@ def _has_git_dir_in_ancestors(base_dir: Path) -> bool:
     if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
         return True
     try:
-        cur = base_dir.resolve()
+        cur = _project_dir_path(base_dir)
     except OSError:
         cur = base_dir.absolute()
     for d in (cur, *cur.parents):
@@ -6380,7 +6417,7 @@ def _has_git_dir_in_ancestors(base_dir: Path) -> bool:
 
 def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(base_dir), *args],
+        ["git", "-C", str(_project_dir_path(base_dir)), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -6388,7 +6425,7 @@ def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 def _is_git_tracked_file(base_dir: Path, filename: str) -> bool:
-    if not base_dir.is_dir():
+    if not _project_dir_path(base_dir).is_dir():
         return False
     try:
         r_ls = _git_run(base_dir, "ls-files", "--error-unmatch", "--", filename)
@@ -6397,7 +6434,7 @@ def _is_git_tracked_file(base_dir: Path, filename: str) -> bool:
     return r_ls.returncode == 0
 
 def _git_hooks_allowed(base_dir: Path) -> bool:
-    if not base_dir.is_dir() or not _has_git_dir_in_ancestors(base_dir):
+    if not _project_dir_path(base_dir).is_dir() or not _has_git_dir_in_ancestors(base_dir):
         return False
     act_p, arch_p = task_file_pair_for_dir(base_dir)
     if (act_p.name, arch_p.name) != TASK_FILES:
@@ -6801,13 +6838,13 @@ def cmd_transition(
                 sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
         return rc
 
-    (base_dir / source_file).write_text(updated_source_text, encoding="utf-8")
+    (act_p.parent / source_file).write_text(updated_source_text, encoding="utf-8")
     default_hdrs = {
         act_fname: _default_todo_header(base_dir),
         arch_fname: _default_archive_header(base_dir),
     }
     _insert_task_section(
-        base_dir / dest_file,
+        act_p.parent / dest_file,
         sec_lines,
         default_hdrs.get(dest_file, ""),
         prepend=(dest_file == arch_fname or (promote_top and dest_file == act_fname)),
@@ -7195,7 +7232,7 @@ def cmd_add(
             ws_root = resolve_workspace_root(base_dir, explicit_dir=explicit_dir)
             ext_dir = lookup_external_alias(base_dir, ws_root, cand_proj)
             if ext_dir is not None and is_todo_project(ext_dir):
-                base_dir = ext_dir
+                base_dir = _project_dir_path(ext_dir)
                 pos = pos[1:]
 
     base_dir.mkdir(parents=True, exist_ok=True)
@@ -9371,7 +9408,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
         plain_flag="--plain" in bundle_flags,
     )
 
-    allow_create_dir = file_selector is None and ("--init" in top_flags or "--add" in top_flags)
+    allow_create_dir = "--init" in top_flags or "--add" in top_flags
     if dir_selector is not None:
         explicit_dir: str | None = str(resolve_target_dir(dir_selector, allow_missing=allow_create_dir))
     elif project_selector is not None:

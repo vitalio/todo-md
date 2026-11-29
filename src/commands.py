@@ -27,7 +27,7 @@ def _has_git_dir_in_ancestors(base_dir: Path) -> bool:
     if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
         return True
     try:
-        cur = base_dir.resolve()
+        cur = _project_dir_path(base_dir)
     except OSError:
         cur = base_dir.absolute()
     for d in (cur, *cur.parents):
@@ -40,7 +40,7 @@ def _has_git_dir_in_ancestors(base_dir: Path) -> bool:
 
 def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(base_dir), *args],
+        ["git", "-C", str(_project_dir_path(base_dir)), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -48,7 +48,7 @@ def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 def _is_git_tracked_file(base_dir: Path, filename: str) -> bool:
-    if not base_dir.is_dir():
+    if not _project_dir_path(base_dir).is_dir():
         return False
     try:
         r_ls = _git_run(base_dir, "ls-files", "--error-unmatch", "--", filename)
@@ -57,7 +57,7 @@ def _is_git_tracked_file(base_dir: Path, filename: str) -> bool:
     return r_ls.returncode == 0
 
 def _git_hooks_allowed(base_dir: Path) -> bool:
-    if not base_dir.is_dir() or not _has_git_dir_in_ancestors(base_dir):
+    if not _project_dir_path(base_dir).is_dir() or not _has_git_dir_in_ancestors(base_dir):
         return False
     act_p, arch_p = task_file_pair_for_dir(base_dir)
     if (act_p.name, arch_p.name) != TASK_FILES:
@@ -461,13 +461,13 @@ def cmd_transition(
                 sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
         return rc
 
-    (base_dir / source_file).write_text(updated_source_text, encoding="utf-8")
+    (act_p.parent / source_file).write_text(updated_source_text, encoding="utf-8")
     default_hdrs = {
         act_fname: _default_todo_header(base_dir),
         arch_fname: _default_archive_header(base_dir),
     }
     _insert_task_section(
-        base_dir / dest_file,
+        act_p.parent / dest_file,
         sec_lines,
         default_hdrs.get(dest_file, ""),
         prepend=(dest_file == arch_fname or (promote_top and dest_file == act_fname)),
@@ -855,7 +855,7 @@ def cmd_add(
             ws_root = resolve_workspace_root(base_dir, explicit_dir=explicit_dir)
             ext_dir = lookup_external_alias(base_dir, ws_root, cand_proj)
             if ext_dir is not None and is_todo_project(ext_dir):
-                base_dir = ext_dir
+                base_dir = _project_dir_path(ext_dir)
                 pos = pos[1:]
 
     base_dir.mkdir(parents=True, exist_ok=True)

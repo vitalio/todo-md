@@ -254,7 +254,7 @@ def format_task_card(
             f"Prefix: {prefix}",
             f"Status: {status}",
             f"Title: {base_title}",
-            f"Workdir: {workdir}",
+            f"Workdir: {_project_dir_path(base_dir)}",
         ]
         headers = "\n".join(header_lines)
         out = f"{headers}\n\n{body_block}"

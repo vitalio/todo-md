@@ -1417,7 +1417,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
         plain_flag="--plain" in bundle_flags,
     )
 
-    allow_create_dir = file_selector is None and ("--init" in top_flags or "--add" in top_flags)
+    allow_create_dir = "--init" in top_flags or "--add" in top_flags
     if dir_selector is not None:
         explicit_dir: str | None = str(resolve_target_dir(dir_selector, allow_missing=allow_create_dir))
     elif project_selector is not None:

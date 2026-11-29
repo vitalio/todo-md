@@ -411,7 +411,10 @@ def build_execution_chain_dag(
     disp_is_proj = ((b_res == cwd_resolved) and is_todo_project(cwd_resolved)) or in_file_mode
     disp_resolved = b_res if in_file_mode else cwd_resolved
 
-    alias_lookup = configured_project_alias_map(b_res, ws_resolved) if has_cfg else {}
+    alias_lookup = {
+        k: canonical_project_target(v)
+        for k, v in (configured_project_alias_map(b_res, ws_resolved) if has_cfg else {}).items()
+    }
     project_lookup: dict[str, Path] = dict(alias_lookup)
 
     seed_dirs: list[Path] = []
@@ -422,9 +425,11 @@ def build_execution_chain_dag(
         if p_res not in seen_seed_dirs and is_todo_project(p_res):
             seen_seed_dirs.add(p_res)
             seed_dirs.append(p_res)
-            project_lookup.setdefault(project_display_name(p_res, ws_resolved, b_res), p_res)
-            project_lookup.setdefault(project_label(p_res, ws_resolved), p_res)
-            project_lookup.setdefault(p_res.name, p_res)
+            proj_target = canonical_project_target(p_res)
+            if is_todo_project(proj_target):
+                project_lookup.setdefault(project_display_name(p_res, ws_resolved, b_res), proj_target)
+                project_lookup.setdefault(project_label(p_res, ws_resolved), proj_target)
+                project_lookup.setdefault(p_res.name, proj_target)
 
     if is_orch:
         b_act, b_arch = task_file_pair_for_dir(b_res)
@@ -976,7 +981,7 @@ def find_newly_unblocked_tasks(
                     p_name = pm.group(1).strip().replace("\\", "/").strip("/")
                     dep_tid = pm.group(2).upper()
                     ext_target = lookup_external_alias(proj_dir, proj_ws, p_name)
-                    if ext_target == comp_res and dep_tid == comp_tid:
+                    if ext_target is not None and _project_dir_path(ext_target) == _project_dir_path(comp_res) and dep_tid == comp_tid:
                         references_completed = True
                         break
                 else:

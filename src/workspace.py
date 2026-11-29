@@ -16,7 +16,7 @@ def resolve_task_file_pair(
     p_cand = Path(raw).expanduser()
     if not p_cand.is_absolute():
         cwd_res = Path.cwd().resolve()
-        if (b_dir / p_cand).exists():
+        if not b_dir.exists() or (b_dir / p_cand).exists():
             p_res = (b_dir / p_cand).resolve()
         elif (cwd_res / p_cand).exists():
             p_res = (cwd_res / p_cand).resolve()
@@ -63,19 +63,50 @@ def is_standalone_file_mode() -> bool:
     return _ACTIVE_FILE_PAIR is not None
 
 
+def _project_dir_path(directory: Path) -> Path:
+    d_res = directory.resolve()
+    if d_res.name.lower() == "todo.md" and not d_res.is_dir():
+        return d_res.parent
+    return d_res
+
+
+def _dir_has_custom_active_file_pair(directory: Path) -> bool:
+    if _ACTIVE_FILE_PAIR is None:
+        return False
+    if _ACTIVE_FILE_PAIR[0].name.lower() == "todo.md":
+        return False
+    try:
+        d_res = directory.resolve()
+    except OSError:
+        return False
+    if d_res.name.lower() == "todo.md" and not d_res.is_dir():
+        return False
+    return d_res == _ACTIVE_FILE_PAIR[0].parent
+
+
+def canonical_project_target(directory: Path) -> Path:
+    d_res = _project_dir_path(directory)
+    if _dir_has_custom_active_file_pair(d_res):
+        return d_res / "TODO.md"
+    return d_res
+
+
 def _dir_uses_active_file_pair(directory: Path) -> bool:
     if _ACTIVE_FILE_PAIR is None:
         return False
     try:
-        return directory.resolve() == _ACTIVE_FILE_PAIR[0].parent
+        d_res = directory.resolve()
     except OSError:
         return False
+    if d_res.name.lower() == "todo.md" and not d_res.is_dir():
+        return False
+    return d_res == _ACTIVE_FILE_PAIR[0].parent
 
 
 def task_file_pair_for_dir(directory: Path) -> tuple[Path, Path]:
     if _dir_uses_active_file_pair(directory):
         return _ACTIVE_FILE_PAIR  # type: ignore[return-value]
-    d_res = directory.resolve()
+    d_res = _project_dir_path(directory)
     return (d_res / "TODO.md", d_res / "TODO_ARCHIVE.md")
 
 
@@ -109,7 +140,7 @@ def is_archive_task_file(directory: Path, filename: str) -> bool:
 
 
 def effective_config_dir(base_dir: Path) -> Path:
-    b_res = base_dir.resolve()
+    b_res = _project_dir_path(base_dir)
     if (
         _ACTIVE_FILE_PAIR is not None
         and _ACTIVE_FILE_CONTEXT_DIR is not None
@@ -149,7 +180,7 @@ def resolve_target_dir(explicit: str | None = None, allow_missing: bool = False)
 TODO_PROJECTS_FILES = (".todo_projects", ".todo_projects.local")
 
 def has_local_todo_projects_config(directory: Path) -> bool:
-    d_res = directory.resolve()
+    d_res = _project_dir_path(directory)
     if d_res.name == ".todo_projects" and is_todo_project(d_res):
         return True
     for fname in TODO_PROJECTS_FILES:
@@ -165,7 +196,7 @@ def _todo_projects_env_applies(
     env_raw = os.environ.get("TODO_MD_PROJECTS", "").strip()
     if not env_raw:
         return False
-    b_res = base_dir.resolve()
+    b_res = _project_dir_path(base_dir)
     if (
         _ACTIVE_FILE_PAIR is not None
         and _ACTIVE_FILE_CONTEXT_DIR is not None
@@ -273,7 +304,7 @@ def _home_dir() -> Path | None:
         return None
 
 def project_label(proj_dir: Path, ws_root: Path) -> str:
-    p_res = proj_dir.resolve()
+    p_res = _project_dir_path(proj_dir)
     for base in (ws_root.resolve(), _home_dir()):
         if base is None:
             continue
@@ -322,7 +353,7 @@ def _reverse_project_alias_map(
     base_dir: Path,
     ws_root: Path,
 ) -> dict[Path, str]:
-    b_res = base_dir.resolve()
+    b_res = _project_dir_path(base_dir)
     ws_res = ws_root.resolve()
     cache = _ACTIVE_DISCOVERY
     key = (b_res, ws_res)
@@ -331,7 +362,7 @@ def _reverse_project_alias_map(
     alias_map = configured_project_alias_map(b_res, ws_res)
     rev: dict[Path, str] = {}
     for alias, target in alias_map.items():
-        rev.setdefault(target, alias)
+        rev.setdefault(_project_dir_path(target), alias)
     if cache is not None:
         cache.reverse_alias_maps[key] = rev
     return rev
@@ -341,9 +372,9 @@ def project_display_name(
     ws_root: Path,
     base_dir: Path | None = None,
 ) -> str:
-    p_res = proj_dir.resolve()
+    p_res = _project_dir_path(proj_dir)
     ws_res = ws_root.resolve()
-    b_res = base_dir.resolve() if base_dir is not None else None
+    b_res = _project_dir_path(base_dir) if base_dir is not None else None
     cache = _ACTIVE_DISCOVERY
     if cache is not None:
         d_key = (b_res, ws_res)
@@ -410,7 +441,8 @@ def lookup_external_alias(base_dir: Path, ws_root: Path, name: str) -> Path | No
     norm = name.strip().replace("\\", "/").strip("/")
     if not norm or ".." in norm.split("/"):
         return None
-    return _external_alias_lookup_map(base_dir, ws_root).get(norm)
+    res = _external_alias_lookup_map(base_dir, ws_root).get(norm)
+    return canonical_project_target(res) if res is not None else None
 
 def resolve_project_dir(
     base_dir: Path,
@@ -456,7 +488,7 @@ def resolve_project_selector(selector: str) -> str:
     ws_root = _workspace_root_cached(base).resolve()
     ext = lookup_external_alias(base, ws_root, norm)
     if ext is not None:
-        return str(ext)
+        return str(_project_dir_path(ext))
     ambig = _ambiguous_project_matches(base, ws_root, norm)
     if ambig:
         matches = ", ".join(ambig)
@@ -560,7 +592,7 @@ def _resolve_todo_project_path(
     cfg_res = config_dir.resolve()
     ws_res = (ws_root or _workspace_root_cached(cfg_res)).resolve()
     if raw in (".", "./"):
-        return cfg_res if is_todo_project(cfg_res) else None
+        return cfg_res if is_todo_project(canonical_project_target(cfg_res)) else None
     p_cand = Path(raw).expanduser()
     candidates: list[Path] = []
     if p_cand.is_absolute():
@@ -571,7 +603,7 @@ def _resolve_todo_project_path(
         if cfg_res.parent != cfg_res:
             candidates.append((cfg_res.parent / p_cand).resolve())
     for cand in candidates:
-        if is_todo_project(cand):
+        if is_todo_project(canonical_project_target(cand)):
             return cand
     return None
 
@@ -640,8 +672,8 @@ def read_configured_todo_project_entries(
     def _add(alias: str | None, p: Path | None) -> None:
         if p is None:
             return
-        p_res = p.resolve()
-        if not is_todo_project(p_res):
+        p_res = _project_dir_path(p)
+        if not is_todo_project(canonical_project_target(p_res)):
             return
         if p_res in idx_by_path:
             idx = idx_by_path[p_res]
@@ -652,10 +684,10 @@ def read_configured_todo_project_entries(
         idx_by_path[p_res] = len(resolved)
         resolved.append((alias, p_res))
 
-    if is_todo_project(cfg_res):
+    if is_todo_project(canonical_project_target(cfg_res)):
         _add(None, cfg_res)
     for src_dir, entry in raw_entries:
-        if is_todo_project(src_dir):
+        if is_todo_project(canonical_project_target(src_dir)):
             _add(None, src_dir)
         alias, target = _split_project_alias_entry(entry)
         _add(alias, _resolve_todo_project_path(target, src_dir, ws_res))

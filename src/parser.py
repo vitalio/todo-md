@@ -870,10 +870,10 @@ def validate_all(
                                 )
                                 continue
                             ext_dir = lookup_external_alias(base_dir, ws_root, proj_name)
-                            if ext_dir is None or not is_todo_project(ext_dir):
+                            target_dir = canonical_project_target(ext_dir) if ext_dir is not None else None
+                            if target_dir is None or not is_todo_project(target_dir):
                                 errors.append(f"{act_fname}:{lineno}: task {tid} depends on unknown project in {ref!r}")
                                 continue
-                            target_dir = ext_dir
                             if target_tid not in _proj_task_ids(target_dir):
                                 errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                             elif target_dir == base_dir.resolve() and target_tid == tid:

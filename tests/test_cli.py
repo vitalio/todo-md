@@ -994,6 +994,57 @@ class TestCli(TodoMdTestCase):
         self.assertIn("# sprint.md:1", r_b.stdout)
         self.assertIn('"name": "sprint.md:F1"', r_b.stdout)
 
+        # 4. Same-directory standalone -f <stem>.md placed inside a configured .todo_projects project directory
+        # resolves explicit <project>:<ID> references against the project's canonical (TODO.md, TODO_ARCHIVE.md)
+        self._run([str(SCRIPT), "-C", str(orch), "--add", "F", "Canonical orch task 1", "--next"], check=True)
+        self._run(
+            [str(SCRIPT), "-C", str(orch), "--add", "F", "Canonical orch task 2", "--next", "--depends", "F1"],
+            check=True,
+        )
+        same_dir_shortlist = orch / "shortlist.md"
+        self._run(
+            [
+                str(SCRIPT),
+                "-C",
+                str(orch),
+                "-f",
+                "shortlist.md",
+                "--add",
+                "F",
+                "Same-dir shortlist wave",
+                "--next",
+                "--depends",
+                "orch:F1 -> orch:F2",
+            ],
+            check=True,
+        )
+        self.assertTrue(same_dir_shortlist.is_file())
+        self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--check"], check=True)
+
+        r_same_ql = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md"], check=True)
+        self.assertIn("Chain 1 -> F1: Same-dir shortlist wave", r_same_ql.stdout)
+        self.assertIn("🔒 blocked by: orch:F1, orch:F2", self._flat_text(r_same_ql.stdout))
+
+        r_same_focus = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "F1", "-F"], check=True)
+        self.assertIn("orch:F1", r_same_focus.stdout)
+        self.assertIn("orch:F2", r_same_focus.stdout)
+        self.assertIn("Next actionable: orch:F1", r_same_focus.stdout)
+
+        self.assertEqual(
+            self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--next-id"], check=True).stdout.strip(),
+            "orch:F1",
+        )
+        r_show_local = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "F1"], check=True)
+        self.assertIn("Title: Same-dir shortlist wave", r_show_local.stdout)
+        r_show_proj = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "orch:F1"], check=True)
+        self.assertIn("Title: Canonical orch task 1", r_show_proj.stdout)
+
+        self._run([str(SCRIPT), "-C", str(orch), "--done", "--archive", "F1", "F2"], check=True)
+        self.assertEqual(
+            self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--next-id"], check=True).stdout.strip(),
+            "F1",
+        )
+
         # First --done transitions proj_a:B1 to REVIEW (keeping sprint.md F1 blocked and selecting proj_a:B1); second --done archives to DONE and unblocks F1
         self._run([str(SCRIPT), "-C", str(proj_a), "--done", "B1"], check=True)
         self.assertEqual(
