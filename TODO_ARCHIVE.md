@@ -1,3 +1,23 @@
+# ✅ [DONE] F91: Move contextual focus to -F/--focused and implement standalone task file mode (-f / --file) — *2026-11-29, Moved contextual focus to -F/--focused and implemented -f/--file standalone task file mode*
+
+- Depends on: D2
+- Depends on: F88 -> B15 -> F90
+- Bump: `MINOR`
+- Reassign `-F` (`-F, --focused, --focus`) to contextual focus dimming and implement `-f <path>` / `--file <path>` with automatic active/archive task file creation across `src/workspace.py`, `src/parser.py`, `src/dag.py`, `src/render.py`, `src/render_chain.py`, `src/commands.py`, `src/cli.py`, and `src/header.py`:
+  - **Move contextual focus short flag from `-f` to `-F` (`src/cli.py`, `src/header.py`)**:
+    - Change the short flag for `--focused` / `--focus` from `-f` to `-F` (`-F, --focused, --focus`) across `_parse_quest_log_args()`, `STATUS_MODIFIER_FLAGS`, error messages, `src/header.py` (`--help`), `agents/todo.md`, `README.md`, `AGENTS.md`, and `tests/test_*.py` so `-f` / `--file` is unified across `todo` and `context`.
+  - **Canonical file-pair resolution (`src/workspace.py`)**:
+    - Without `-f` / `--file`: resolve `(base_dir / "TODO.md", base_dir / "TODO_ARCHIVE.md")` under `PWD` or `-C <dir>` (`TODO_MD_CWD`).
+    - With `-f <path>` / `--file <path>`: require explicit `-f` / `--file` (never guess positional `.md` arguments). If `<path>` is an existing directory (or ends with `/`), resolve `(<path>/TODO.md, <path>/TODO_ARCHIVE.md)`; if `<path>` is a file named `TODO.md` (case-insensitive), pair it with sibling `TODO_ARCHIVE.md`; for any other filename `<stem>.md` (or `<name>`), pair it with sibling `<stem>_ARCHIVE.md` (or `<name>_ARCHIVE.md`) in the same parent directory.
+    - When `-f <path>` is combined with `-C <dir>` (or `TODO_MD_PROJECTS`), resolve cross-project `<project>:<ID>` dependency references against the configured `.todo_projects` registry of `-C <dir>` / `TODO_MD_PROJECTS` while reading and mutating the `-f <path>` task file pair (preserving the strict one-way discovery boundary from `F89`).
+  - **Automatic file creation & archive-optional reads (`src/commands.py`, `src/parser.py`)**:
+    - On first use via `--init` or `--add` (both in default directory mode and `-f <path>` mode), automatically create parent directories if needed and initialize both the active task file and its paired archive file if they do not exist yet.
+    - On archiving transitions (`--done` moving a `REVIEW` / `D*` / `L*` task or `--done --archive`, and `--cancel`), automatically create the paired archive file (`TODO_ARCHIVE.md` or `<stem>_ARCHIVE.md`) beside the active file if absent and move the task section there.
+    - Allow all read-only views, `--check`, and in-file mutations (`--edit`, `--append`, `--rename`, `--status`, `--promote`, and first-step `--done` transitioning to `🔎 [REVIEW]`) to succeed even when the paired archive file does not exist on disk (treating the archive as empty without creating an empty file on read-only operations).
+    - Skip Git `_sync_upstream()` and `_git_commit_todo()` auto-commit hooks when operating on a `-f <path>` file outside a Git work tree or non-standard filename unless explicitly tracked.
+- Update `src/header.py` (`-h` / `--help`), `agents/todo.md`, `README.md`, and add unit tests in `tests/test_cli.py`, `tests/test_parser.py`, and `tests/test_commands.py`.
+- Record the implemented `-F` / `--focused` and `-f` / `--file` file-pair resolution contract concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget.
+
 # ✅ [DONE] F90: Remove legacy shims, hidden CLI aliases, and -w/--workspace flag — *2026-11-29, Verified in review*
 
 - Depends on: F88 -> B15
