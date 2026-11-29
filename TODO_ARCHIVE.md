@@ -1,3 +1,23 @@
+# ✅ [DONE] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id — *2026-11-29*
+
+- Depends on: F88 -> B15 -> F90
+- Bump: `MINOR`
+- Implement obligatory `WIP -> REVIEW -> DONE` DAG satisfaction, Quest-Log chain visibility for `🔎 [REVIEW]`, and actionable `--next-id` / `--next` selection across `src/header.py`, `src/dag.py`, `src/chains.py`, `src/render_chain.py`, `src/render.py`, and `src/cli.py`:
+  - **Sole dependency-satisfying status (`src/header.py`, `src/dag.py`, `src/commands.py`)**:
+    - Change `SATISFIED_STATUSES` in `src/header.py` from `frozenset({"DONE", "REVIEW"})` to `frozenset({"DONE"})` so transitioning an active task from `🔵 [WIP]` to `🔎 [REVIEW]` via `todo --done <ID>` does NOT satisfy downstream `Depends on: <ID>` edges or report `Unblocked: ...` until the task transitions to `✅ [DONE]`.
+    - Keep downstream tasks that depend on a `🔎 [REVIEW]` task blocked (`⏳ NEXT · 🔒 blocked by: <ID>` in Quest-Log rows and `Dependencies (blocked): <ID> 🔎 [REVIEW]` in task cards).
+  - **Active status priority & Quest-Log chain visibility (`src/header.py`, `src/dag.py`, `src/chains.py`, `src/render_chain.py`)**:
+    - Update `ACTIVE_STATUS_ORDER` in `src/header.py` to `{"WIP": 0, "REVIEW": 1, "NEXT": 2, "QUESTION": 3, "NEW": 4, "HOLD": 5}` so completed work awaiting review/release sits immediately after `WIP` and ahead of `NEXT` in `TODO.md` section ordering and chain priority.
+    - Because `REVIEW` is no longer in `SATISFIED_STATUSES`, `build_execution_chain_dag()` and `plan_execution_chains()` naturally keep `🔎 [REVIEW]` tasks in `open_nodes` of active Quest-Log chains; include `"REVIEW"` alongside `"WIP"` and `"NEXT"` in `finale_set` and treat chains containing a `WIP` or `REVIEW` task as active quests (`is_active_quest`).
+    - In `_format_row()` (`src/render_chain.py`), render `🔎 REVIEW` rows with full readiness and downstream impact tags (`🟢 ready` when unblocked, `🔒 blocked by: ...` if blocked, plus `🏁 FINAL` / `⚡ STAGE`, `🔥 COMBO`, `⛓️ chain: N`, `🟢 ready: +M`, and `🔓 unblocks: N`).
+    - In `cmd_chain()` overall progress header (`src/render_chain.py`), include ready `REVIEW` tasks in `overall_open` / `overall_ready` (`🟢 <ready> ready (..., <N> 🔎 REVIEW)`) while preserving the `· 🔎 <review> review` summary segment when `overall_review > 0`, and avoid double-adding `REVIEW` tasks in `archived_tasks` when `include_done=True` since `REVIEW` tasks are already visited as open nodes in `TODO.md`.
+  - **Actionable `--next-id` and `--next` selection (`src/render.py`, `src/cli.py`, `src/header.py`)**:
+    - In `resolve_top_task_id()` (`src/render.py`), expand the default `wanted_statuses` from `frozenset({"WIP", "NEXT"})` to `frozenset({"WIP", "REVIEW", "NEXT"})` (and update the empty-match stderr message in `cmd_next_id()` to `"no active WIP, REVIEW, or NEXT task..."`).
+    - In `_quest_log()` (`src/cli.py`), allow `REVIEW` in `--next-id` / `--next` status filters (`status_set <= {"DONE", "CANCELED"}` instead of `{"DONE", "CANCELED", "REVIEW"}`) so `todo --next-id`, `todo --next -B`, and `todo REVIEW --next-id` select the top ready `🔎 [REVIEW]` task in chain rank order.
+  - **Help, docs, and unit tests (`src/header.py`, `README.md`, `AGENTS.md`, `tests/`)**:
+    - Update `--next-id` help text in `src/header.py`, `README.md`, and `AGENTS.md` to reflect `SATISFIED_STATUSES = {"DONE"}`, `WIP -> REVIEW -> NEXT` priority ordering, and `REVIEW` visibility in Quest-Log chains and `--next-id` / `--next`.
+    - Update existing `REVIEW` tests and add regression tests in `tests/test_chain.py`, `tests/test_deps.py`, `tests/test_cli.py`, and `tests/test_commands.py` verifying that `WIP -> REVIEW` keeps downstream tasks blocked, keeps the `REVIEW` task at the head of its Quest-Log chain, selects it via `todo --next-id`, and unblocks downstream tasks only on the second `todo --done` (`REVIEW -> DONE`).
+
 # ✅ [DONE] F91: Move contextual focus to -F/--focused and implement standalone task file mode (-f / --file) — *2026-11-29, Moved contextual focus to -F/--focused and implemented -f/--file standalone task file mode*
 
 - Depends on: D2
