@@ -374,13 +374,13 @@ class TestBundle(TodoMdTestCase):
             full = mod.get_embedded_todo_rule()
         self.assertIn("--depends", full)
         self.assertFalse(hasattr(mod, "EMBEDDED_RULE_TODO_MD_WORK"))
-        self.assertIn("{cmd:todo}", full)
+        self.assertIn("{{cmd:todo}}", full)
         with unittest.mock.patch.object(mod.sys, "argv", ["/usr/local/bin/custom-todo"]):
             custom_rule = mod.get_embedded_todo_rule()
-            self.assertIn("{cmd:custom-todo}", custom_rule)
-            self.assertNotIn("{cmd:todo}", custom_rule)
+            self.assertIn("{{cmd:custom-todo}}", custom_rule)
+            self.assertNotIn("{{cmd:todo}}", custom_rule)
         text = (ROOT / "agents" / "todo.md").read_text(encoding="utf-8")
-        self.assertIn("{cmd:todo}", text)
+        self.assertIn("{{cmd:todo}}", text)
         self.assertNotIn("[if ", text)
         self.assertNotIn("[endif]", text)
 
@@ -401,7 +401,7 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(headers["Dir"], str(proj.resolve()))
         self.assertEqual(headers["Cmd"], "todo-custom")
         self.assertEqual(headers["Workdir"], str(proj.resolve()))
-        self.assertIn("{cmd:todo-custom}", parts[0][1])
+        self.assertIn("{{cmd:todo-custom}}", parts[0][1])
 
         # 2. Standalone -f <stem>.md without <stem>_ARCHIVE.md -> bundle mode creates <stem>_ARCHIVE.md
         custom_dir = self.tmp / "prelaunch_custom"

@@ -91,7 +91,7 @@ def get_embedded_todo_rule() -> str:
         raw = RULE_SOURCE_PATH.read_text(encoding="utf-8")
     lines = [line for line in raw.splitlines() if not line.startswith("# Description:")]
     body = "\n".join(lines).strip("\n") + "\n"
-    return body.replace("{cmd:todo}", f"{{cmd:{prog_name()}}}")
+    return body.replace("{{cmd:todo}}", f"{{{{cmd:{prog_name()}}}}}")
 
 def prog_name() -> str:
     raw = Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "todo"

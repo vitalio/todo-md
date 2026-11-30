@@ -177,7 +177,7 @@ parent directory is writable, prints `Bundle-*` transport headers (`Bundle-Proto
 single task, `Dir: <task_dir>`, `Cmd: <prog>`, and `Workdir: <dir>` auto-resolved to the
 target project directory when all matched tasks belong to one project, plus `Role: <role>`
 only when an explicit `role=<role>` CLI override is passed), the embedded `agents/todo.md`
-rule fragment (`kind: "rule"`, `id: "vitalio/todo-md:todo"` with `{cmd:<prog>}` preserved
+rule fragment (`kind: "rule"`, `id: "vitalio/todo-md:todo"` with `{{cmd:<prog>}}` preserved
 for `context` override), and the full task card(s) (for `<ID>...`, `REVIEW`, `HOLD`,
 `--next`, and `--last`) or filtered view / overview as a prompt fragment
 (`kind: "prompt"`).

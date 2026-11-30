@@ -60,10 +60,10 @@ rules are loaded via `.context.bundle`.
   (`src/bundle.py`) is strictly read-only on `TODO.md` (ensuring only that the
   paired archive file exists when writable) and emits `Bundle-Workdir`, `Dir`,
   `Cmd`, `Workdir`, and native task headers along with the embedded
-  `vitalio/todo-md:todo` rule (`agents/todo.md`, preserving `{cmd:<prog>}` for
+  `vitalio/todo-md:todo` rule (`agents/todo.md`, preserving `{{cmd:<prog>}}` for
   `context` override), emitting full cards with `Dependencies:` and `Blocks:`
   for `<ID>...`, `REVIEW`, `HOLD` (`todo HOLD -B`), `--next`, and `--last`.
-  Keep `agents/todo.md` strictly scoped to in-session `{cmd:todo}` queries,
+  Keep `agents/todo.md` strictly scoped to in-session `{{cmd:todo}}` queries,
   mutations, and `--depends` syntax without host pre-launch `-B`/`--bundle`
   flags, role workflows, or parser internals.
 
