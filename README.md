@@ -9,10 +9,18 @@ and shows what each completed task unlocks next.
 
 ## Quick Installation
 
-### Linux & macOS
+Install on Linux or macOS:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vitalio/todo-md/main/install.sh | sh
+```
+
+Check for updates, self-update in place, or uninstall:
+
+```bash
+todo --update --check
+todo --update
+todo --uninstall
 ```
 
 ## Quick Start

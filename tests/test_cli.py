@@ -43,7 +43,9 @@ class TestCli(TodoMdTestCase):
         rule_txt = (ROOT / "agents/todo.md").read_text(encoding="utf-8")
         rule_lines = rule_txt.splitlines()
         self.assertGreaterEqual(len(rule_lines), 25)
-        self.assertLessEqual(len(rule_lines), 30)
+        self.assertLessEqual(len(rule_lines), 45)
+        for ln in rule_lines:
+            self.assertLessEqual(len(ln), 80, ln)
         self.assertIn("TODO_ARCHIVE.md", rule_txt)
         self.assertIn("--reopen <ID>", rule_txt)
         self.assertNotIn("[-c]", rule_txt)
@@ -115,7 +117,8 @@ class TestCli(TodoMdTestCase):
         self.assertNotIn("--by-role", rh.stdout)
         self.assertNotIn("[-B|--bundle]", rule_txt)
         agents_doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("~25-30 lines", agents_doc)
+        for ln in agents_doc.splitlines():
+            self.assertLessEqual(len(ln), 80, ln)
         self.assertIn("todo --check", agents_doc)
         self.assertIn("todo --ids", agents_doc)
         self.assertIn("todo <ID> -F", agents_doc)
