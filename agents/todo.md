@@ -1,7 +1,7 @@
 # Description: Structured Markdown task management (TODO.md and TODO_ARCHIVE.md) via todo
-- Task management (`{cmd:todo}`: `TODO.md`, `TODO_ARCHIVE.md`): Always inspect and
-  modify `TODO.md` and `TODO_ARCHIVE.md` via `{cmd:todo}` (never via `cat` or
-  manual file edits; run `{cmd:todo} -h` for full CLI options).
+- Task management (`{cmd:todo}`: `TODO.md`, `TODO_ARCHIVE.md`): Always inspect
+  and modify `TODO.md` and `TODO_ARCHIVE.md` via `{cmd:todo}` (never via `cat`
+  or manual file edits; run `{cmd:todo} -h` for full CLI options).
   - Target selection & views: pass `-C <dir>` (directory relative to `PWD`),
     `-p <project>` / `--project <name>` (`.todo_projects` name/alias), or
     `-f <path>` / `--file <path>` (standalone task file) before commands
@@ -11,13 +11,13 @@
     `{cmd:todo} [FILTER...] [-t|--tree] [-F|--focused] [-s <QUERY>] [-r|--ready] [--prefix <P>] [--archive] [--all] [-n N]`,
     `{cmd:todo} <ID>...` (or `--show <ID>...`), `{cmd:todo} -l|--list [FILTER...] [--full]`,
     `{cmd:todo} --overview [--full]`, `{cmd:todo} --projects`,
-    `{cmd:todo} [FILTER...] --next-id|--next`, `{cmd:todo} [FILTER...] --last-id|--last`,
-    `{cmd:todo} [FILTER...] [-B|--bundle]`. Do not run `{cmd:todo} --all --tree` without `<ID>` or `-n N`.
+    `{cmd:todo} [FILTER...] --next-id|--next`, `{cmd:todo} [FILTER...] --last-id|--last`.
+    Do not run `{cmd:todo} --all --tree` without `<ID>` or `-n N`.
   - Mutate & validate: `{cmd:todo} --add [<PROJECT>] [<PREFIX>] "<title>" [-p <P>] [-q|--quiet] [--next] [--status <S>] [-m "<note>"] [-b '<body_md>'|-]... [--depends <spec>]`
     (auto-assigns and prints `<ID>`; capture via `id=$({cmd:todo} --add -q ...)`),
     `{cmd:todo} --edit <ID>... [--next] [--status <S>] [-t "<title>"] [-m "<note>"] [-b '<body_md>'|-]... [--depends <spec>]`,
-    `{cmd:todo} --append <ID>... [-b '<text>'|-]...` (quote bodies containing backticks or `$`
-    with single quotes `-b '...'` or `-b - <<'EOF'`),
+    `{cmd:todo} --append <ID>... [-b '<text>'|-]...` (quote bodies containing
+    backticks or `$` with single quotes `-b '...'` or `-b - <<'EOF'`),
     `{cmd:todo} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,
     `{cmd:todo} --promote <ID>... [-m "<note>"]`, `{cmd:todo} --status <ID>... <STATUS> [-m "<note>"]`,
     `{cmd:todo} --reopen <ID>... [--status <S>] [-m "<note>"]`,

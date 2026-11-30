@@ -113,7 +113,7 @@ class TestCli(TodoMdTestCase):
         self.assertIn("L Legislative rule task (agents/, AGENTS.md; archived directly by --done)", flat)
         self.assertNotIn("--role", rh.stdout)
         self.assertNotIn("--by-role", rh.stdout)
-        self.assertIn("[-B|--bundle]", rule_txt)
+        self.assertNotIn("[-B|--bundle]", rule_txt)
         agents_doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("~25-30 lines", agents_doc)
         self.assertIn("todo --check", agents_doc)

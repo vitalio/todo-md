@@ -236,8 +236,6 @@ def format_task_card(
     search_pat: re.Pattern[str] | None = None,
     use_color: bool | None = None,
 ) -> str:
-    p_res = base_dir.resolve()
-    workdir = str(p_res)
     tid = str(t["id"]).upper()
     prefix = _task_prefix(tid)
     status = str(t.get("status", "")).upper()

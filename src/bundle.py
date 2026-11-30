@@ -123,8 +123,8 @@ def _build_matched_task_preamble(
     default_act = active_task_filename(base_dir)
     b_res = base_dir.resolve()
     b_workdir = _project_dir_path(base_dir)
-    _ensure_paired_archive_file(base_dir)
     if not matched_tasks:
+        _ensure_paired_archive_file(base_dir)
         return [
             f"Dir: {b_workdir}",
             f"Cmd: {prog_name()}",
@@ -192,10 +192,11 @@ def emit_context_bundle(
     matched_tasks: list[tuple[Path, dict[str, object]]] | None = None,
     explicit_dir: str | None = None,
 ) -> int:
-    _ensure_paired_archive_file(base_dir)
     if matched_tasks:
         for p_dir, _ in matched_tasks:
             _ensure_paired_archive_file(p_dir)
+    else:
+        _ensure_paired_archive_file(base_dir)
     rc, out = _capture(render)
     if rc != 0 or not out.strip():
         sys.stdout.write(out)
@@ -229,8 +230,7 @@ def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, r
     if rc != 0 or not sep or not headers or not all(CONTEXT_HEADER_RE.match(h) for h in headers):
         sys.stdout.write(out)
         return rc
-    t_workdir = _project_dir_path(task_dir)
-    headers = _with_task_headers(headers, opts.role, task_dir=t_workdir)
+    headers = _with_task_headers(headers, opts.role, task_dir=task_dir)
     tid = next((h.split(": ", 1)[1] for h in headers if h.startswith("Task: ")), task_id or "")
     src = TASK_SOURCE_RE.search(body)
     meta = {
@@ -239,7 +239,7 @@ def emit_task_bundle(opts: BundleOptions, task_dir: Path, task_id: str | None, r
         "name": f"{src.group(1) if src else active_task_filename(task_dir)}:{tid}",
         "chain": BUNDLE_CHAIN,
     }
-    _write_stream(opts, headers, meta, body, task_dir=t_workdir)
+    _write_stream(opts, headers, meta, body, task_dir=task_dir)
     return 0
 
 def emit_multi_task_bundle(
@@ -251,7 +251,6 @@ def emit_multi_task_bundle(
 ) -> int:
     if not matched_tasks:
         return 1
-    _ensure_paired_archive_file(base_dir)
     for p_dir, _ in matched_tasks:
         _ensure_paired_archive_file(p_dir)
     pat = compile_search_pattern(search) if search is not None else None

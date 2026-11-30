@@ -436,6 +436,18 @@ class TestBundle(TodoMdTestCase):
         finally:
             ro_dir.chmod(0o755)
 
+        # 4. Same-directory standard project + custom -f file: bundling standard project only creates TODO_ARCHIVE.md
+        co_dir = self.tmp / "prelaunch_coexist"
+        co_dir.mkdir()
+        (co_dir / "TODO.md").write_text("# 🎯 [NEXT] F1: Standard project task\n", encoding="utf-8")
+        (co_dir / "custom.md").write_text("# 🎯 [NEXT] F2: Custom file task\n", encoding="utf-8")
+        (co_dir / ".todo_projects").write_text("std=.\n", encoding="utf-8")
+        r_co = self._run([str(SCRIPT), "-f", str(co_dir / "custom.md"), "-B", "std:F1"], check=True)
+        self.assertTrue((co_dir / "TODO_ARCHIVE.md").is_file())
+        self.assertFalse((co_dir / "custom_ARCHIVE.md").exists())
+        h_co, _ = self._parse(r_co.stdout)
+        self.assertEqual(h_co["Task"], "F1")
+
 
 if __name__ == "__main__":
     unittest.main()
