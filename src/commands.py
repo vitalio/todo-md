@@ -694,7 +694,7 @@ def _normalize_depends_clauses(raw_items: list[str]) -> list[str]:
     for item in raw_items:
         if not item.strip():
             continue
-        for sub_item in re.split(r"[;\r\n]+", item):
+        for sub_item in re.split(r"[,;\r\n]+", item):
             stages, err = parse_depends_clause(sub_item)
             if err:
                 raise SystemExit(
@@ -1261,7 +1261,8 @@ def _rewrite_depends_text(
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        sub_clauses = m.group(1).split(";")
+        raw_rhs = m.group(1)
+        sub_clauses = re.split(r"[,;\r\n]+", raw_rhs)
         parsed_branches: list[list[list[str]]] = []
         valid_line = True
         for sub_c in sub_clauses:
@@ -1298,7 +1299,8 @@ def _rewrite_depends_text(
             branch_strs.append(" -> ".join(", ".join(st) for st in new_stages))
         if line_changed:
             prefix_part = line[:line.lower().index("depends on:") + len("depends on:")]
-            clause_str = "; ".join(branch_strs)
+            sep = "; " if ";" in raw_rhs else ", "
+            clause_str = sep.join(branch_strs)
             lines[idx] = f"{prefix_part} {clause_str}"
             changed = True
     if not changed:

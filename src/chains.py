@@ -711,6 +711,34 @@ def plan_execution_chains(
             min_bug_dist = None
         bug_dist_rank = min_bug_dist if min_bug_dist is not None else 10**9
 
+        comp_open_set = set(comp_open)
+        depth_memo: dict[tuple[Path, str], int] = {}
+        visiting_depth: set[tuple[Path, str]] = set()
+
+        def _node_depth(u: tuple[Path, str]) -> int:
+            if u in depth_memo:
+                return depth_memo[u]
+            if u in visiting_depth:
+                return 1
+            visiting_depth.add(u)
+            parent_depths = [
+                _node_depth(p)
+                for p in act_prereqs.get(u, [])
+                if p != u and p in comp_open_set
+            ]
+            visiting_depth.discard(u)
+            d_val = (max(parent_depths) + 1) if parent_depths else 1
+            depth_memo[u] = d_val
+            return d_val
+
+        dag_depth = max((_node_depth(u) for u in comp_open), default=0)
+        repo_open_counts: dict[Path, int] = {}
+        for u in comp_open:
+            r_key = _project_dir_path(u[0]).resolve()
+            repo_open_counts[r_key] = repo_open_counts.get(r_key, 0) + 1
+        max_repo_open_count = max(repo_open_counts.values(), default=0)
+        critical_path_steps = max(dag_depth, max_repo_open_count)
+
         open_statuses = [ACTIVE_STATUS_ORDER.get(str(nodes[u]["status"]), 99) for u in comp_open]
         remaining_effort = open_count
         weighted_denom = done_count + remaining_effort
@@ -770,6 +798,9 @@ def plan_execution_chains(
             "done_count": done_count,
             "total_tasks": total_tasks,
             "progress_pct": progress_pct,
+            "dag_depth": dag_depth,
+            "max_repo_open_count": max_repo_open_count,
+            "critical_path_steps": critical_path_steps,
             "remaining_effort": remaining_effort,
             "weighted_velocity": weighted_velocity,
             "ready_bugs": ready_bugs,
@@ -784,19 +815,63 @@ def plan_execution_chains(
     chain_entries = [_build_chain_entry(root, comp_open) for root, comp_open in root_cones]
     chain_entries.sort(key=lambda entry: entry["rank_key"])  # type: ignore[arg-type, return-value]
 
+    for rank_idx, chain_entry in enumerate(chain_entries):
+        members: list[tuple[Path, str]] = chain_entry["open_nodes"]  # type: ignore[assignment]
+        for member in members:
+            best_chain_rank.setdefault(member, rank_idx)
+    for member in active_list:
+        best_chain_rank.setdefault(member, len(chain_entries))
+    all_ready_nodes = [
+        u
+        for u in ranked_active
+        if _is_ready_in_dag(nodes, prereqs, u, include_hold=include_hold)
+    ]
+    all_ready_nodes.sort(key=_node_rank)
+    ready_set_all = set(all_ready_nodes)
+
+    lane_candidates: list[tuple[Path, str]] = list(all_ready_nodes)
+    for u in ranked_active:
+        if u not in ready_set_all and str(nodes[u]["status"]) == "WIP":
+            lane_candidates.append(u)
+
+    repo_primary_wip: dict[Path, tuple[Path, str]] = {}
+    for u in lane_candidates:
+        if str(nodes[u]["status"]) == "WIP":
+            r_dir = _project_dir_path(u[0]).resolve()
+            repo_primary_wip.setdefault(r_dir, u)
+
+    lane_by_node: dict[tuple[Path, str], int] = {}
+    repo_queue_pos_by_node: dict[tuple[Path, str], int] = {}
+    repo_assigned_lane: dict[Path, int] = {}
+    repo_seen_count: dict[Path, int] = {}
+    next_lane_num = 1
+
+    ordered_lane_candidates: list[tuple[Path, str]] = []
+    seen_cand: set[tuple[Path, str]] = set()
+    for u in lane_candidates:
+        r_dir = _project_dir_path(u[0]).resolve()
+        wip_u = repo_primary_wip.get(r_dir)
+        if wip_u is not None and wip_u not in seen_cand:
+            seen_cand.add(wip_u)
+            ordered_lane_candidates.append(wip_u)
+        if u not in seen_cand:
+            seen_cand.add(u)
+            ordered_lane_candidates.append(u)
+
+    for u in ordered_lane_candidates:
+        r_dir = _project_dir_path(u[0]).resolve()
+        pos = repo_seen_count.get(r_dir, 0) + 1
+        repo_seen_count[r_dir] = pos
+        repo_queue_pos_by_node[u] = pos
+        if r_dir not in repo_assigned_lane:
+            repo_assigned_lane[r_dir] = next_lane_num
+            lane_by_node[u] = next_lane_num
+            next_lane_num += 1
+
+    wavefront_threads = len(repo_assigned_lane)
+
     if ready_only:
-        for rank_idx, chain_entry in enumerate(chain_entries):
-            members: list[tuple[Path, str]] = chain_entry["open_nodes"]  # type: ignore[assignment]
-            for member in members:
-                best_chain_rank.setdefault(member, rank_idx)
-        for member in active_list:
-            best_chain_rank.setdefault(member, len(chain_entries))
-        ready_nodes = [
-            u
-            for u in ranked_active
-            if _is_ready_in_dag(nodes, prereqs, u, include_hold=include_hold)
-        ]
-        ready_nodes.sort(key=_node_rank)
+        ready_nodes = list(all_ready_nodes)
         if limit is not None:
             ready_nodes = ready_nodes[:limit]
         return {
@@ -809,6 +884,9 @@ def plan_execution_chains(
             "is_momentum_next": is_momentum_next,
             "ready_unblocks": ready_unblocks,
             "immediate_ready_targets": immediate_ready_targets,
+            "lane_by_node": lane_by_node,
+            "repo_queue_pos": repo_queue_pos_by_node,
+            "wavefront_threads": wavefront_threads,
             "chains": [],
             "chain_stats": [],
             "standalone": [],
@@ -872,9 +950,12 @@ def plan_execution_chains(
         "is_momentum_next": is_momentum_next,
         "ready_unblocks": ready_unblocks,
         "immediate_ready_targets": immediate_ready_targets,
+        "lane_by_node": lane_by_node,
+        "repo_queue_pos": repo_queue_pos_by_node,
+        "wavefront_threads": wavefront_threads,
         "chains": chains,
         "chain_stats": chain_entries,
         "standalone": standalone,
-        "ready_tasks": [],
+        "ready_tasks": all_ready_nodes,
     }
 

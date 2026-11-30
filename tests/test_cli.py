@@ -97,9 +97,8 @@ class TestCli(TodoMdTestCase):
         self.assertIn("do not add a", rule_txt)
         self.assertIn("separate `- Order:` field", rule_txt)
         self.assertIn("auto-assigns and prints `<ID>`", rule_txt)
-        self.assertIn('"X, A -> B, Y"`', rule_txt)
-        self.assertIn('"(X, A) -> (B, Y)"', rule_txt)
-        self.assertIn('"X, Y; A -> B"', rule_txt)
+        self.assertIn('--depends "A, B -> C, D -> E"', rule_txt)
+        self.assertNotIn('"(X, A) -> (B, Y)"', rule_txt)
         self.assertNotIn("Status readiness contract:", rule_txt)
         self.assertNotIn("Task ID prefixes (`A-Z`):", rule_txt)
         self.assertNotIn("context-bundle-protocol", rule_txt)
@@ -123,8 +122,9 @@ class TestCli(TodoMdTestCase):
         self.assertIn("todo --ids", agents_doc)
         self.assertIn("todo <ID> -F", agents_doc)
         self.assertIn("todo --next-id <ID>", agents_doc)
-        for unimpl in ("todo HOLD -B", "Lane 1..K", "[⏳ repo #N]"):
-            self.assertNotIn(unimpl, agents_doc)
+        self.assertIn("todo HOLD -B", agents_doc)
+        self.assertIn("Lane 1..K", agents_doc)
+        self.assertIn("Blocks: ...", agents_doc)
         self.assertIn("-B, --bundle", rh.stdout)
         self.assertFalse((ROOT / "install.ps1").exists())
 

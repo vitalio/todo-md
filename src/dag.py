@@ -354,23 +354,36 @@ def _task_dependency_info(
     base_dir: Path,
     task: dict[str, object],
     explicit_dir: str | None = None,
+    context_dir: Path | None = None,
 ) -> tuple[bool, str]:
     sec = str(task["section"])
     _, syntax_errs = parse_dependency_clauses(sec)
     deps = parse_task_dependencies(sec)
     dag = None if syntax_errs else _task_dag(base_dir, task, explicit_dir=explicit_dir)
     dag_suffix = _dag_blocked_suffix(dag) if dag is not None else ""
+    blocks_suffix = ""
+    if str(task.get("status", "")).upper() == "HOLD":
+        ctx_d = (context_dir or base_dir).resolve()
+        ctx_exp = explicit_dir if ctx_d == base_dir.resolve() else str(ctx_d)
+        blk_refs = _collect_blocked_dependent_refs(
+            ctx_d,
+            str(task["id"]),
+            target_dir=base_dir,
+            explicit_dir=ctx_exp,
+        )
+        if blk_refs:
+            blocks_suffix = f" [blocks: {', '.join(blk_refs)}]"
     if not deps and not syntax_errs:
-        return (True, dag_suffix) if dag_suffix else (False, "")
+        return (True, f"{dag_suffix}{blocks_suffix}") if dag_suffix else (False, blocks_suffix)
     resolved = resolve_dependency_statuses(base_dir, deps, explicit_dir=explicit_dir) if deps else []
     blocked = [f"{r} ({st})" for r, st, _ in resolved if st not in SATISFIED_STATUSES]
     if syntax_errs and not blocked:
-        return True, f" [blocked: syntax error: {'; '.join(syntax_errs)}]"
+        return True, f" [blocked: syntax error: {'; '.join(syntax_errs)}]{blocks_suffix}"
     if dag_suffix:
-        return True, dag_suffix
+        return True, f"{dag_suffix}{blocks_suffix}"
     if not blocked and not syntax_errs:
-        return False, " [deps: DONE]"
-    return True, f" [blocked: {', '.join(blocked)}]"
+        return False, f" [deps: DONE]{blocks_suffix}"
+    return True, f" [blocked: {', '.join(blocked)}]{blocks_suffix}"
 
 def _is_task_blocked(
     base_dir: Path,
@@ -404,6 +417,17 @@ def build_execution_chain_dag(
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_resolved = ws_root.resolve()
     cwd_resolved = Path.cwd().resolve()
+    shared = _ACTIVE_DISCOVERY
+    dag_cache_key = (
+        b_res,
+        explicit_dir,
+        include_done,
+        cwd_resolved,
+        _ACTIVE_FILE_PAIR,
+        _ACTIVE_FILE_CONTEXT_DIR,
+    )
+    if shared is not None and dag_cache_key in shared.chain_dags:
+        return shared.chain_dags[dag_cache_key]
 
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     has_cfg = has_todo_projects_config(b_res, explicit_dir=explicit_dir)
@@ -838,7 +862,7 @@ def build_execution_chain_dag(
                     }
                 archived_tasks.append(arch_key)
 
-    return {
+    result_dag: dict[str, object] = {
         "nodes": nodes,
         "archived_tasks": archived_tasks,
         "prereqs": prereqs,
@@ -860,6 +884,129 @@ def build_execution_chain_dag(
         "scope_review_tasks": scope_review_tasks,
         "include_done": include_done,
     }
+    if shared is not None:
+        shared.chain_dags[dag_cache_key] = result_dag
+    return result_dag
+
+def _resolve_blocked_dependents_in_dag(
+    base_dir: Path,
+    task_id: str,
+    target_dir: Path | None = None,
+    explicit_dir: str | None = None,
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    b_res = base_dir.resolve()
+    t_res = canonical_project_target(target_dir if target_dir is not None else b_res).resolve()
+    tid_up = task_id.strip().upper()
+    dag = build_execution_chain_dag(b_res, explicit_dir=explicit_dir, include_done=False)
+    nodes: dict[tuple[Path, str], dict[str, object]] = dag["nodes"]  # type: ignore[assignment]
+    dependents: dict[tuple[Path, str], list[tuple[Path, str]]] = dag["dependents"]  # type: ignore[assignment]
+    topo_order: list[tuple[Path, str]] = dag["topo_order"]  # type: ignore[assignment]
+    order_idx: dict[tuple[Path, str], int] = dag.get("order_idx", {})  # type: ignore[assignment]
+    ws_res = _workspace_root_cached(b_res, explicit_dir=explicit_dir).resolve()
+    is_orch = bool(dag.get("is_orchestrator"))
+
+    root_key = (t_res, tid_up)
+    if root_key not in dependents:
+        alt_key = (_project_dir_path(t_res), tid_up)
+        if alt_key in dependents:
+            root_key = alt_key
+        else:
+            return [], []
+
+    def _is_open_dependent(k: tuple[Path, str]) -> bool:
+        nd = nodes.get(k)
+        if nd is None or not nd.get("exists"):
+            return False
+        st = str(nd.get("status", "")).upper()
+        return st in ACTIVE_STATUS_ORDER and st not in SATISFIED_STATUSES and st not in ("DONE", "CANCELED")
+
+    direct_set: set[tuple[Path, str]] = {
+        v for v in dependents.get(root_key, []) if v != root_key and _is_open_dependent(v)
+    }
+    if not direct_set:
+        return [], []
+
+    trans_set: set[tuple[Path, str]] = set()
+    stack = list(direct_set)
+    while stack:
+        cur = stack.pop()
+        if cur in trans_set or cur == root_key:
+            continue
+        trans_set.add(cur)
+        for nxt in dependents.get(cur, []):
+            if nxt != root_key and nxt not in trans_set and _is_open_dependent(nxt):
+                stack.append(nxt)
+
+    topo_pos = {u: idx for idx, u in enumerate(topo_order)}
+
+    def _fmt_dep_ref(k: tuple[Path, str]) -> str:
+        ndir, ntid = k
+        if _project_dir_path(ndir) == _project_dir_path(t_res) and not (is_orch and _project_dir_path(t_res) != _project_dir_path(b_res)):
+            if not is_orch or _project_dir_path(ndir) == _project_dir_path(b_res):
+                return ntid
+        if _project_dir_path(ndir) == _project_dir_path(b_res):
+            return ntid
+        return f"{project_display_name(ndir, ws_res, b_res)}:{ntid}"
+
+    def _sort_key(k: tuple[Path, str]) -> tuple[int, int, str]:
+        return (
+            topo_pos.get(k, len(topo_pos) + order_idx.get(k, 0)),
+            order_idx.get(k, 0),
+            _fmt_dep_ref(k),
+        )
+
+    ordered_direct = sorted(direct_set, key=_sort_key)
+    ordered_trans = sorted(trans_set, key=_sort_key)
+
+    def _to_items(keys: list[tuple[Path, str]]) -> list[tuple[str, str, str]]:
+        out: list[tuple[str, str, str]] = []
+        for k in keys:
+            nd = nodes[k]
+            st = str(nd["status"]).upper()
+            emoji = VALID_STATUSES.get(st, str(nd.get("emoji", "")))
+            out.append((_fmt_dep_ref(k), st, emoji))
+        return out
+
+    return _to_items(ordered_direct), _to_items(ordered_trans)
+
+def _collect_blocked_dependent_refs(
+    base_dir: Path,
+    task_id: str,
+    target_dir: Path | None = None,
+    explicit_dir: str | None = None,
+) -> list[str]:
+    _, trans_items = _resolve_blocked_dependents_in_dag(
+        base_dir,
+        task_id,
+        target_dir=target_dir,
+        explicit_dir=explicit_dir,
+    )
+    return [ref for ref, _, _ in trans_items]
+
+@_discovery_scoped
+def format_blocked_dependents_summary(
+    base_dir: Path,
+    task_id: str,
+    explicit_dir: str | None = None,
+    target_dir: Path | None = None,
+) -> str | None:
+    direct_items, trans_items = _resolve_blocked_dependents_in_dag(
+        base_dir,
+        task_id,
+        target_dir=target_dir,
+        explicit_dir=explicit_dir,
+    )
+    if not trans_items:
+        return None
+    n_direct = len(direct_items)
+    n_trans = len(trans_items)
+    item_strs = [
+        (f"{ref} {emoji} [{st}]".replace("  ", " ") if emoji else f"{ref} [{st}]")
+        for ref, st, emoji in trans_items
+    ]
+    if n_trans > n_direct:
+        return f"Blocks ({n_direct} direct, {n_trans} transitive): {', '.join(item_strs)}"
+    return f"Blocks ({n_direct} open): {', '.join(item_strs)}"
 
 def compute_unblock_counts(
     nodes: dict[tuple[Path, str], dict[str, object]],

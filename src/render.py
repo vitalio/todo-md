@@ -53,34 +53,46 @@ def _format_task_for_summary(
     full: bool = False,
     base_dir: Path | None = None,
     proj_prefix: str | None = None,
+    context_dir: Path | None = None,
+    explicit_dir: str | None = None,
 ) -> str:
     sec = str(task["section"]).rstrip()
+    tid = str(task["id"])
     if proj_prefix:
         lines = sec.splitlines()
-        tid = str(task["id"])
         lines[0] = lines[0].replace(f"] {tid}:", f"] {proj_prefix}:{tid}:", 1)
         sec = "\n".join(lines)
-    dep_line = (
-        format_dependency_summary(base_dir, str(task["section"]))
-        if base_dir
-        else None
-    )
+    footer_lines: list[str] = []
+    if base_dir is not None:
+        dep_line = format_dependency_summary(base_dir, str(task["section"]), explicit_dir=explicit_dir)
+        if dep_line:
+            footer_lines.append(dep_line)
+        ctx_d = (context_dir or base_dir).resolve()
+        ctx_exp = explicit_dir if ctx_d == base_dir.resolve() else str(ctx_d)
+        blk_line = format_blocked_dependents_summary(
+            ctx_d,
+            tid,
+            explicit_dir=ctx_exp,
+            target_dir=base_dir,
+        )
+        if blk_line:
+            footer_lines.append(blk_line)
+    footer = "\n".join(footer_lines)
     status = str(task["status"])
     if full or status in ("WIP", "NEXT", "QUESTION"):
-        return f"{sec}\n{dep_line}" if dep_line else sec
+        return f"{sec}\n{footer}" if footer else sec
     lines = sec.splitlines()
     heading = lines[0]
     body_non_empty = [l for l in lines[1:] if l.strip()]
     if not body_non_empty:
-        return heading
+        return f"{heading}\n{footer}" if footer else heading
     if len(body_non_empty) == 1:
         out = f"{heading}\n\n{body_non_empty[0]}"
-        return f"{out}\n{dep_line}" if dep_line else out
-    tid = str(task["id"])
+        return f"{out}\n{footer}" if footer else out
     ref_cmd = f"{proj_prefix}:{tid}" if proj_prefix else tid
     extra = len(body_non_empty) - 1
     out = f"{heading}\n\n{body_non_empty[0]}\n*(+{extra} more line{'s' if extra != 1 else ''} — run `{prog_name()} {ref_cmd}` to view full task)*"
-    return f"{out}\n{dep_line}" if dep_line else out
+    return f"{out}\n{footer}" if footer else out
 
 @_discovery_scoped
 def cmd_summary(
@@ -131,22 +143,19 @@ def cmd_summary(
 
     if not has_filter:
         if active_tasks:
-            if full:
-                sys.stdout.write(todo_text + "\n\n")
-            else:
-                ordered = sorted(
-                    enumerate(active_tasks),
-                    key=lambda iv: (ACTIVE_STATUS_ORDER.get(str(iv[1]["status"]), 99), iv[0]),
-                )
-                has_expanded = any(
-                    str(t["status"]) in ("WIP", "NEXT", "QUESTION")
-                    for _, t in ordered
-                )
-                rendered = [
-                    _format_task_for_summary(t, full=(not has_expanded and idx == 0), base_dir=base_dir)
-                    for idx, (_, t) in enumerate(ordered)
-                ]
-                sys.stdout.write("\n\n".join(rendered) + "\n\n")
+            ordered = sorted(
+                enumerate(active_tasks),
+                key=lambda iv: (ACTIVE_STATUS_ORDER.get(str(iv[1]["status"]), 99), iv[0]),
+            )
+            has_expanded = any(
+                str(t["status"]) in ("WIP", "NEXT", "QUESTION")
+                for _, t in ordered
+            )
+            rendered = [
+                _format_task_for_summary(t, full=(full or (not has_expanded and idx == 0)), base_dir=base_dir)
+                for idx, (_, t) in enumerate(ordered)
+            ]
+            sys.stdout.write("\n\n".join(rendered) + "\n\n")
         else:
             sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
         sys.stdout.write("---\n")
@@ -235,14 +244,25 @@ def format_task_card(
     include_headers: bool = True,
     search_pat: re.Pattern[str] | None = None,
     use_color: bool | None = None,
+    context_dir: Path | None = None,
+    explicit_dir: str | None = None,
 ) -> str:
     tid = str(t["id"]).upper()
     prefix = _task_prefix(tid)
     status = str(t.get("status", "")).upper()
     base_title, _ = _strip_heading_note(str(t["title"]))
     section = str(t["section"])
-    dep_line = format_dependency_summary(base_dir, section)
-    dep_block = f"\n{dep_line}" if dep_line else ""
+    dep_line = format_dependency_summary(base_dir, section, explicit_dir=explicit_dir)
+    ctx_d = (context_dir or base_dir).resolve()
+    ctx_exp = explicit_dir if ctx_d == base_dir.resolve() else str(ctx_d)
+    blk_line = format_blocked_dependents_summary(
+        ctx_d,
+        tid,
+        explicit_dir=ctx_exp,
+        target_dir=base_dir,
+    )
+    footer_lines = [ln for ln in (dep_line, blk_line) if ln]
+    dep_block = ("\n" + "\n".join(footer_lines)) if footer_lines else ""
     body_block = f"# {t['file']}:{t['line']}\n{section}{dep_block}\n"
     if not include_headers:
         out = body_block
@@ -267,6 +287,8 @@ def cmd_show(
     search: str | None = None,
     use_color: bool | None = None,
     project_label: str | None = None,
+    context_dir: Path | None = None,
+    explicit_dir: str | None = None,
 ) -> int:
     target = task_id.strip().upper()
     p_res = base_dir.resolve()
@@ -284,7 +306,17 @@ def cmd_show(
         if pat is not None and not task_matches_pattern(t, pat, base_dir, project_label=project_label):
             sys.stderr.write(f"{prog_name()}: no tasks match {search!r}\n")
             return 1
-        sys.stdout.write(format_task_card(base_dir, t, include_headers=True, search_pat=pat, use_color=use_color))
+        sys.stdout.write(
+            format_task_card(
+                base_dir,
+                t,
+                include_headers=True,
+                search_pat=pat,
+                use_color=use_color,
+                context_dir=context_dir,
+                explicit_dir=explicit_dir,
+            )
+        )
         return 0
     sys.stderr.write(f"{prog_name()}: task {target!r} not found in TODO*.md under {base_dir}\n")
     return 1
@@ -388,6 +420,8 @@ _ROW_TAG_TOKEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"🏁 FINAL\b"), ANSI_PERK_FINAL_SGR),
     (re.compile(r"⚡ STAGE\b"), ANSI_PERK_STAGE_SGR),
     (re.compile(r"🔥 COMBO\b"), ANSI_PERK_COMBO_SGR),
+    (re.compile(r"\[🧵 Lane \d+\]"), ANSI_PERK_STAGE_SGR),
+    (re.compile(r"\[⏳ repo #\d+\]"), ANSI_BLOCKED_SGR),
     (re.compile(r"🟢 ready: \+\d+"), ANSI_READY_SGR),
     (re.compile(r"🟢 ready\b"), ANSI_READY_SGR),
     (re.compile(r"⛓️ chain: \d+"), ANSI_CHAIN_STAT_SGR),
@@ -442,6 +476,12 @@ def _style_overall_progress_header(
         styled,
     )
     styled = re.sub(
+        r"🧵 \d+ lanes",
+        lambda m: _sgr_wrap(m.group(0), ANSI_PERK_STAGE_SGR),
+        styled,
+        count=1,
+    )
+    styled = re.sub(
         r"⏳ \d+ blocked",
         lambda m: _sgr_wrap(m.group(0), ANSI_BLOCKED_SGR),
         styled,
@@ -494,6 +534,14 @@ def _style_chain_header_line(
         done_num = int(frac_str.split("/", 1)[0])
         pct_sgr = ANSI_PCT_DONE_SGR if pct_str == "100%" else ANSI_PCT_SGR
         frac_sgr = ANSI_STAT_FRAC_SGR if done_num > 0 else ANSI_STAT_ZERO_SGR
+        step_m = re.match(r"^(⚡ \d+ steps)( · )(.*)$", rest)
+        if step_m is not None:
+            step_tok, _, tail_rest = step_m.groups()
+            rest = (
+                f"{_sgr_wrap(step_tok, ANSI_PERK_STAGE_SGR, base_sgr)}"
+                f" {_sgr_wrap('·', ANSI_SEP_SGR, base_sgr)} "
+                f"{tail_rest}"
+            )
         lines[0] = (
             f"{lead}"
             f"{_sgr_wrap(pct_str, pct_sgr, base_sgr)}"
@@ -1123,6 +1171,8 @@ def cmd_workspace_summary(
                 full=(full or (not has_expanded and idx == 0)),
                 base_dir=proj_dir,
                 proj_prefix=name,
+                context_dir=b_res,
+                explicit_dir=explicit_dir,
             )
             if search_pat is not None and is_m:
                 txt = _highlight_search_matches(txt, search_pat, use_color=use_color)
@@ -1224,7 +1274,7 @@ def cmd_workspace_list(
     def _ws_dep_info(proj_dir: Path, t: dict[str, object]) -> tuple[bool, str]:
         key = (proj_dir, str(t["file"]), str(t["id"]).upper())
         if key not in dep_cache:
-            dep_cache[key] = _task_dependency_info(proj_dir, t)
+            dep_cache[key] = _task_dependency_info(proj_dir, t, context_dir=b_res)
         return dep_cache[key]
 
     focus_set, focus_unscoped = _normalize_target_refs(b_res, focus, explicit_dir=explicit_dir)
@@ -1498,7 +1548,14 @@ def cmd_next_id(
             b_res_c = base_dir.resolve()
             ws_res_c = _workspace_root_cached(b_res_c, explicit_dir=explicit_dir).resolve()
             plabel_c = project_display_name(r_dir.resolve(), ws_res_c, b_res_c)
-            return cmd_show(r_dir, r_tid, search=search, project_label=plabel_c)
+            return cmd_show(
+                r_dir,
+                r_tid,
+                search=search,
+                project_label=plabel_c,
+                context_dir=b_res_c,
+                explicit_dir=explicit_dir,
+            )
         sys.stdout.write(f"{tid_ref}\n")
         return 0
 
@@ -1621,7 +1678,14 @@ def cmd_next_id(
     )
     if show_card:
         plabel_b = project_display_name(best_u[0].resolve(), ws_res, b_res)
-        return cmd_show(best_u[0], best_u[1], search=search, project_label=plabel_b)
+        return cmd_show(
+            best_u[0],
+            best_u[1],
+            search=search,
+            project_label=plabel_b,
+            context_dir=b_res,
+            explicit_dir=explicit_dir,
+        )
     next_act = _format_next_id_ref(best_u, b_res, ws_res)
     sys.stdout.write(f"{next_act}\n")
     return 0

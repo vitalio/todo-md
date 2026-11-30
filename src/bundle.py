@@ -257,7 +257,14 @@ def emit_multi_task_bundle(
     card_bodies: list[str] = []
     for p_dir, t in matched_tasks:
         card_bodies.append(
-            format_task_card(p_dir, t, include_headers=False, search_pat=pat).rstrip()
+            format_task_card(
+                p_dir,
+                t,
+                include_headers=False,
+                search_pat=pat,
+                context_dir=base_dir,
+                explicit_dir=explicit_dir,
+            ).rstrip()
         )
     prompt_body = "\n\n".join(card_bodies) + "\n"
     headers, tid_csv, src_file = _build_matched_task_preamble(

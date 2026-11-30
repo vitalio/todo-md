@@ -460,7 +460,18 @@ def _show_tasks(
         if len(refs) == 1 and search is None:
             tdir, tid = resolve_project_task_ref(base_dir, refs[0], explicit_dir=explicit_dir)
             plabel = project_display_name(tdir.resolve(), ws_root, ctx_res)
-            return emit_task_bundle(bundle, tdir, tid, lambda: cmd_show(tdir, tid, project_label=plabel))
+            return emit_task_bundle(
+                bundle,
+                tdir,
+                tid,
+                lambda: cmd_show(
+                    tdir,
+                    tid,
+                    project_label=plabel,
+                    context_dir=ctx_res,
+                    explicit_dir=ctx_exp,
+                ),
+            )
         matched: list[tuple[Path, dict[str, object]]] = []
         pat = compile_search_pattern(search) if search is not None else None
         for ref in refs:
@@ -488,7 +499,17 @@ def _show_tasks(
         plabel = project_display_name(tdir.resolve(), ws_root, ctx_res)
         if n > 0:
             sys.stdout.write("\n")
-        rc = max(rc, cmd_show(tdir, tid, search=search, project_label=plabel))
+        rc = max(
+            rc,
+            cmd_show(
+                tdir,
+                tid,
+                search=search,
+                project_label=plabel,
+                context_dir=ctx_res,
+                explicit_dir=ctx_exp,
+            ),
+        )
     return rc
 
 
@@ -725,9 +746,23 @@ def _quest_log(
                 active_bundle,
                 l_dir,
                 l_tid,
-                lambda: cmd_show(l_dir, l_tid, search=search, project_label=plabel_l),
+                lambda: cmd_show(
+                    l_dir,
+                    l_tid,
+                    search=search,
+                    project_label=plabel_l,
+                    context_dir=b_res_l,
+                    explicit_dir=explicit_dir,
+                ),
             )
-        return cmd_show(l_dir, l_tid, search=search, project_label=plabel_l)
+        return cmd_show(
+            l_dir,
+            l_tid,
+            search=search,
+            project_label=plabel_l,
+            context_dir=b_res_l,
+            explicit_dir=explicit_dir,
+        )
 
     # 3. Handle explicit --show or bare todo <ID>... (or todo <project> <ID>...)
     is_bare_id_card = bool(
@@ -762,21 +797,22 @@ def _quest_log(
             context_explicit_dir=explicit_dir,
         )
 
-    # 4. Handle -B / --bundle full-card prompt for REVIEW (e.g. todo REVIEW -B, todo <project> REVIEW -B)
+    # 4. Handle -B / --bundle full-card prompt for REVIEW or HOLD (e.g. todo REVIEW -B, todo HOLD -B, todo <project> HOLD -B)
     if (
         active_bundle.enabled
-        and status_set == frozenset({"REVIEW"})
+        and status_set in (frozenset({"REVIEW"}), frozenset({"HOLD"}))
         and not list_flag
         and not overview_flag
         and not tree
     ):
-        matched_rev = _collect_filtered_tasks(base_dir, explicit_dir, o)
-        if not matched_rev:
+        matched_cards = _collect_filtered_tasks(base_dir, explicit_dir, o)
+        if not matched_cards:
             target_d = proj_filters[0] if len(proj_filters) == 1 else base_dir
-            sys.stderr.write(f"{prog}: no matching REVIEW tasks found under {target_d}\n")
+            st_lbl = next(iter(status_set))
+            sys.stderr.write(f"{prog}: no matching {st_lbl} tasks found under {target_d}\n")
             return 1
         return emit_multi_task_bundle(
-            active_bundle, base_dir, matched_rev, search=search, explicit_dir=explicit_dir
+            active_bundle, base_dir, matched_cards, search=search, explicit_dir=explicit_dir
         )
 
     filter_refs = [
@@ -805,7 +841,17 @@ def _quest_log(
                 if n > 0:
                     sys.stdout.write("\n")
                 plabel_s = project_display_name(sdir.resolve(), ws_res, b_res)
-                show_rc = max(show_rc, cmd_show(sdir, str(st["id"]).upper(), search=search, project_label=plabel_s))
+                show_rc = max(
+                    show_rc,
+                    cmd_show(
+                        sdir,
+                        str(st["id"]).upper(),
+                        search=search,
+                        project_label=plabel_s,
+                        context_dir=b_res,
+                        explicit_dir=explicit_dir,
+                    ),
+                )
             return show_rc
 
         eff_full = True if (full and not overview_flag) else full

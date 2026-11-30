@@ -26,7 +26,7 @@ VERSION = "0.58.0"
 REPO_MARKER = "todo-md-repo: vitalio/todo-md"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/todo-md/main/todo"
 FENCE = chr(96) * 3
-EMBEDDED_RULE_TODO = '# Description: Structured Markdown task management (TODO.md, TODO_ARCHIVE.md)\n- Task management (`{cmd:todo}`: `TODO.md`, `TODO_ARCHIVE.md`): Always inspect\n  and modify `TODO.md` and `TODO_ARCHIVE.md` via `{cmd:todo}` (never via `cat`\n  or manual file edits; run `{cmd:todo} -h` for full CLI options).\n  - Target selection & views: pass `-C <dir>` (directory relative to `PWD`),\n    `-p <project>` / `--project <name>` (`.todo_projects` name/alias), or\n    `-f <path>` / `--file <path>` (standalone task file) before commands\n    (keeping `-p <P>` inside `--add` for ID prefix, or `<project>:<ID>` on\n    task refs; `-p <project>`, positional `<project>`, and `<project>:<ID>`\n    require `.todo_projects`). Views & queries (`[PROJECT|ID|STATUS...]`):\n    `{cmd:todo} [FILTER...] [-t|--tree] [-F|--focused] [-s <QUERY>]`\n    `[-r|--ready] [--prefix <P>] [--archive] [--all] [-n N]`,\n    `{cmd:todo} <ID>...` (or `--show <ID>...`),\n    `{cmd:todo} -l|--list [FILTER...] [--full]`,\n    `{cmd:todo} --overview [--full]`, `{cmd:todo} --projects`,\n    `{cmd:todo} [FILTER...] --next-id|--next`,\n    `{cmd:todo} [FILTER...] --last-id|--last`.\n    Do not run `{cmd:todo} --all --tree` without `<ID>` or `-n N`.\n  - Mutate & validate:\n    `{cmd:todo} --add [<PROJECT>] [<PREFIX>] "<title>" [-p <P>] [-q|--quiet]`\n    `[--next] [--status <S>] [-m "<note>"] [-b \'<body_md>\'|-]...`\n    `[--depends <spec>]` (auto-assigns and prints `<ID>`; capture via\n    `id=$({cmd:todo} --add -q ...)`),\n    `{cmd:todo} --edit <ID>... [--next] [--status <S>] [-t "<title>"]`\n    `[-m "<note>"] [-b \'<body_md>\'|-]... [--depends <spec>]`,\n    `{cmd:todo} --append <ID>... [-b \'<text>\'|-]...` (quote bodies containing\n    backticks or `$` with single quotes `-b \'...\'` or `-b - <<\'EOF\'`),\n    `{cmd:todo} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,\n    `{cmd:todo} --promote <ID>... [-m "<note>"]`,\n    `{cmd:todo} --status <ID>... <STATUS> [-m "<note>"]`,\n    `{cmd:todo} --reopen <ID>... [--status <S>] [-m "<note>"]`,\n    `{cmd:todo} --done <ID|REVIEW>... [-m "<note>"] [--archive]`,\n    `{cmd:todo} --cancel <ID>... [-m "<reason>"]`, `{cmd:todo} --check`.\n  - Dependencies (`--depends` and `- Depends on:`): use `,` for parallel items\n    (`A,B`), `->` for sequential stages (`"A -> B -> C"`), and `;` (or repeated\n    `--depends`) for independent AND branches (`"A -> B; C -> D"`; do not add a\n    separate `- Order:` field). Because `,` binds tighter than `->`,\n    `"X, A -> B, Y"` parses as `"(X, A) -> (B, Y)"`; separate parallel items\n    with `;` (`"X, Y; A -> B"`).\n'
+EMBEDDED_RULE_TODO = '# Description: Structured Markdown task management (TODO.md, TODO_ARCHIVE.md)\n- Task management (`{cmd:todo}`: `TODO.md`, `TODO_ARCHIVE.md`): Always inspect\n  and modify `TODO.md` and `TODO_ARCHIVE.md` via `{cmd:todo}` (never via `cat`\n  or manual file edits; run `{cmd:todo} -h` for full CLI options).\n  - Target selection & views: pass `-C <dir>` (directory relative to `PWD`),\n    `-p <project>` / `--project <name>` (`.todo_projects` name/alias), or\n    `-f <path>` / `--file <path>` (standalone task file) before commands\n    (keeping `-p <P>` inside `--add` for ID prefix, or `<project>:<ID>` on\n    task refs; `-p <project>`, positional `<project>`, and `<project>:<ID>`\n    require `.todo_projects`). Views & queries (`[PROJECT|ID|STATUS...]`):\n    `{cmd:todo} [FILTER...] [-t|--tree] [-F|--focused] [-s <QUERY>]`\n    `[-r|--ready] [--prefix <P>] [--archive] [--all] [-n N]`,\n    `{cmd:todo} <ID>...` (or `--show <ID>...`),\n    `{cmd:todo} -l|--list [FILTER...] [--full]`,\n    `{cmd:todo} --overview [--full]`, `{cmd:todo} --projects`,\n    `{cmd:todo} [FILTER...] --next-id|--next`,\n    `{cmd:todo} [FILTER...] --last-id|--last`.\n    Do not run `{cmd:todo} --all --tree` without `<ID>` or `-n N`.\n  - Mutate & validate:\n    `{cmd:todo} --add [<PROJECT>] [<PREFIX>] "<title>" [-p <P>] [-q|--quiet]`\n    `[--next] [--status <S>] [-m "<note>"] [-b \'<body_md>\'|-]...`\n    `[--depends <spec>]` (auto-assigns and prints `<ID>`; capture via\n    `id=$({cmd:todo} --add -q ...)`),\n    `{cmd:todo} --edit <ID>... [--next] [--status <S>] [-t "<title>"]`\n    `[-m "<note>"] [-b \'<body_md>\'|-]... [--depends <spec>]`,\n    `{cmd:todo} --append <ID>... [-b \'<text>\'|-]...` (quote bodies containing\n    backticks or `$` with single quotes `-b \'...\'` or `-b - <<\'EOF\'`),\n    `{cmd:todo} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,\n    `{cmd:todo} --promote <ID>... [-m "<note>"]` (promote satisfied scoped\n    `HOLD`/`NEW` to `🎯 [NEXT]`),\n    `{cmd:todo} --status <ID>... <STATUS> [-m "<note>"]` (`NEW` for satisfied\n    unscoped `HOLD`, or `HOLD -m` to update waiting notes),\n    `{cmd:todo} --reopen <ID>... [--status <S>] [-m "<note>"]`,\n    `{cmd:todo} --done <ID|REVIEW>... [-m "<note>"] [--archive]`,\n    `{cmd:todo} --cancel <ID>... [-m "<reason>"]`, `{cmd:todo} --check`.\n  - Dependencies (`--depends` and `- Depends on:`): use `,` (or repeated\n    `--depends`) to separate independent branches and `->` for linear\n    `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`,\n    `B -> C`, and `D -> E`; do not add a separate `- Order:` field).\n'
 RULE_SOURCE_PATH = Path(__file__).resolve().parent.parent / "agents" / "todo.md"
 
 VALID_STATUSES: dict[str, str] = {
@@ -214,8 +214,8 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
     ("-c, --commit",
      "Git-commit TODO*.md after mutating commands (opt-in; creates a git commit)"),
     ("-B, --bundle",
-     "Emit a context-bundle-protocol v1 stream across any task ID, REVIEW, --next, --last, "
-     "view filter, or --overview (read-only: never changes task status)"),
+     "Emit a context-bundle-protocol v1 stream across any task ID, REVIEW, HOLD, --next, "
+     "--last, view filter, or --overview (read-only: never changes task status)"),
     ("--plain",
      "Disable bundle mode (-B/--bundle takes precedence)"),
     ("role=ROLE",
@@ -648,6 +648,7 @@ class _DiscoveryCache:
         self.display_names = {}
         self.configured_entries = {}
         self.task_maps = {}
+        self.chain_dags = {}
 
 _ACTIVE_DISCOVERY = None
 
@@ -1151,28 +1152,16 @@ def parse_depends_clause(raw_clause: str) -> tuple[list[list[str]], str | None]:
     stages: list[list[str]] = []
     seen_prior_stages: set[str] = set()
     for raw_stage in raw_clause.split("->"):
-        if not raw_stage.strip():
+        tok = raw_stage.strip()
+        if not tok:
             return [], f"empty stage in dependency clause {raw_clause.strip()!r}"
-        stage_refs: list[str] = []
-        seen_stage: set[str] = set()
-        for raw_item in raw_stage.split(","):
-            tok = raw_item.strip()
-            if not tok:
-                return [], f"empty item in dependency stage {raw_stage.strip()!r}"
-            norm, err = normalize_dep_ref_token(tok)
-            if err or norm is None:
-                return [], err or f"invalid dependency reference {tok!r}"
-            if norm in seen_prior_stages:
-                return [], (
-                    f"duplicate task {norm} across '->' stages in {raw_clause.strip()!r} "
-                    "(',' groups parallel items within a stage and binds tighter than '->'; "
-                    "use ';' or repeat --depends to separate independent chains)"
-                )
-            if norm not in seen_stage:
-                seen_stage.add(norm)
-                stage_refs.append(norm)
-        seen_prior_stages.update(seen_stage)
-        stages.append(stage_refs)
+        norm, err = normalize_dep_ref_token(tok)
+        if err or norm is None:
+            return [], err or f"invalid dependency reference {tok!r}"
+        if norm in seen_prior_stages:
+            return [], f"duplicate task {norm} across '->' stages in {raw_clause.strip()!r}"
+        seen_prior_stages.add(norm)
+        stages.append([norm])
     return stages, None
 
 def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], list[str]]:
@@ -1191,7 +1180,7 @@ def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], 
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        for sub_clause in m.group(1).split(";"):
+        for sub_clause in re.split(r"[,;\r\n]+", m.group(1)):
             stages, err = parse_depends_clause(sub_clause)
             if err:
                 errors.append(err)
@@ -1212,17 +1201,16 @@ def parse_task_dependencies(section_text: str) -> list[str]:
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        for sub_clause in m.group(1).split(";"):
+        for sub_clause in re.split(r"[,;\r\n]+", m.group(1)):
             for raw_stage in sub_clause.split("->"):
-                for raw in raw_stage.split(","):
-                    tok = raw.strip()
-                    if not tok:
-                        continue
-                    norm, _ = normalize_dep_ref_token(tok)
-                    val = norm if norm is not None else tok
-                    if val not in seen:
-                        seen.add(val)
-                        refs.append(val)
+                tok = raw_stage.strip()
+                if not tok:
+                    continue
+                norm, _ = normalize_dep_ref_token(tok)
+                val = norm if norm is not None else tok
+                if val not in seen:
+                    seen.add(val)
+                    refs.append(val)
     return refs
 
 
@@ -2017,6 +2005,36 @@ def validate_all(
                                 errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                         else:
                             errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+            if is_orchestrator:
+                b_res_val = base_dir.resolve()
+                for clause in clauses:
+                    if len(clause) < 2:
+                        continue
+                    stage_infos: list[tuple[str, bool, str]] = []
+                    for stage in clause:
+                        for ref in stage:
+                            pm = PROJECT_TASK_RE.match(ref)
+                            if pm:
+                                p_name = pm.group(1).strip().replace("\\", "/").strip("/")
+                                r_tid = pm.group(2).upper()
+                                ext_d = lookup_external_alias(base_dir, ws_root, p_name)
+                                t_dir = canonical_project_target(ext_d) if ext_d is not None else None
+                                is_local_orch = t_dir == b_res_val
+                            else:
+                                r_tid = ref.upper()
+                                is_local_orch = True
+                            stage_infos.append((ref, is_local_orch, r_tid))
+                    for i, (left_ref, left_local, left_tid) in enumerate(stage_infos):
+                        if not left_local or left_tid.startswith("D"):
+                            continue
+                        for right_ref, right_local, _ in stage_infos[i + 1 :]:
+                            if not right_local:
+                                errors.append(
+                                    f"{act_fname}:{lineno}: task {tid} has non-D* orchestrator coordination task "
+                                    f"{left_ref} before child task {right_ref} in '->' sequence "
+                                    "(child repositories must not be blocked by parent coordination tasks)"
+                                )
+                                break
             if clauses:
                 dag = build_dependency_dag(
                     base_dir,
@@ -2389,23 +2407,36 @@ def _task_dependency_info(
     base_dir: Path,
     task: dict[str, object],
     explicit_dir: str | None = None,
+    context_dir: Path | None = None,
 ) -> tuple[bool, str]:
     sec = str(task["section"])
     _, syntax_errs = parse_dependency_clauses(sec)
     deps = parse_task_dependencies(sec)
     dag = None if syntax_errs else _task_dag(base_dir, task, explicit_dir=explicit_dir)
     dag_suffix = _dag_blocked_suffix(dag) if dag is not None else ""
+    blocks_suffix = ""
+    if str(task.get("status", "")).upper() == "HOLD":
+        ctx_d = (context_dir or base_dir).resolve()
+        ctx_exp = explicit_dir if ctx_d == base_dir.resolve() else str(ctx_d)
+        blk_refs = _collect_blocked_dependent_refs(
+            ctx_d,
+            str(task["id"]),
+            target_dir=base_dir,
+            explicit_dir=ctx_exp,
+        )
+        if blk_refs:
+            blocks_suffix = f" [blocks: {', '.join(blk_refs)}]"
     if not deps and not syntax_errs:
-        return (True, dag_suffix) if dag_suffix else (False, "")
+        return (True, f"{dag_suffix}{blocks_suffix}") if dag_suffix else (False, blocks_suffix)
     resolved = resolve_dependency_statuses(base_dir, deps, explicit_dir=explicit_dir) if deps else []
     blocked = [f"{r} ({st})" for r, st, _ in resolved if st not in SATISFIED_STATUSES]
     if syntax_errs and not blocked:
-        return True, f" [blocked: syntax error: {'; '.join(syntax_errs)}]"
+        return True, f" [blocked: syntax error: {'; '.join(syntax_errs)}]{blocks_suffix}"
     if dag_suffix:
-        return True, dag_suffix
+        return True, f"{dag_suffix}{blocks_suffix}"
     if not blocked and not syntax_errs:
-        return False, " [deps: DONE]"
-    return True, f" [blocked: {', '.join(blocked)}]"
+        return False, f" [deps: DONE]{blocks_suffix}"
+    return True, f" [blocked: {', '.join(blocked)}]{blocks_suffix}"
 
 def _is_task_blocked(
     base_dir: Path,
@@ -2439,6 +2470,17 @@ def build_execution_chain_dag(
     ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
     ws_resolved = ws_root.resolve()
     cwd_resolved = Path.cwd().resolve()
+    shared = _ACTIVE_DISCOVERY
+    dag_cache_key = (
+        b_res,
+        explicit_dir,
+        include_done,
+        cwd_resolved,
+        _ACTIVE_FILE_PAIR,
+        _ACTIVE_FILE_CONTEXT_DIR,
+    )
+    if shared is not None and dag_cache_key in shared.chain_dags:
+        return shared.chain_dags[dag_cache_key]
 
     is_orch = is_orchestrator_project(b_res, explicit_dir=explicit_dir)
     has_cfg = has_todo_projects_config(b_res, explicit_dir=explicit_dir)
@@ -2873,7 +2915,7 @@ def build_execution_chain_dag(
                     }
                 archived_tasks.append(arch_key)
 
-    return {
+    result_dag: dict[str, object] = {
         "nodes": nodes,
         "archived_tasks": archived_tasks,
         "prereqs": prereqs,
@@ -2895,6 +2937,129 @@ def build_execution_chain_dag(
         "scope_review_tasks": scope_review_tasks,
         "include_done": include_done,
     }
+    if shared is not None:
+        shared.chain_dags[dag_cache_key] = result_dag
+    return result_dag
+
+def _resolve_blocked_dependents_in_dag(
+    base_dir: Path,
+    task_id: str,
+    target_dir: Path | None = None,
+    explicit_dir: str | None = None,
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    b_res = base_dir.resolve()
+    t_res = canonical_project_target(target_dir if target_dir is not None else b_res).resolve()
+    tid_up = task_id.strip().upper()
+    dag = build_execution_chain_dag(b_res, explicit_dir=explicit_dir, include_done=False)
+    nodes: dict[tuple[Path, str], dict[str, object]] = dag["nodes"]  # type: ignore[assignment]
+    dependents: dict[tuple[Path, str], list[tuple[Path, str]]] = dag["dependents"]  # type: ignore[assignment]
+    topo_order: list[tuple[Path, str]] = dag["topo_order"]  # type: ignore[assignment]
+    order_idx: dict[tuple[Path, str], int] = dag.get("order_idx", {})  # type: ignore[assignment]
+    ws_res = _workspace_root_cached(b_res, explicit_dir=explicit_dir).resolve()
+    is_orch = bool(dag.get("is_orchestrator"))
+
+    root_key = (t_res, tid_up)
+    if root_key not in dependents:
+        alt_key = (_project_dir_path(t_res), tid_up)
+        if alt_key in dependents:
+            root_key = alt_key
+        else:
+            return [], []
+
+    def _is_open_dependent(k: tuple[Path, str]) -> bool:
+        nd = nodes.get(k)
+        if nd is None or not nd.get("exists"):
+            return False
+        st = str(nd.get("status", "")).upper()
+        return st in ACTIVE_STATUS_ORDER and st not in SATISFIED_STATUSES and st not in ("DONE", "CANCELED")
+
+    direct_set: set[tuple[Path, str]] = {
+        v for v in dependents.get(root_key, []) if v != root_key and _is_open_dependent(v)
+    }
+    if not direct_set:
+        return [], []
+
+    trans_set: set[tuple[Path, str]] = set()
+    stack = list(direct_set)
+    while stack:
+        cur = stack.pop()
+        if cur in trans_set or cur == root_key:
+            continue
+        trans_set.add(cur)
+        for nxt in dependents.get(cur, []):
+            if nxt != root_key and nxt not in trans_set and _is_open_dependent(nxt):
+                stack.append(nxt)
+
+    topo_pos = {u: idx for idx, u in enumerate(topo_order)}
+
+    def _fmt_dep_ref(k: tuple[Path, str]) -> str:
+        ndir, ntid = k
+        if _project_dir_path(ndir) == _project_dir_path(t_res) and not (is_orch and _project_dir_path(t_res) != _project_dir_path(b_res)):
+            if not is_orch or _project_dir_path(ndir) == _project_dir_path(b_res):
+                return ntid
+        if _project_dir_path(ndir) == _project_dir_path(b_res):
+            return ntid
+        return f"{project_display_name(ndir, ws_res, b_res)}:{ntid}"
+
+    def _sort_key(k: tuple[Path, str]) -> tuple[int, int, str]:
+        return (
+            topo_pos.get(k, len(topo_pos) + order_idx.get(k, 0)),
+            order_idx.get(k, 0),
+            _fmt_dep_ref(k),
+        )
+
+    ordered_direct = sorted(direct_set, key=_sort_key)
+    ordered_trans = sorted(trans_set, key=_sort_key)
+
+    def _to_items(keys: list[tuple[Path, str]]) -> list[tuple[str, str, str]]:
+        out: list[tuple[str, str, str]] = []
+        for k in keys:
+            nd = nodes[k]
+            st = str(nd["status"]).upper()
+            emoji = VALID_STATUSES.get(st, str(nd.get("emoji", "")))
+            out.append((_fmt_dep_ref(k), st, emoji))
+        return out
+
+    return _to_items(ordered_direct), _to_items(ordered_trans)
+
+def _collect_blocked_dependent_refs(
+    base_dir: Path,
+    task_id: str,
+    target_dir: Path | None = None,
+    explicit_dir: str | None = None,
+) -> list[str]:
+    _, trans_items = _resolve_blocked_dependents_in_dag(
+        base_dir,
+        task_id,
+        target_dir=target_dir,
+        explicit_dir=explicit_dir,
+    )
+    return [ref for ref, _, _ in trans_items]
+
+@_discovery_scoped
+def format_blocked_dependents_summary(
+    base_dir: Path,
+    task_id: str,
+    explicit_dir: str | None = None,
+    target_dir: Path | None = None,
+) -> str | None:
+    direct_items, trans_items = _resolve_blocked_dependents_in_dag(
+        base_dir,
+        task_id,
+        target_dir=target_dir,
+        explicit_dir=explicit_dir,
+    )
+    if not trans_items:
+        return None
+    n_direct = len(direct_items)
+    n_trans = len(trans_items)
+    item_strs = [
+        (f"{ref} {emoji} [{st}]".replace("  ", " ") if emoji else f"{ref} [{st}]")
+        for ref, st, emoji in trans_items
+    ]
+    if n_trans > n_direct:
+        return f"Blocks ({n_direct} direct, {n_trans} transitive): {', '.join(item_strs)}"
+    return f"Blocks ({n_direct} open): {', '.join(item_strs)}"
 
 def compute_unblock_counts(
     nodes: dict[tuple[Path, str], dict[str, object]],
@@ -3752,6 +3917,34 @@ def plan_execution_chains(
             min_bug_dist = None
         bug_dist_rank = min_bug_dist if min_bug_dist is not None else 10**9
 
+        comp_open_set = set(comp_open)
+        depth_memo: dict[tuple[Path, str], int] = {}
+        visiting_depth: set[tuple[Path, str]] = set()
+
+        def _node_depth(u: tuple[Path, str]) -> int:
+            if u in depth_memo:
+                return depth_memo[u]
+            if u in visiting_depth:
+                return 1
+            visiting_depth.add(u)
+            parent_depths = [
+                _node_depth(p)
+                for p in act_prereqs.get(u, [])
+                if p != u and p in comp_open_set
+            ]
+            visiting_depth.discard(u)
+            d_val = (max(parent_depths) + 1) if parent_depths else 1
+            depth_memo[u] = d_val
+            return d_val
+
+        dag_depth = max((_node_depth(u) for u in comp_open), default=0)
+        repo_open_counts: dict[Path, int] = {}
+        for u in comp_open:
+            r_key = _project_dir_path(u[0]).resolve()
+            repo_open_counts[r_key] = repo_open_counts.get(r_key, 0) + 1
+        max_repo_open_count = max(repo_open_counts.values(), default=0)
+        critical_path_steps = max(dag_depth, max_repo_open_count)
+
         open_statuses = [ACTIVE_STATUS_ORDER.get(str(nodes[u]["status"]), 99) for u in comp_open]
         remaining_effort = open_count
         weighted_denom = done_count + remaining_effort
@@ -3811,6 +4004,9 @@ def plan_execution_chains(
             "done_count": done_count,
             "total_tasks": total_tasks,
             "progress_pct": progress_pct,
+            "dag_depth": dag_depth,
+            "max_repo_open_count": max_repo_open_count,
+            "critical_path_steps": critical_path_steps,
             "remaining_effort": remaining_effort,
             "weighted_velocity": weighted_velocity,
             "ready_bugs": ready_bugs,
@@ -3825,19 +4021,63 @@ def plan_execution_chains(
     chain_entries = [_build_chain_entry(root, comp_open) for root, comp_open in root_cones]
     chain_entries.sort(key=lambda entry: entry["rank_key"])  # type: ignore[arg-type, return-value]
 
+    for rank_idx, chain_entry in enumerate(chain_entries):
+        members: list[tuple[Path, str]] = chain_entry["open_nodes"]  # type: ignore[assignment]
+        for member in members:
+            best_chain_rank.setdefault(member, rank_idx)
+    for member in active_list:
+        best_chain_rank.setdefault(member, len(chain_entries))
+    all_ready_nodes = [
+        u
+        for u in ranked_active
+        if _is_ready_in_dag(nodes, prereqs, u, include_hold=include_hold)
+    ]
+    all_ready_nodes.sort(key=_node_rank)
+    ready_set_all = set(all_ready_nodes)
+
+    lane_candidates: list[tuple[Path, str]] = list(all_ready_nodes)
+    for u in ranked_active:
+        if u not in ready_set_all and str(nodes[u]["status"]) == "WIP":
+            lane_candidates.append(u)
+
+    repo_primary_wip: dict[Path, tuple[Path, str]] = {}
+    for u in lane_candidates:
+        if str(nodes[u]["status"]) == "WIP":
+            r_dir = _project_dir_path(u[0]).resolve()
+            repo_primary_wip.setdefault(r_dir, u)
+
+    lane_by_node: dict[tuple[Path, str], int] = {}
+    repo_queue_pos_by_node: dict[tuple[Path, str], int] = {}
+    repo_assigned_lane: dict[Path, int] = {}
+    repo_seen_count: dict[Path, int] = {}
+    next_lane_num = 1
+
+    ordered_lane_candidates: list[tuple[Path, str]] = []
+    seen_cand: set[tuple[Path, str]] = set()
+    for u in lane_candidates:
+        r_dir = _project_dir_path(u[0]).resolve()
+        wip_u = repo_primary_wip.get(r_dir)
+        if wip_u is not None and wip_u not in seen_cand:
+            seen_cand.add(wip_u)
+            ordered_lane_candidates.append(wip_u)
+        if u not in seen_cand:
+            seen_cand.add(u)
+            ordered_lane_candidates.append(u)
+
+    for u in ordered_lane_candidates:
+        r_dir = _project_dir_path(u[0]).resolve()
+        pos = repo_seen_count.get(r_dir, 0) + 1
+        repo_seen_count[r_dir] = pos
+        repo_queue_pos_by_node[u] = pos
+        if r_dir not in repo_assigned_lane:
+            repo_assigned_lane[r_dir] = next_lane_num
+            lane_by_node[u] = next_lane_num
+            next_lane_num += 1
+
+    wavefront_threads = len(repo_assigned_lane)
+
     if ready_only:
-        for rank_idx, chain_entry in enumerate(chain_entries):
-            members: list[tuple[Path, str]] = chain_entry["open_nodes"]  # type: ignore[assignment]
-            for member in members:
-                best_chain_rank.setdefault(member, rank_idx)
-        for member in active_list:
-            best_chain_rank.setdefault(member, len(chain_entries))
-        ready_nodes = [
-            u
-            for u in ranked_active
-            if _is_ready_in_dag(nodes, prereqs, u, include_hold=include_hold)
-        ]
-        ready_nodes.sort(key=_node_rank)
+        ready_nodes = list(all_ready_nodes)
         if limit is not None:
             ready_nodes = ready_nodes[:limit]
         return {
@@ -3850,6 +4090,9 @@ def plan_execution_chains(
             "is_momentum_next": is_momentum_next,
             "ready_unblocks": ready_unblocks,
             "immediate_ready_targets": immediate_ready_targets,
+            "lane_by_node": lane_by_node,
+            "repo_queue_pos": repo_queue_pos_by_node,
+            "wavefront_threads": wavefront_threads,
             "chains": [],
             "chain_stats": [],
             "standalone": [],
@@ -3913,10 +4156,13 @@ def plan_execution_chains(
         "is_momentum_next": is_momentum_next,
         "ready_unblocks": ready_unblocks,
         "immediate_ready_targets": immediate_ready_targets,
+        "lane_by_node": lane_by_node,
+        "repo_queue_pos": repo_queue_pos_by_node,
+        "wavefront_threads": wavefront_threads,
         "chains": chains,
         "chain_stats": chain_entries,
         "standalone": standalone,
-        "ready_tasks": [],
+        "ready_tasks": all_ready_nodes,
     }
 
 
@@ -3975,34 +4221,46 @@ def _format_task_for_summary(
     full: bool = False,
     base_dir: Path | None = None,
     proj_prefix: str | None = None,
+    context_dir: Path | None = None,
+    explicit_dir: str | None = None,
 ) -> str:
     sec = str(task["section"]).rstrip()
+    tid = str(task["id"])
     if proj_prefix:
         lines = sec.splitlines()
-        tid = str(task["id"])
         lines[0] = lines[0].replace(f"] {tid}:", f"] {proj_prefix}:{tid}:", 1)
         sec = "\n".join(lines)
-    dep_line = (
-        format_dependency_summary(base_dir, str(task["section"]))
-        if base_dir
-        else None
-    )
+    footer_lines: list[str] = []
+    if base_dir is not None:
+        dep_line = format_dependency_summary(base_dir, str(task["section"]), explicit_dir=explicit_dir)
+        if dep_line:
+            footer_lines.append(dep_line)
+        ctx_d = (context_dir or base_dir).resolve()
+        ctx_exp = explicit_dir if ctx_d == base_dir.resolve() else str(ctx_d)
+        blk_line = format_blocked_dependents_summary(
+            ctx_d,
+            tid,
+            explicit_dir=ctx_exp,
+            target_dir=base_dir,
+        )
+        if blk_line:
+            footer_lines.append(blk_line)
+    footer = "\n".join(footer_lines)
     status = str(task["status"])
     if full or status in ("WIP", "NEXT", "QUESTION"):
-        return f"{sec}\n{dep_line}" if dep_line else sec
+        return f"{sec}\n{footer}" if footer else sec
     lines = sec.splitlines()
     heading = lines[0]
     body_non_empty = [l for l in lines[1:] if l.strip()]
     if not body_non_empty:
-        return heading
+        return f"{heading}\n{footer}" if footer else heading
     if len(body_non_empty) == 1:
         out = f"{heading}\n\n{body_non_empty[0]}"
-        return f"{out}\n{dep_line}" if dep_line else out
-    tid = str(task["id"])
+        return f"{out}\n{footer}" if footer else out
     ref_cmd = f"{proj_prefix}:{tid}" if proj_prefix else tid
     extra = len(body_non_empty) - 1
     out = f"{heading}\n\n{body_non_empty[0]}\n*(+{extra} more line{'s' if extra != 1 else ''} — run `{prog_name()} {ref_cmd}` to view full task)*"
-    return f"{out}\n{dep_line}" if dep_line else out
+    return f"{out}\n{footer}" if footer else out
 
 @_discovery_scoped
 def cmd_summary(
@@ -4053,22 +4311,19 @@ def cmd_summary(
 
     if not has_filter:
         if active_tasks:
-            if full:
-                sys.stdout.write(todo_text + "\n\n")
-            else:
-                ordered = sorted(
-                    enumerate(active_tasks),
-                    key=lambda iv: (ACTIVE_STATUS_ORDER.get(str(iv[1]["status"]), 99), iv[0]),
-                )
-                has_expanded = any(
-                    str(t["status"]) in ("WIP", "NEXT", "QUESTION")
-                    for _, t in ordered
-                )
-                rendered = [
-                    _format_task_for_summary(t, full=(not has_expanded and idx == 0), base_dir=base_dir)
-                    for idx, (_, t) in enumerate(ordered)
-                ]
-                sys.stdout.write("\n\n".join(rendered) + "\n\n")
+            ordered = sorted(
+                enumerate(active_tasks),
+                key=lambda iv: (ACTIVE_STATUS_ORDER.get(str(iv[1]["status"]), 99), iv[0]),
+            )
+            has_expanded = any(
+                str(t["status"]) in ("WIP", "NEXT", "QUESTION")
+                for _, t in ordered
+            )
+            rendered = [
+                _format_task_for_summary(t, full=(full or (not has_expanded and idx == 0)), base_dir=base_dir)
+                for idx, (_, t) in enumerate(ordered)
+            ]
+            sys.stdout.write("\n\n".join(rendered) + "\n\n")
         else:
             sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
         sys.stdout.write("---\n")
@@ -4157,14 +4412,25 @@ def format_task_card(
     include_headers: bool = True,
     search_pat: re.Pattern[str] | None = None,
     use_color: bool | None = None,
+    context_dir: Path | None = None,
+    explicit_dir: str | None = None,
 ) -> str:
     tid = str(t["id"]).upper()
     prefix = _task_prefix(tid)
     status = str(t.get("status", "")).upper()
     base_title, _ = _strip_heading_note(str(t["title"]))
     section = str(t["section"])
-    dep_line = format_dependency_summary(base_dir, section)
-    dep_block = f"\n{dep_line}" if dep_line else ""
+    dep_line = format_dependency_summary(base_dir, section, explicit_dir=explicit_dir)
+    ctx_d = (context_dir or base_dir).resolve()
+    ctx_exp = explicit_dir if ctx_d == base_dir.resolve() else str(ctx_d)
+    blk_line = format_blocked_dependents_summary(
+        ctx_d,
+        tid,
+        explicit_dir=ctx_exp,
+        target_dir=base_dir,
+    )
+    footer_lines = [ln for ln in (dep_line, blk_line) if ln]
+    dep_block = ("\n" + "\n".join(footer_lines)) if footer_lines else ""
     body_block = f"# {t['file']}:{t['line']}\n{section}{dep_block}\n"
     if not include_headers:
         out = body_block
@@ -4189,6 +4455,8 @@ def cmd_show(
     search: str | None = None,
     use_color: bool | None = None,
     project_label: str | None = None,
+    context_dir: Path | None = None,
+    explicit_dir: str | None = None,
 ) -> int:
     target = task_id.strip().upper()
     p_res = base_dir.resolve()
@@ -4206,7 +4474,17 @@ def cmd_show(
         if pat is not None and not task_matches_pattern(t, pat, base_dir, project_label=project_label):
             sys.stderr.write(f"{prog_name()}: no tasks match {search!r}\n")
             return 1
-        sys.stdout.write(format_task_card(base_dir, t, include_headers=True, search_pat=pat, use_color=use_color))
+        sys.stdout.write(
+            format_task_card(
+                base_dir,
+                t,
+                include_headers=True,
+                search_pat=pat,
+                use_color=use_color,
+                context_dir=context_dir,
+                explicit_dir=explicit_dir,
+            )
+        )
         return 0
     sys.stderr.write(f"{prog_name()}: task {target!r} not found in TODO*.md under {base_dir}\n")
     return 1
@@ -4310,6 +4588,8 @@ _ROW_TAG_TOKEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"🏁 FINAL\b"), ANSI_PERK_FINAL_SGR),
     (re.compile(r"⚡ STAGE\b"), ANSI_PERK_STAGE_SGR),
     (re.compile(r"🔥 COMBO\b"), ANSI_PERK_COMBO_SGR),
+    (re.compile(r"\[🧵 Lane \d+\]"), ANSI_PERK_STAGE_SGR),
+    (re.compile(r"\[⏳ repo #\d+\]"), ANSI_BLOCKED_SGR),
     (re.compile(r"🟢 ready: \+\d+"), ANSI_READY_SGR),
     (re.compile(r"🟢 ready\b"), ANSI_READY_SGR),
     (re.compile(r"⛓️ chain: \d+"), ANSI_CHAIN_STAT_SGR),
@@ -4364,6 +4644,12 @@ def _style_overall_progress_header(
         styled,
     )
     styled = re.sub(
+        r"🧵 \d+ lanes",
+        lambda m: _sgr_wrap(m.group(0), ANSI_PERK_STAGE_SGR),
+        styled,
+        count=1,
+    )
+    styled = re.sub(
         r"⏳ \d+ blocked",
         lambda m: _sgr_wrap(m.group(0), ANSI_BLOCKED_SGR),
         styled,
@@ -4416,6 +4702,14 @@ def _style_chain_header_line(
         done_num = int(frac_str.split("/", 1)[0])
         pct_sgr = ANSI_PCT_DONE_SGR if pct_str == "100%" else ANSI_PCT_SGR
         frac_sgr = ANSI_STAT_FRAC_SGR if done_num > 0 else ANSI_STAT_ZERO_SGR
+        step_m = re.match(r"^(⚡ \d+ steps)( · )(.*)$", rest)
+        if step_m is not None:
+            step_tok, _, tail_rest = step_m.groups()
+            rest = (
+                f"{_sgr_wrap(step_tok, ANSI_PERK_STAGE_SGR, base_sgr)}"
+                f" {_sgr_wrap('·', ANSI_SEP_SGR, base_sgr)} "
+                f"{tail_rest}"
+            )
         lines[0] = (
             f"{lead}"
             f"{_sgr_wrap(pct_str, pct_sgr, base_sgr)}"
@@ -5045,6 +5339,8 @@ def cmd_workspace_summary(
                 full=(full or (not has_expanded and idx == 0)),
                 base_dir=proj_dir,
                 proj_prefix=name,
+                context_dir=b_res,
+                explicit_dir=explicit_dir,
             )
             if search_pat is not None and is_m:
                 txt = _highlight_search_matches(txt, search_pat, use_color=use_color)
@@ -5146,7 +5442,7 @@ def cmd_workspace_list(
     def _ws_dep_info(proj_dir: Path, t: dict[str, object]) -> tuple[bool, str]:
         key = (proj_dir, str(t["file"]), str(t["id"]).upper())
         if key not in dep_cache:
-            dep_cache[key] = _task_dependency_info(proj_dir, t)
+            dep_cache[key] = _task_dependency_info(proj_dir, t, context_dir=b_res)
         return dep_cache[key]
 
     focus_set, focus_unscoped = _normalize_target_refs(b_res, focus, explicit_dir=explicit_dir)
@@ -5420,7 +5716,14 @@ def cmd_next_id(
             b_res_c = base_dir.resolve()
             ws_res_c = _workspace_root_cached(b_res_c, explicit_dir=explicit_dir).resolve()
             plabel_c = project_display_name(r_dir.resolve(), ws_res_c, b_res_c)
-            return cmd_show(r_dir, r_tid, search=search, project_label=plabel_c)
+            return cmd_show(
+                r_dir,
+                r_tid,
+                search=search,
+                project_label=plabel_c,
+                context_dir=b_res_c,
+                explicit_dir=explicit_dir,
+            )
         sys.stdout.write(f"{tid_ref}\n")
         return 0
 
@@ -5543,7 +5846,14 @@ def cmd_next_id(
     )
     if show_card:
         plabel_b = project_display_name(best_u[0].resolve(), ws_res, b_res)
-        return cmd_show(best_u[0], best_u[1], search=search, project_label=plabel_b)
+        return cmd_show(
+            best_u[0],
+            best_u[1],
+            search=search,
+            project_label=plabel_b,
+            context_dir=b_res,
+            explicit_dir=explicit_dir,
+        )
     next_act = _format_next_id_ref(best_u, b_res, ws_res)
     sys.stdout.write(f"{next_act}\n")
     return 0
@@ -5657,6 +5967,8 @@ def cmd_chain(
     done_counts: dict[tuple[Path, str], int] = plan.get("done_counts", {})  # type: ignore[assignment]
     is_momentum_next: dict[tuple[Path, str], int] = plan.get("is_momentum_next", {})  # type: ignore[assignment]
     immediate_ready_targets: dict[tuple[Path, str], list[tuple[Path, str]]] = plan.get("immediate_ready_targets", {})  # type: ignore[assignment]
+    lane_by_node: dict[tuple[Path, str], int] = plan.get("lane_by_node", {})  # type: ignore[assignment]
+    repo_queue_pos_map: dict[tuple[Path, str], int] = plan.get("repo_queue_pos", {})  # type: ignore[assignment]
 
     active_set = set(active_nodes)
     relevant_active_set: set[tuple[Path, str]] = set(active_set)
@@ -5775,6 +6087,7 @@ def cmd_chain(
         tree_prefix: str = "",
         cont_prefix: str | None = None,
         lead_col_width: int = 24,
+        lane_badge: str | None = None,
     ) -> str:
         nd = nodes[u]
         st = str(nd["status"])
@@ -5805,6 +6118,8 @@ def cmd_chain(
                 if impact > 0:
                     tag_parts.append(f"🔓 unblocks: {impact}")
             else:
+                if lane_badge:
+                    tag_parts.append(lane_badge)
                 if not show_downstream:
                     tag_parts.append("🟢 ready")
                 if done_c > 0 and impact == 0:
@@ -5948,6 +6263,14 @@ def cmd_chain(
         for st_k in ACTIVE_STATUS_ORDER
         if ready_by_status.get(st_k, 0) > 0
     ]
+    scope_lane_repos: set[Path] = {
+        _project_dir_path(u[0]).resolve()
+        for u in overall_open_nodes
+        if u in overall_ready_nodes or str(nodes[u]["status"]) == "WIP"
+    }
+    scope_wavefront_threads = len(scope_lane_repos)
+    if scope_wavefront_threads > 1:
+        ready_breakdown.append(f"🧵 {scope_wavefront_threads} lanes")
     if ready_breakdown:
         ready_summary = f"🟢 {overall_ready} ready ({', '.join(ready_breakdown)})"
     else:
@@ -5977,9 +6300,32 @@ def cmd_chain(
         num_w_box[0] = len(str(max(1, len(ready_tasks))))
         f_note = _filter_note()
         if ready_tasks:
+            ready_repos_in_view = {_project_dir_path(u[0]).resolve() for u in ready_tasks}
+            show_lane_annotations = len(ready_repos_in_view) > 1 or scope_wavefront_threads > 1
+            view_lane_by_node: dict[tuple[Path, str], int] = {}
+            view_queue_pos_by_node: dict[tuple[Path, str], int] = {}
+            if show_lane_annotations:
+                seen_repo_counts: dict[Path, int] = {}
+                next_view_lane = 1
+                for u in ready_tasks:
+                    r_dir = _project_dir_path(u[0]).resolve()
+                    q_pos = repo_queue_pos_map.get(u, seen_repo_counts.get(r_dir, 0) + 1)
+                    seen_repo_counts[r_dir] = max(seen_repo_counts.get(r_dir, 0) + 1, q_pos)
+                    view_queue_pos_by_node[u] = q_pos
+                    if u in lane_by_node:
+                        view_lane_by_node[u] = lane_by_node[u]
+                    elif q_pos == 1:
+                        view_lane_by_node[u] = next_view_lane
+                        next_view_lane += 1
             sys.stdout.write("Ready tasks:\n")
             for idx, u in enumerate(ready_tasks, start=1):
-                sys.stdout.write(_format_row(idx, u, show_downstream=True))
+                l_badge: str | None = None
+                if show_lane_annotations:
+                    if u in view_lane_by_node:
+                        l_badge = f"[🧵 Lane {view_lane_by_node[u]}]"
+                    else:
+                        l_badge = f"[⏳ repo #{view_queue_pos_by_node.get(u, 2)}]"
+                sys.stdout.write(_format_row(idx, u, show_downstream=True, lane_badge=l_badge))
         elif matching_held:
             sys.stdout.write(
                 f"Ready tasks: (none{f_note} — {len(matching_held)} held task(s); pass --include-hold to include)\n"
@@ -6164,7 +6510,11 @@ def cmd_chain(
                     focused and has_active_filter and not any(_node_matches_filter(u) for u in chain_nodes)
                 )
                 total_c = done_c + open_c
-                chain_stat_tag = f"{pct}% · {done_c}/{total_c} ·"
+                crit_steps = int(st_info.get("critical_path_steps", open_c))
+                if crit_steps > 0 and crit_steps < open_c:
+                    chain_stat_tag = f"{pct}% · {done_c}/{total_c} · ⚡ {crit_steps} steps ·"
+                else:
+                    chain_stat_tag = f"{pct}% · {done_c}/{total_c} ·"
                 header_line = f"{chain_stat_tag} Chain {chain_idx} -> {root_ref}: {root_title}:\n"
                 styled_hdr = _style_chain_header_line(
                     header_line,
@@ -7074,7 +7424,7 @@ def _normalize_depends_clauses(raw_items: list[str]) -> list[str]:
     for item in raw_items:
         if not item.strip():
             continue
-        for sub_item in re.split(r"[;\r\n]+", item):
+        for sub_item in re.split(r"[,;\r\n]+", item):
             stages, err = parse_depends_clause(sub_item)
             if err:
                 raise SystemExit(
@@ -7641,7 +7991,8 @@ def _rewrite_depends_text(
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        sub_clauses = m.group(1).split(";")
+        raw_rhs = m.group(1)
+        sub_clauses = re.split(r"[,;\r\n]+", raw_rhs)
         parsed_branches: list[list[list[str]]] = []
         valid_line = True
         for sub_c in sub_clauses:
@@ -7678,7 +8029,8 @@ def _rewrite_depends_text(
             branch_strs.append(" -> ".join(", ".join(st) for st in new_stages))
         if line_changed:
             prefix_part = line[:line.lower().index("depends on:") + len("depends on:")]
-            clause_str = "; ".join(branch_strs)
+            sep = "; " if ";" in raw_rhs else ", "
+            clause_str = sep.join(branch_strs)
             lines[idx] = f"{prefix_part} {clause_str}"
             changed = True
     if not changed:
@@ -8073,7 +8425,14 @@ def emit_multi_task_bundle(
     card_bodies: list[str] = []
     for p_dir, t in matched_tasks:
         card_bodies.append(
-            format_task_card(p_dir, t, include_headers=False, search_pat=pat).rstrip()
+            format_task_card(
+                p_dir,
+                t,
+                include_headers=False,
+                search_pat=pat,
+                context_dir=base_dir,
+                explicit_dir=explicit_dir,
+            ).rstrip()
         )
     prompt_body = "\n\n".join(card_bodies) + "\n"
     headers, tid_csv, src_file = _build_matched_task_preamble(
@@ -8551,7 +8910,18 @@ def _show_tasks(
         if len(refs) == 1 and search is None:
             tdir, tid = resolve_project_task_ref(base_dir, refs[0], explicit_dir=explicit_dir)
             plabel = project_display_name(tdir.resolve(), ws_root, ctx_res)
-            return emit_task_bundle(bundle, tdir, tid, lambda: cmd_show(tdir, tid, project_label=plabel))
+            return emit_task_bundle(
+                bundle,
+                tdir,
+                tid,
+                lambda: cmd_show(
+                    tdir,
+                    tid,
+                    project_label=plabel,
+                    context_dir=ctx_res,
+                    explicit_dir=ctx_exp,
+                ),
+            )
         matched: list[tuple[Path, dict[str, object]]] = []
         pat = compile_search_pattern(search) if search is not None else None
         for ref in refs:
@@ -8579,7 +8949,17 @@ def _show_tasks(
         plabel = project_display_name(tdir.resolve(), ws_root, ctx_res)
         if n > 0:
             sys.stdout.write("\n")
-        rc = max(rc, cmd_show(tdir, tid, search=search, project_label=plabel))
+        rc = max(
+            rc,
+            cmd_show(
+                tdir,
+                tid,
+                search=search,
+                project_label=plabel,
+                context_dir=ctx_res,
+                explicit_dir=ctx_exp,
+            ),
+        )
     return rc
 
 
@@ -8816,9 +9196,23 @@ def _quest_log(
                 active_bundle,
                 l_dir,
                 l_tid,
-                lambda: cmd_show(l_dir, l_tid, search=search, project_label=plabel_l),
+                lambda: cmd_show(
+                    l_dir,
+                    l_tid,
+                    search=search,
+                    project_label=plabel_l,
+                    context_dir=b_res_l,
+                    explicit_dir=explicit_dir,
+                ),
             )
-        return cmd_show(l_dir, l_tid, search=search, project_label=plabel_l)
+        return cmd_show(
+            l_dir,
+            l_tid,
+            search=search,
+            project_label=plabel_l,
+            context_dir=b_res_l,
+            explicit_dir=explicit_dir,
+        )
 
     # 3. Handle explicit --show or bare todo <ID>... (or todo <project> <ID>...)
     is_bare_id_card = bool(
@@ -8853,21 +9247,22 @@ def _quest_log(
             context_explicit_dir=explicit_dir,
         )
 
-    # 4. Handle -B / --bundle full-card prompt for REVIEW (e.g. todo REVIEW -B, todo <project> REVIEW -B)
+    # 4. Handle -B / --bundle full-card prompt for REVIEW or HOLD (e.g. todo REVIEW -B, todo HOLD -B, todo <project> HOLD -B)
     if (
         active_bundle.enabled
-        and status_set == frozenset({"REVIEW"})
+        and status_set in (frozenset({"REVIEW"}), frozenset({"HOLD"}))
         and not list_flag
         and not overview_flag
         and not tree
     ):
-        matched_rev = _collect_filtered_tasks(base_dir, explicit_dir, o)
-        if not matched_rev:
+        matched_cards = _collect_filtered_tasks(base_dir, explicit_dir, o)
+        if not matched_cards:
             target_d = proj_filters[0] if len(proj_filters) == 1 else base_dir
-            sys.stderr.write(f"{prog}: no matching REVIEW tasks found under {target_d}\n")
+            st_lbl = next(iter(status_set))
+            sys.stderr.write(f"{prog}: no matching {st_lbl} tasks found under {target_d}\n")
             return 1
         return emit_multi_task_bundle(
-            active_bundle, base_dir, matched_rev, search=search, explicit_dir=explicit_dir
+            active_bundle, base_dir, matched_cards, search=search, explicit_dir=explicit_dir
         )
 
     filter_refs = [
@@ -8896,7 +9291,17 @@ def _quest_log(
                 if n > 0:
                     sys.stdout.write("\n")
                 plabel_s = project_display_name(sdir.resolve(), ws_res, b_res)
-                show_rc = max(show_rc, cmd_show(sdir, str(st["id"]).upper(), search=search, project_label=plabel_s))
+                show_rc = max(
+                    show_rc,
+                    cmd_show(
+                        sdir,
+                        str(st["id"]).upper(),
+                        search=search,
+                        project_label=plabel_s,
+                        context_dir=b_res,
+                        explicit_dir=explicit_dir,
+                    ),
+                )
             return show_rc
 
         eff_full = True if (full and not overview_flag) else full

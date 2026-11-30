@@ -214,8 +214,8 @@ HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
     ("-c, --commit",
      "Git-commit TODO*.md after mutating commands (opt-in; creates a git commit)"),
     ("-B, --bundle",
-     "Emit a context-bundle-protocol v1 stream across any task ID, REVIEW, --next, --last, "
-     "view filter, or --overview (read-only: never changes task status)"),
+     "Emit a context-bundle-protocol v1 stream across any task ID, REVIEW, HOLD, --next, "
+     "--last, view filter, or --overview (read-only: never changes task status)"),
     ("--plain",
      "Disable bundle mode (-B/--bundle takes precedence)"),
     ("role=ROLE",

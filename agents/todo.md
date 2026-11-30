@@ -26,14 +26,14 @@
     `{cmd:todo} --append <ID>... [-b '<text>'|-]...` (quote bodies containing
     backticks or `$` with single quotes `-b '...'` or `-b - <<'EOF'`),
     `{cmd:todo} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,
-    `{cmd:todo} --promote <ID>... [-m "<note>"]`,
-    `{cmd:todo} --status <ID>... <STATUS> [-m "<note>"]`,
+    `{cmd:todo} --promote <ID>... [-m "<note>"]` (promote satisfied scoped
+    `HOLD`/`NEW` to `🎯 [NEXT]`),
+    `{cmd:todo} --status <ID>... <STATUS> [-m "<note>"]` (`NEW` for satisfied
+    unscoped `HOLD`, or `HOLD -m` to update waiting notes),
     `{cmd:todo} --reopen <ID>... [--status <S>] [-m "<note>"]`,
     `{cmd:todo} --done <ID|REVIEW>... [-m "<note>"] [--archive]`,
     `{cmd:todo} --cancel <ID>... [-m "<reason>"]`, `{cmd:todo} --check`.
-  - Dependencies (`--depends` and `- Depends on:`): use `,` for parallel items
-    (`A,B`), `->` for sequential stages (`"A -> B -> C"`), and `;` (or repeated
-    `--depends`) for independent AND branches (`"A -> B; C -> D"`; do not add a
-    separate `- Order:` field). Because `,` binds tighter than `->`,
-    `"X, A -> B, Y"` parses as `"(X, A) -> (B, Y)"`; separate parallel items
-    with `;` (`"X, Y; A -> B"`).
+  - Dependencies (`--depends` and `- Depends on:`): use `,` (or repeated
+    `--depends`) to separate independent branches and `->` for linear
+    `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`,
+    `B -> C`, and `D -> E`; do not add a separate `- Order:` field).

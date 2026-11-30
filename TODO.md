@@ -1,19 +1,21 @@
-# 🎯 [NEXT] F96: Treat ',' and ';' as uniform branch separators around linear '->' dependency chains and update agents/todo.md
+# 🔎 [REVIEW] F92: Implement reverse dependency visibility (Blocks: ...) and explicit HOLD review workflow — *Implemented reverse dependency visibility (Blocks: ...) and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing*
 
-- Depends on: F95
+- Depends on: D3
+- Depends on: F88 -> B15 -> F90 -> F95
 - Bump: `MINOR`
-- Simplify dependency clause parsing across `src/parser.py`, `src/commands.py`, `src/dag.py`, `src/header.py`, `agents/todo.md`, and `README.md` so `,` and `;` both act as uniform branch separators while `->` binds tighter as a strictly linear sequence (`A -> B -> C`):
-  - **Linear `->` chains & uniform `,` / `;` branch separation (`src/parser.py`, `src/commands.py`)**:
-    - In `parse_dependency_clauses()`, `parse_task_dependencies()`, `_normalize_depends_clauses()`, and `_rewrite_depends_text()`, split dependency lines and `--depends` arguments on both `,` and `;` (`re.split(r"[,;\r\n]+", ...)`), where each element is either a single task reference (`A`) or a linear sequence (`B -> C -> D` with one task reference per `->` stage).
-    - Because `->` binds tighter than `,`, `--depends "A, B, C -> D"` parses unambiguously into three independent branches (`[A]`, `[B]`, and `[C -> D]`) instead of creating a hidden stage barrier `(A, B, C) -> D`.
-    - Reject duplicate task references within the same `A -> B -> A` chain in `parse_depends_clause()`.
-  - **Orchestrator parent-to-child direction guard (`src/parser.py` / `src/dag.py`)**:
-    - In `validate_all()` (`todo --check`), when validating an orchestrator `TODO.md`, reject sequential `->` edges where a non-`D*` local orchestrator coordination task appears on the left of `->` before a child `<project>:<ID>` task (e.g. `F22 -> agents-rules:L24`), ensuring child repositories are never blocked by parent coordination milestones.
-  - **Exported agent rule & docs (`agents/todo.md`, `src/header.py`, `README.md`, `AGENTS.md`, `tests/`)**:
-    - Update the `Dependencies (--depends and - Depends on:)` bullet in `agents/todo.md` to teach a single canonical list separator `,` (or repeated `--depends`) with linear `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`, `B -> C`, and `D -> E`), removing the old `,` vs `;` operator-precedence warning.
-    - Add unit tests in `tests/test_deps.py` and `tests/test_commands.py` covering `"A, B, C -> D"` linear branch parsing, orchestrator `F* -> <project>:<ID>` rejection in `todo --check`, and backward compatibility with existing `TODO.md` / `TODO_ARCHIVE.md` files.
+- Implement reverse dependency visibility (`Blocks: ...`) and explicit `HOLD` review support across `src/dag.py`, `src/render.py`, `src/bundle.py`, `src/header.py`, `agents/todo.md`, and `README.md`:
+  - **Reverse dependency summary (`src/dag.py`, `src/render.py`)**:
+    - Add `format_blocked_dependents_summary(base_dir, task_id, explicit_dir=...)` backed by the cached `build_execution_chain_dag()` in `discovery_session()`.
+    - Collect open downstream dependents (excluding archived/terminal `DONE` and `CANCELED` tasks) both locally and across `.todo_projects` when invoked from an orchestrator (preserving the strict one-way boundary where child repositories never scan parent directories).
+    - In task cards (`--show` / `todo <ID>`, `--overview`, and full-card `-B` prompts), render `Blocks (<N> open): <ref> <emoji> [<STATUS>], ...` (or `Blocks (<N> direct, <M> transitive): <ref> <emoji> [<STATUS>], ...` when transitive open dependents exceed direct open dependents) immediately below `Dependencies (...):` (or standalone when the task has no prerequisites of its own).
+    - In flat table views (`-l` / `--list`, e.g. `todo HOLD -l`), append a compact `[blocks: <ref1>, <ref2>]` suffix on `HOLD` rows that block open tasks.
+  - **Explicit `HOLD` review bundle & workflow (`src/bundle.py`, `agents/todo.md`)**:
+    - In `src/bundle.py`, include `HOLD` filter bundles (`todo HOLD -B`, `todo <project> HOLD -B`) among full-card bundle modes (alongside `<ID>...`, `REVIEW`, `--next`, `--last`) so `todo HOLD -B` emits every held task's full Markdown section, waiting note, `Dependencies:`, and `Blocks:` summary in the bundle prompt.
+    - Document the explicit `HOLD` review contract and transition rules in `agents/todo.md` and `README.md`: promote satisfied, fully scoped tasks to `🎯 [NEXT]` (`--promote <ID> -m ...`), move satisfied unscoped tasks to `⚪ [NEW]` (`--status <ID> NEW -m ...`), or update waiting notes in place (`--status <ID> HOLD -m ...`).
+- Add unit tests in `tests/test_deps.py`, `tests/test_commands.py`, and `tests/test_bundle.py`.
+- Record the implemented `Blocks: ...` and `todo HOLD -B` full-card bundle behavior concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget (without adding role workflow instructions to `agents/todo.md`).
 
-# 🎯 [NEXT] F93: Implement repo-exclusive parallel execution lanes and critical-path metrics in Quest-Log
+# 🔎 [REVIEW] F93: Implement repo-exclusive parallel execution lanes and critical-path metrics in Quest-Log — *Implemented reverse dependency visibility (Blocks: ...) and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing*
 
 - Depends on: D6
 - Depends on: F88 -> B15 -> F90 -> F95
@@ -31,22 +33,20 @@
 
 - Record the implemented repo-exclusive parallel lane (`Lane 1..K`) and critical-path step invariant concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget.
 
-# 🎯 [NEXT] F92: Implement reverse dependency visibility (Blocks: ...) and explicit HOLD review workflow
+# 🔎 [REVIEW] F96: Treat ',' and ';' as uniform branch separators around linear '->' dependency chains and update agents/todo.md — *Implemented reverse dependency visibility (Blocks: ...) and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing*
 
-- Depends on: D3
-- Depends on: F88 -> B15 -> F90 -> F95
+- Depends on: F95
 - Bump: `MINOR`
-- Implement reverse dependency visibility (`Blocks: ...`) and explicit `HOLD` review support across `src/dag.py`, `src/render.py`, `src/bundle.py`, `src/header.py`, `agents/todo.md`, and `README.md`:
-  - **Reverse dependency summary (`src/dag.py`, `src/render.py`)**:
-    - Add `format_blocked_dependents_summary(base_dir, task_id, explicit_dir=...)` backed by the cached `build_execution_chain_dag()` in `discovery_session()`.
-    - Collect open downstream dependents (excluding archived/terminal `DONE` and `CANCELED` tasks) both locally and across `.todo_projects` when invoked from an orchestrator (preserving the strict one-way boundary where child repositories never scan parent directories).
-    - In task cards (`--show` / `todo <ID>`, `--overview`, and full-card `-B` prompts), render `Blocks (<N> open): <ref> <emoji> [<STATUS>], ...` (or `Blocks (<N> direct, <M> transitive): <ref> <emoji> [<STATUS>], ...` when transitive open dependents exceed direct open dependents) immediately below `Dependencies (...):` (or standalone when the task has no prerequisites of its own).
-    - In flat table views (`-l` / `--list`, e.g. `todo HOLD -l`), append a compact `[blocks: <ref1>, <ref2>]` suffix on `HOLD` rows that block open tasks.
-  - **Explicit `HOLD` review bundle & workflow (`src/bundle.py`, `agents/todo.md`)**:
-    - In `src/bundle.py`, include `HOLD` filter bundles (`todo HOLD -B`, `todo <project> HOLD -B`) among full-card bundle modes (alongside `<ID>...`, `REVIEW`, `--next`, `--last`) so `todo HOLD -B` emits every held task's full Markdown section, waiting note, `Dependencies:`, and `Blocks:` summary in the bundle prompt.
-    - Document the explicit `HOLD` review contract and transition rules in `agents/todo.md` and `README.md`: promote satisfied, fully scoped tasks to `🎯 [NEXT]` (`--promote <ID> -m ...`), move satisfied unscoped tasks to `⚪ [NEW]` (`--status <ID> NEW -m ...`), or update waiting notes in place (`--status <ID> HOLD -m ...`).
-- Add unit tests in `tests/test_deps.py`, `tests/test_commands.py`, and `tests/test_bundle.py`.
-- Record the implemented `Blocks: ...` and `todo HOLD -B` full-card bundle behavior concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget (without adding role workflow instructions to `agents/todo.md`).
+- Simplify dependency clause parsing across `src/parser.py`, `src/commands.py`, `src/dag.py`, `src/header.py`, `agents/todo.md`, and `README.md` so `,` and `;` both act as uniform branch separators while `->` binds tighter as a strictly linear sequence (`A -> B -> C`):
+  - **Linear `->` chains & uniform `,` / `;` branch separation (`src/parser.py`, `src/commands.py`)**:
+    - In `parse_dependency_clauses()`, `parse_task_dependencies()`, `_normalize_depends_clauses()`, and `_rewrite_depends_text()`, split dependency lines and `--depends` arguments on both `,` and `;` (`re.split(r"[,;\r\n]+", ...)`), where each element is either a single task reference (`A`) or a linear sequence (`B -> C -> D` with one task reference per `->` stage).
+    - Because `->` binds tighter than `,`, `--depends "A, B, C -> D"` parses unambiguously into three independent branches (`[A]`, `[B]`, and `[C -> D]`) instead of creating a hidden stage barrier `(A, B, C) -> D`.
+    - Reject duplicate task references within the same `A -> B -> A` chain in `parse_depends_clause()`.
+  - **Orchestrator parent-to-child direction guard (`src/parser.py` / `src/dag.py`)**:
+    - In `validate_all()` (`todo --check`), when validating an orchestrator `TODO.md`, reject sequential `->` edges where a non-`D*` local orchestrator coordination task appears on the left of `->` before a child `<project>:<ID>` task (e.g. `F22 -> agents-rules:L24`), ensuring child repositories are never blocked by parent coordination milestones.
+  - **Exported agent rule & docs (`agents/todo.md`, `src/header.py`, `README.md`, `AGENTS.md`, `tests/`)**:
+    - Update the `Dependencies (--depends and - Depends on:)` bullet in `agents/todo.md` to teach a single canonical list separator `,` (or repeated `--depends`) with linear `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`, `B -> C`, and `D -> E`), removing the old `,` vs `;` operator-precedence warning.
+    - Add unit tests in `tests/test_deps.py` and `tests/test_commands.py` covering `"A, B, C -> D"` linear branch parsing, orchestrator `F* -> <project>:<ID>` rejection in `todo --check`, and backward compatibility with existing `TODO.md` / `TODO_ARCHIVE.md` files.
 
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 

@@ -260,6 +260,7 @@ class _DiscoveryCache:
         self.display_names = {}
         self.configured_entries = {}
         self.task_maps = {}
+        self.chain_dags = {}
 
 _ACTIVE_DISCOVERY = None
 

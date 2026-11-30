@@ -449,5 +449,62 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(h_co["Task"], "F1")
 
 
+    def test_hold_full_card_bundle_emits_waiting_notes_dependencies_and_blocks_summary(self):
+        ws = self.tmp / "ws_hold_bundle"
+        orch = ws / "orch"
+        child_a = ws / "proj-a"
+        child_b = ws / "proj-b"
+        for d in (orch, child_a, child_b):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
+        (orch / ".todo_projects").write_text("orch\nproj-a\nproj-b\n", encoding="utf-8")
+
+        self._run([str(SCRIPT), "--add", "D", "Done prerequisite"], cwd=str(child_a), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "D1", "-m", "done"], cwd=str(child_a), check=True)
+        self._run(
+            [
+                str(SCRIPT),
+                "--add",
+                "F",
+                "Held task alpha",
+                "--status",
+                "HOLD",
+                "-m",
+                "waiting on credentials",
+                "--depends",
+                "D1",
+                "-b",
+                "- Full held card body alpha.",
+            ],
+            cwd=str(child_a),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--add", "F", "Blocked child dependent", "--next", "--depends", "F1"],
+            cwd=str(child_a),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--add", "F", "Cross-repo dependent", "--next", "--depends", "proj-a:F1"],
+            cwd=str(orch),
+            check=True,
+        )
+
+        for hold_args in (["HOLD", "-B"], ["proj-a", "HOLD", "-B"]):
+            with self.subTest(hold_args=hold_args):
+                r_hold = self._run([str(SCRIPT), *hold_args], cwd=str(orch), check=True)
+                h_hold, p_hold = self._parse(r_hold.stdout)
+                self.assertEqual(h_hold["Task"], "F1")
+                self.assertEqual(h_hold["Prefix"], "F")
+                self.assertEqual(h_hold["Status"], "HOLD")
+                self.assertEqual(h_hold["Title"], "Held task alpha")
+                self.assertEqual(h_hold["Workdir"], str(child_a.resolve()))
+                prompt_body = p_hold[1][1]
+                self.assertIn("# ⏸️ [HOLD] F1: Held task alpha — *waiting on credentials*", prompt_body)
+                self.assertIn("- Full held card body alpha.", prompt_body)
+                self.assertIn("Dependencies (ready): D1 ✅ [DONE]", prompt_body)
+                self.assertIn("Blocks (2 open): F1 🎯 [NEXT], proj-a:F2 🎯 [NEXT]", prompt_body)
+
+
 if __name__ == "__main__":
     unittest.main()

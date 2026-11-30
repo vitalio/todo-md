@@ -141,7 +141,8 @@ class TestDeps(TodoMdTestCase):
             d.mkdir(parents=True)
             self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
 
-        # Intra-project sequential stages + parallel commas + multiple Depends on lines
+        # Intra-project linear '->' chains + uniform ',' / ';' branch separators + multiple Depends on lines:
+        # "F1, F2 -> F3" parses into two independent branches: [F1] and [F2 -> F3] (F3 only depends on F2)
         self._run([str(SCRIPT), "--add", "Stage 1A"], cwd=str(proj_a), check=True)
         self._run([str(SCRIPT), "--add", "Stage 1B"], cwd=str(proj_a), check=True)
         self._run([str(SCRIPT), "--add", "Stage 2C"], cwd=str(proj_a), check=True)
@@ -160,12 +161,12 @@ class TestDeps(TodoMdTestCase):
             check=True,
         )
         todo_a = (proj_a / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("- Depends on: F1, F2 -> F3", todo_a)
+        self.assertIn("- Depends on: F1\n- Depends on: F2 -> F3", todo_a)
         self.assertIn("- Depends on: F4", todo_a)
 
         r_show_f5 = self._run([str(SCRIPT), "F5"], cwd=str(proj_a), check=True)
         self.assertIn(
-            "Dependencies (blocked): F1 ⚪ [NEW], F2 ⚪ [NEW] -> F3 ⚪ [NEW]; F4 ⚪ [NEW]",
+            "Dependencies (blocked): F1 ⚪ [NEW]; F2 ⚪ [NEW] -> F3 ⚪ [NEW]; F4 ⚪ [NEW]",
             r_show_f5.stdout,
         )
 
@@ -173,15 +174,15 @@ class TestDeps(TodoMdTestCase):
         r_q1 = self._run([str(SCRIPT), "F5", "-F"], cwd=str(proj_a), check=True)
         q1_refs = self._row_refs(r_q1.stdout)
         q1_flat = self._flat_text(r_q1.stdout)
-        self.assertLess(q1_refs.index("F1"), q1_refs.index("F3"))
+        self.assertLess(q1_refs.index("F1"), q1_refs.index("F5"))
         self.assertLess(q1_refs.index("F2"), q1_refs.index("F3"))
         self.assertLess(q1_refs.index("F3"), q1_refs.index("F5"))
         self.assertIn("🟢 ready · 🔓 unblocks: 2", q1_flat)
-        self.assertIn("🔒 blocked by: F1, F2 · 🔓 unblocks: 1", q1_flat)
+        self.assertIn("🔒 blocked by: F2 · 🔓 unblocks: 1", q1_flat)
         self.assertIn("Next actionable: F1", r_q1.stdout)
 
         r_nid1 = self._run([str(SCRIPT), "--next-id", "F5"], cwd=str(proj_a), check=True)
-        self.assertEqual(r_nid1.stdout.strip(), "F1")
+        self.assertEqual(r_nid1.stdout.strip(), "F2")
 
         # Complete F1 and F2 -> DONE tasks hidden by default, shown with --all; F3 becomes ready
         self._run([str(SCRIPT), "--done", "--archive", "F1", "-m", "done1"], cwd=str(proj_a), check=True)
@@ -202,7 +203,7 @@ class TestDeps(TodoMdTestCase):
         self._run([str(SCRIPT), "--done", "--archive", "F4", "-m", "done4"], cwd=str(proj_a), check=True)
         r_show_ready = self._run([str(SCRIPT), "F5"], cwd=str(proj_a), check=True)
         self.assertIn(
-            "Dependencies (ready): F1 ✅ [DONE], F2 ✅ [DONE] -> F3 ✅ [DONE]; F4 ✅ [DONE]",
+            "Dependencies (ready): F1 ✅ [DONE]; F2 ✅ [DONE] -> F3 ✅ [DONE]; F4 ✅ [DONE]",
             r_show_ready.stdout,
         )
         self.assertEqual(self._run([str(SCRIPT), "--next-id", "F5"], cwd=str(proj_a), check=True).stdout.strip(), "F5")
@@ -287,16 +288,24 @@ class TestDeps(TodoMdTestCase):
         self._run([str(SCRIPT), "--rename", "F1", "F9"], cwd=str(semi_dir), check=True)
         self.assertIn("- Depends on: F9 -> F2; F9 -> F3", (semi_dir / "TODO.md").read_text(encoding="utf-8"))
 
-        # Multi-stage duplicate task reference within the same '->' clause is rejected with precedence hint
+        # Comma separates independent linear '->' branches ("F9 -> F2, F9 -> F3" -> two valid branches),
+        # while a duplicate task reference within the same 'A -> B -> A' chain is rejected
+        self._run(
+            [str(SCRIPT), "--add", "Comma linear branches", "--depends", "F9 -> F2, F9 -> F3"],
+            cwd=str(semi_dir),
+            check=True,
+        )
+        self.assertIn(
+            "- Depends on: F9 -> F2\n- Depends on: F9 -> F3",
+            (semi_dir / "TODO.md").read_text(encoding="utf-8"),
+        )
         r_dup_stage = self._run(
-            [str(SCRIPT), "--add", "Ambiguous comma", "--depends", "F9 -> F2, F9 -> F3"],
+            [str(SCRIPT), "--add", "Duplicate in linear chain", "--depends", "F9 -> F2 -> F9"],
             cwd=str(semi_dir),
         )
         self.assertNotEqual(r_dup_stage.returncode, 0, msg=r_dup_stage.stdout)
         self.assertIn(
-            "duplicate task F9 across '->' stages in 'F9 -> F2, F9 -> F3' "
-            "(',' groups parallel items within a stage and binds tighter than '->'; "
-            "use ';' or repeat --depends to separate independent chains)",
+            "duplicate task F9 across '->' stages in 'F9 -> F2 -> F9'",
             r_dup_stage.stderr,
         )
 
@@ -684,13 +693,24 @@ class TestDeps(TodoMdTestCase):
             d.mkdir(parents=True)
             self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
         (todo_flow / ".todo_projects").write_text("todo_flow\ntodo-md\n", encoding="utf-8")
-        self._run([str(SCRIPT), "--add", "F", "Flow prerequisite", "--next"], cwd=str(todo_flow), check=True)
+        self._run([str(SCRIPT), "--add", "D", "Flow design prerequisite", "--next"], cwd=str(todo_flow), check=True)
         self._run([str(SCRIPT), "--add", "F", "Md downstream", "--next"], cwd=str(child_md), check=True)
         self._run(
-            [str(SCRIPT), "--add", "F", "Flow sequencing", "--next", "--depends", "F1 -> todo-md:F1"],
+            [str(SCRIPT), "--add", "F", "Flow sequencing", "--next", "--depends", "D1 -> todo-md:F1"],
             cwd=str(todo_flow),
             check=True,
         )
+
+        # Orchestrator parent-to-child direction guard: non-D* local task before child <project>:<ID> in '->' is rejected
+        orig_flow_txt = (todo_flow / "TODO.md").read_text(encoding="utf-8")
+        self._run([str(SCRIPT), "--add", "F", "Parent coordination milestone"], cwd=str(todo_flow), check=True)
+        r_bad_dir = self._run(
+            [str(SCRIPT), "--add", "F", "Illegal parent-to-child stage", "--depends", "F2 -> todo-md:F1"],
+            cwd=str(todo_flow),
+        )
+        self.assertNotEqual(r_bad_dir.returncode, 0, msg=r_bad_dir.stdout)
+        self.assertIn("non-D* orchestrator coordination task F2 before child task todo-md:F1", r_bad_dir.stderr)
+        (todo_flow / "TODO.md").write_text(orig_flow_txt, encoding="utf-8")
 
         # Child child_md is 100% self-contained (no reverse child-to-orchestrator coupling)
         r_next_child = self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(child_md), check=True)
@@ -698,17 +718,17 @@ class TestDeps(TodoMdTestCase):
 
         r_show_child = self._run([str(SCRIPT), "F1"], cwd=str(child_md), check=True)
         self.assertNotIn("Dependencies (blocked):", r_show_child.stdout)
-        self.assertNotIn("todo_flow:F1", r_show_child.stdout)
+        self.assertNotIn("todo_flow:D1", r_show_child.stdout)
 
         r_list_child = self._run([str(SCRIPT), "--list"], cwd=str(child_md), check=True)
         self.assertNotIn("blocked:", self._flat_text(r_list_child.stdout))
 
         # From orchestrator todo_flow, cross-project stage edges and blockers are surfaced
-        r_orch_next = self._run([str(SCRIPT), "--next-id", "F2"], cwd=str(todo_flow), check=True)
-        self.assertEqual(r_orch_next.stdout.strip(), "F1")
+        r_orch_next = self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(todo_flow), check=True)
+        self.assertEqual(r_orch_next.stdout.strip(), "D1")
 
         r_orch_chain = self._run([str(SCRIPT), "-F", "todo-md:F1"], cwd=str(todo_flow), check=True)
-        self.assertIn("🔒 blocked by: F1", self._flat_text(r_orch_chain.stdout))
+        self.assertIn("🔒 blocked by: D1", self._flat_text(r_orch_chain.stdout))
 
         r_ov = self._run([str(SCRIPT), "--overview"], cwd=str(todo_flow), check=True)
         self.assertIn("## todo_flow ", r_ov.stdout)
@@ -728,14 +748,14 @@ class TestDeps(TodoMdTestCase):
                         mod._task_dependency_info(child_md, t)
                     for ft in flow_tasks:
                         mod._task_dag(todo_flow, ft)
-                    mod.resolve_dependency_statuses(todo_flow, ["F1", "todo-md:F1"])
+                    mod.resolve_dependency_statuses(todo_flow, ["D1", "todo-md:F1"])
                     self.assertEqual(mod.resolve_top_task_id(child_md), "F1")
-                    self.assertEqual(mod.resolve_top_task_id(todo_flow), "F1")
+                    self.assertEqual(mod.resolve_top_task_id(todo_flow), "D1")
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
                         rc = mod._show_tasks(
                             todo_flow,
-                            ["F1", "F2", "todo-md:F1"],
+                            ["D1", "F1", "todo-md:F1"],
                             None,
                             mod.BundleOptions(enabled=False),
                         )
@@ -753,15 +773,15 @@ class TestDeps(TodoMdTestCase):
             with contextlib.redirect_stdout(buf):
                 rc = mod._show_tasks(
                     todo_flow,
-                    ["F1", "F2", "todo-md:F1"],
+                    ["D1", "F1", "todo-md:F1"],
                     None,
                     mod.BundleOptions(enabled=False),
                 )
             self.assertEqual(rc, 0)
             self.assertEqual(mock_collect.call_count, 2)
 
-        self._run([str(SCRIPT), "--done", "--archive", "F1", "-m", "done"], cwd=str(todo_flow), check=True)
-        r_orch_after = self._run([str(SCRIPT), "--next-id", "F2"], cwd=str(todo_flow), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "D1", "-m", "done"], cwd=str(todo_flow), check=True)
+        r_orch_after = self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(todo_flow), check=True)
         self.assertEqual(r_orch_after.stdout.strip(), "todo-md:F1")
 
     def test_alias_path_mapping_in_todo_projects_and_local_and_scoped_projects_view(self):
@@ -911,7 +931,7 @@ class TestDeps(TodoMdTestCase):
 
         orch_blocks = []
         for idx in range(1, 13):
-            prev_chain = f"F{idx - 1} -> " if idx > 1 else ""
+            prev_chain = f"F{idx - 1}, " if idx > 1 else ""
             dep_spec = f"{prev_chain}proj-a:F{idx} -> proj-b:F{idx} -> proj-c:F{idx}"
             orch_blocks.append(
                 f"# 🎯 [NEXT] F{idx}: Orchestrator wave {idx}\n- Depends on: {dep_spec}\n\n- Wave {idx}."
@@ -1026,6 +1046,90 @@ class TestDeps(TodoMdTestCase):
                             max_collects,
                             msg=f"{label}: collect_all_tasks called {m_col.call_count} times",
                         )
+
+
+    def test_reverse_dependency_visibility_blocks_summary_and_hold_list_suffix(self):
+        ws = self.tmp / "ws_reverse_blocks"
+        orch = ws / "orch"
+        proj_a = ws / "proj_a"
+        proj_b = ws / "proj_b"
+        for d in (orch, proj_a, proj_b):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
+        (orch / ".todo_projects").write_text("orch\nproj_a\nproj_b\n", encoding="utf-8")
+
+        # In proj_a:
+        # - F1 (HOLD): blocks F2 directly, and F3 transitively (F1 -> F2 -> F3), plus F4 (DONE) and F5 (CANCELED)
+        # - F6 (HOLD): blocks only F7 directly (1 open, no extra transitive dependents)
+        self._run([str(SCRIPT), "--add", "F", "Held foundation", "--status", "HOLD", "-m", "waiting on API"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Direct dependent", "--next", "--depends", "F1"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Transitive dependent", "--depends", "F2"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Completed dependent", "--depends", "F1"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F4", "-m", "done"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Canceled dependent", "--depends", "F1"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--cancel", "F5", "-m", "dropped"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Single blocker", "--status", "HOLD", "-m", "waiting on env"], cwd=str(proj_a), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Single waiter", "--next", "--depends", "F6"], cwd=str(proj_a), check=True)
+
+        # In proj_b: F1 (NEXT) and in orch: F1 depends on proj_a:F1 -> proj_b:F1
+        self._run([str(SCRIPT), "--add", "F", "Repo B target", "--next"], cwd=str(proj_b), check=True)
+        self._run(
+            [str(SCRIPT), "--add", "F", "Orch wave", "--next", "--depends", "proj_a:F1 -> proj_b:F1"],
+            cwd=str(orch),
+            check=True,
+        )
+
+        # 1. Standalone child repo inspection (strict one-way boundary: no cross-project dependents from orch)
+        r_f1_local = self._run([str(SCRIPT), "F1"], cwd=str(proj_a), check=True)
+        self.assertIn(
+            "Blocks (1 direct, 2 transitive): F2 🎯 [NEXT], F3 ⚪ [NEW]",
+            r_f1_local.stdout,
+        )
+        self.assertNotIn("F4", r_f1_local.stdout)
+        self.assertNotIn("F5", r_f1_local.stdout)
+        self.assertNotIn("proj_b:F1", r_f1_local.stdout)
+        self.assertNotIn("orch:F1", r_f1_local.stdout)
+
+        r_f6_local = self._run([str(SCRIPT), "F6"], cwd=str(proj_a), check=True)
+        self.assertIn("Blocks (1 open): F7 🎯 [NEXT]", r_f6_local.stdout)
+
+        # F2 has both Dependencies (...) and Blocks (...) immediately below it
+        r_f2_local = self._run([str(SCRIPT), "F2"], cwd=str(proj_a), check=True)
+        self.assertIn(
+            "Dependencies (blocked): F1 ⏸️ [HOLD]\nBlocks (1 open): F3 ⚪ [NEW]",
+            r_f2_local.stdout,
+        )
+
+        # Flat table view (`todo HOLD -l`) appends `[blocks: ...]` on HOLD rows
+        r_hold_list = self._run([str(SCRIPT), "HOLD", "-l"], cwd=str(proj_a), check=True)
+        hold_rows = self._table_rows(r_hold_list.stdout)
+        self.assertIn("[blocks: F2, F3]", hold_rows["F1"])
+        self.assertIn("[blocks: F7]", hold_rows["F6"])
+
+        # Overview also includes Blocks (...)
+        r_ov_local = self._run([str(SCRIPT), "--overview", "--full"], cwd=str(proj_a), check=True)
+        self.assertIn("Blocks (1 direct, 2 transitive): F2 🎯 [NEXT], F3 ⚪ [NEW]", r_ov_local.stdout)
+        self.assertIn("Blocks (1 open): F7 🎯 [NEXT]", r_ov_local.stdout)
+
+        # 2. Orchestrator inspection surfaces both local and cross-project open dependents
+        r_f1_orch = self._run([str(SCRIPT), "proj_a:F1"], cwd=str(orch), check=True)
+        self.assertIn("Blocks (3 direct, 4 transitive):", r_f1_orch.stdout)
+        self.assertIn("proj_a:F2 🎯 [NEXT]", r_f1_orch.stdout)
+        self.assertIn("proj_a:F3 ⚪ [NEW]", r_f1_orch.stdout)
+        self.assertIn("proj_b:F1 🎯 [NEXT]", r_f1_orch.stdout)
+        self.assertIn("F1 🎯 [NEXT]", r_f1_orch.stdout)
+
+        r_ws_hold_list = self._run(
+            [str(SCRIPT), "HOLD", "-l"],
+            cwd=str(orch),
+            env={**os.environ, "COLUMNS": "160"},
+            check=True,
+        )
+        ws_hold_rows = self._table_rows(r_ws_hold_list.stdout)
+        for dep_ref in ("proj_a:F2", "proj_a:F3", "proj_b:F1", "F1"):
+            self.assertIn(dep_ref, ws_hold_rows["proj_a:F1"])
+        self.assertIn("[blocks: ", ws_hold_rows["proj_a:F1"])
+        self.assertIn("[blocks: proj_a:F7]", ws_hold_rows["proj_a:F6"])
 
 
 if __name__ == "__main__":

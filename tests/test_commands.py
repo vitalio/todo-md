@@ -820,7 +820,7 @@ class TestCommands(TodoMdTestCase):
         r_single = self._run([str(SCRIPT), "--rename", "D1", "D5"], cwd=str(child), check=True)
         self.assertIn("renamed D1 -> D5", r_single.stdout)
         self.assertIn("# ✅ [DONE] D5: Archived design", (child / "TODO_ARCHIVE.md").read_text(encoding="utf-8"))
-        self.assertIn("- Depends on: D5 -> F1, F2", (child / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("- Depends on: D5 -> F1\n- Depends on: F2", (child / "TODO.md").read_text(encoding="utf-8"))
         self.assertEqual((orch / "TODO.md").read_text(encoding="utf-8"), orch_todo_before)
 
         # 2. Swap cycle (F1=F2 F2=F1) and prefix auto-allocation (F3=B, D5=B) in one batch
@@ -835,7 +835,7 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("F1: Second active", child_todo)
         self.assertIn("- Depends on: F2", child_todo)
         self.assertIn("B1: Third active", child_todo)
-        self.assertIn("- Depends on: B2 -> F2, F1", child_todo)
+        self.assertIn("- Depends on: B2 -> F2\n- Depends on: F1", child_todo)
         self.assertIn("B2: Archived design", child_arch)
         self.assertEqual((orch / "TODO.md").read_text(encoding="utf-8"), orch_todo_before)
 
@@ -887,7 +887,25 @@ class TestCommands(TodoMdTestCase):
             check=True,
         )
         self._run([str(SCRIPT), "--rename", "D1", "D2"], cwd=str(orch), check=True)
-        self.assertIn("- Depends on: orch:D2 -> child:D1 -> child:F2, child:F1", (orch / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "- Depends on: orch:D2 -> child:D1 -> child:F2\n- Depends on: child:F1",
+            (orch / "TODO.md").read_text(encoding="utf-8"),
+        )
+        # In-file comma-separated branches on a single Depends on: line also rewrite cleanly on rename
+        (orch / "TODO.md").write_text(
+            (orch / "TODO.md")
+            .read_text(encoding="utf-8")
+            .replace(
+                "- Depends on: orch:D2 -> child:D1 -> child:F2\n- Depends on: child:F1",
+                "- Depends on: orch:D2 -> child:D1 -> child:F2, child:F1",
+            ),
+            encoding="utf-8",
+        )
+        self._run([str(SCRIPT), "--rename", "D2", "D3"], cwd=str(orch), check=True)
+        self.assertIn(
+            "- Depends on: orch:D3 -> child:D1 -> child:F2, child:F1",
+            (orch / "TODO.md").read_text(encoding="utf-8"),
+        )
         self._run([str(SCRIPT), "--check"], cwd=str(orch), check=True)
 
     def test_batch_edit_and_append(self):
@@ -1416,6 +1434,44 @@ class TestCommands(TodoMdTestCase):
             self.assertIn("# ❌ [CANCELED] F9:", arch_p.read_text(encoding="utf-8"))
         finally:
             tickets_dir.chmod(0o755)
+
+
+    def test_uniform_comma_semicolon_branch_parsing_and_hold_review_transitions(self):
+        proj = self.tmp / "proj_branches_hold"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+        for idx in range(1, 5):
+            self._run([str(SCRIPT), "--add", "F", f"Task {idx}"], cwd=str(proj), check=True)
+
+        # "F1, F2, F3 -> F4" parses unambiguously into 3 independent branches: [F1], [F2], and [F3 -> F4]
+        self._run(
+            [str(SCRIPT), "--add", "F", "Linear branch target", "--depends", "F1, F2, F3 -> F4"],
+            cwd=str(proj),
+            check=True,
+        )
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("- Depends on: F1\n- Depends on: F2\n- Depends on: F3 -> F4", todo_txt)
+        # In Quest-Log chain for F5, F4 is only blocked by F3 (not by F1 or F2)
+        r_ql = self._run([str(SCRIPT), "F5", "-F"], cwd=str(proj), check=True)
+        ql_rows = self._table_rows(r_ql.stdout)
+        self.assertIn("🔒 blocked by: F3", ql_rows["F4"])
+        self.assertNotIn("F1", ql_rows["F4"])
+        self.assertNotIn("F2", ql_rows["F4"])
+
+        # Explicit HOLD review transition rules:
+        # - Place F1, F2, F3 on HOLD
+        self._run([str(SCRIPT), "--status", "F1,F2,F3", "HOLD", "-m", "waiting on upstream"], cwd=str(proj), check=True)
+        # 1) Satisfied & fully scoped HOLD task -> promote to 🎯 [NEXT] (--promote <ID> -m ...)
+        self._run([str(SCRIPT), "--promote", "F1", "-m", "upstream ready and scoped"], cwd=str(proj), check=True)
+        # 2) Satisfied & unscoped HOLD task -> move to ⚪ [NEW] (--status <ID> NEW -m ...)
+        self._run([str(SCRIPT), "--status", "F2", "NEW", "-m", "unblocked, needs scoping"], cwd=str(proj), check=True)
+        # 3) Still waiting -> update waiting note in place (--status <ID> HOLD -m ...)
+        self._run([str(SCRIPT), "--status", "F3", "HOLD", "-m", "still waiting on v2 endpoint"], cwd=str(proj), check=True)
+
+        updated_todo = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# 🎯 [NEXT] F1: Task 1 — *upstream ready and scoped*", updated_todo)
+        self.assertIn("# ⚪ [NEW] F2: Task 2 — *unblocked, needs scoping*", updated_todo)
+        self.assertIn("# ⏸️ [HOLD] F3: Task 3 — *still waiting on v2 endpoint*", updated_todo)
 
 
 if __name__ == "__main__":

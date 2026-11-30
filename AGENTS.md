@@ -13,9 +13,12 @@ rules are loaded via `.context.bundle`.
   `🟢 ready`), in-review quests (`🔎 REVIEW`), locked quests (`⏳ NEXT`,
   `🔒 blocked by: ...`), waiting conditions (`⏸️ HOLD`), and completed quests
   (`✅ DONE`) using compact bracket-free visual badges, dependency chains
-  (`->`, `├─`, `└─`), RPG perks (`🏁 FINAL`, `⚡ STAGE`, `🔥 COMBO`), and
+  (`->`, `├─`, `└─`), RPG perks (`🏁 FINAL`, `⚡ STAGE`, `🔥 COMBO`), repo
+  parallel lanes (`🧵 <K> lanes`, `[🧵 Lane 1..K]`, `[⏳ repo #<pos>]`,
+  `⚡ <steps> steps` where `steps = max(dag_depth, max_repo_open_count)`),
   downstream impact indicators (`🔓 unblocks: N`, `⛓️ chain: N`,
-  `🟢 ready: +M`).
+  `🟢 ready: +M`), and reverse dependency visibility (`Blocks: ...` in cards
+  and `[blocks: ...]` on `HOLD` rows in `--list`).
 - Progressive disclosure: keep default views compact and scannable (flat
   topological Quest-Log chains in execution order by default) while letting
   users drill into full quest cards (`todo <ID>...`), milestone trees
@@ -58,9 +61,11 @@ rules are loaded via `.context.bundle`.
   paired archive file exists when writable) and emits `Bundle-Workdir`, `Dir`,
   `Cmd`, `Workdir`, and native task headers along with the embedded
   `vitalio/todo-md:todo` rule (`agents/todo.md`, preserving `{cmd:<prog>}` for
-  `context` override). Keep `agents/todo.md` strictly scoped to in-session
-  `{cmd:todo}` queries, mutations, and `--depends` syntax without host
-  pre-launch `-B`/`--bundle` flags, role workflows, or parser internals.
+  `context` override), emitting full cards with `Dependencies:` and `Blocks:`
+  for `<ID>...`, `REVIEW`, `HOLD` (`todo HOLD -B`), `--next`, and `--last`.
+  Keep `agents/todo.md` strictly scoped to in-session `{cmd:todo}` queries,
+  mutations, and `--depends` syntax without host pre-launch `-B`/`--bundle`
+  flags, role workflows, or parser internals.
 
 ## Task Prefixes & Role Decoupling
 
@@ -78,10 +83,9 @@ rules are loaded via `.context.bundle`.
 - Single source of truth: express both prerequisites and execution order in
   `- Depends on:` lines (and `--depends`); do not duplicate order in a
   separate `- Order:` field.
-- Syntax: `,` separates parallel items within a stage, `->` separates
-  sequential stages (`,` binds tighter than `->`, e.g. `A, B -> C`), and `;`
-  (or multiple `--depends` / `- Depends on:` lines) separates independent
-  branches combined with AND.
+- Syntax: `,` and `;` (or multiple `--depends` / `- Depends on:` lines) act as
+  uniform branch separators while `->` binds tighter as a linear sequence
+  (`A, B, C -> D` parses into branches `A`, `B`, and `C -> D`).
 - Unified DAG & strict one-way boundary: dependency resolution merges explicit
   `->` stage edges on the target task with transitive `- Depends on:` edges
   inside referenced tasks. Multi-project scope exists strictly when
@@ -92,7 +96,8 @@ rules are loaded via `.context.bundle`.
   edges are inspected from the orchestrator repository (`-p <project>`,
   positional `<project>`, and `<project>:<ID>` require `.todo_projects`).
 - Validation & execution: `todo --check` detects syntax errors, missing refs,
-  and transitive cycles; only `DONE` (`SATISFIED_STATUSES = {"DONE"}`) unblocks
+  orchestrator non-`D*` parent-to-child `->` edges, and transitive cycles; only
+  `DONE` (`SATISFIED_STATUSES = {"DONE"}`) unblocks
   downstream tasks while `REVIEW`, `CANCELED`, or `MISSING` blocks;
   `todo <ID> -F` shows the focused chain context and `todo --next-id` (or
   `todo --next-id <ID>`) prints the #1 ready `WIP`/`REVIEW`/`NEXT` task ref in

@@ -57,12 +57,19 @@ todo F4 -F
 
 Running `todo` (or `todo <project>`) renders the Quest-Log:
 
-- **Overall progress header**: `<pct>% · ✅ <done>/<total> · <open> open: 🟢 <ready> ready (<count> <emoji> <STATUS>, ...) · ⏳ <blocked> blocked · ⏸️ <held> held · 🔎 <review> review` (omitting zero-count `blocked`, `held`, and `review` segments).
-- **Root-anchored chains**: `<pct>% · <done>/<total> · Chain <N> -> <root_ref>: <root_title>:` rendered as flat topological rows in execution order by default, or as nested `<pct>% · <done>/<total> · Sub-chain -> <milestone_ref>: <title>:` trees with 4-char connectors (`├── `, `└── `, `└─► `) under `-t` / `--tree`.
+- **Overall progress header**: `<pct>% · ✅ <done>/<total> · <open> open: 🟢 <ready> ready (<count> <emoji> <STATUS>, ..., 🧵 <K> lanes) · ⏳ <blocked> blocked · ⏸️ <held> held · 🔎 <review> review`
+  (surfacing `🧵 <K> lanes` when multiple repositories have parallel ready lanes `K > 1`, and omitting zero-count `blocked`, `held`, and `review` segments).
+- **Root-anchored chains**: `<pct>% · <done>/<total> · Chain <N> -> <root_ref>: <root_title>:`
+  (or `<pct>% · <done>/<total> · ⚡ <steps> steps · Chain <N> -> <root_ref>: <root_title>:` when parallel critical-path steps `max(dag_depth, max_repo_open_count) < open_count`)
+  rendered as flat topological rows in execution order by default, or as nested `<pct>% · <done>/<total> · Sub-chain -> <milestone_ref>: <title>:` trees with 4-char connectors (`├── `, `└── `, `└─► `) under `-t` / `--tree`.
 - **Quest Momentum ranking**: ready `WIP` / `REVIEW` / `NEXT` chain finales (`🟢 ready · 🏁 FINAL`) rank first as top `Chain 1..K` entries, followed by chains ordered by bugfix priority (`B*`), active quest momentum / started-chain status floor, status tier (`WIP` -> `REVIEW` -> `NEXT` -> `QUESTION` -> `NEW` -> `HOLD`), velocity, whole-cone size, and root tie-breaker. Shared prerequisites annotate cross-chain membership with `🔗 also in: <other_root_ref>, ...`.
-- **Ready queue (`-r` / `--ready`)**: ranks immediately actionable tasks by bugfix prefix, status tier, Quest Momentum continuation, best parent chain rank (tasks advancing `Chain 1` first), multi-chain count, completed prerequisite count, and immediate ready unlocks (`🏁 FINAL · ⚡ STAGE · 🔥 COMBO · ⛓️ chain: <N> · 🟢 ready: +<M> · 🔓 unblocks: <K>`, showing `⛓️ chain: <N>` when `N > 1` and `🟢 ready: +<M>` when `M > 0`).
+- **Ready queue (`-r` / `--ready`)**: ranks immediately actionable tasks by bugfix prefix, status tier, Quest Momentum continuation, best parent chain rank (tasks advancing `Chain 1` first), multi-chain count, completed prerequisite count, and immediate ready unlocks
+  (`[🧵 Lane <1..K>]` / `[⏳ repo #<pos>]` in multi-lane workspace views, plus `🏁 FINAL · ⚡ STAGE · 🔥 COMBO · ⛓️ chain: <N> · 🟢 ready: +<M> · 🔓 unblocks: <K>`, showing `⛓️ chain: <N>` when `N > 1` and `🟢 ready: +<M>` when `M > 0`).
 - **Positional selectors & contextual focus (`-F` / `--focused`)**: positional arguments without `--` act as combinable filters (`<project>`, `<ID>` / `<project>:<ID>`, and `<STATUS>`). Without `-F`, only matching tasks/chains are rendered; with `-F`, the full view in scope is rendered with matched tasks in normal styling and non-matching projects/tasks dimmed in gray (`\033[2;3m` / `\033[2m`).
-- **Dependency syntax (`--depends` / `- Depends on:`)**: `,` separates parallel items in a stage, `->` separates sequential stages (`,` binds tighter than `->`, e.g. `A, B -> C`), and `;` separates independent AND branches (`A -> B; C -> D`). In orchestrators with `.todo_projects` (`.todo_projects.local` / `TODO_MD_PROJECTS`, including `<project_id>=<path>` aliases), cross-project `<project>:<ID>` dependencies resolve across configured projects while standalone repos remain self-contained (`-p <project>`, positional `<project>`, and `<project>:<ID>` require `.todo_projects`).
+- **Dependency syntax & reverse visibility (`--depends` / `- Depends on:` / `Blocks: ...`)**: `,` (or `;` / repeated `--depends`) separates independent branches while `->` binds tighter as a linear sequence (`--depends "A, B -> C, D -> E"` means `A`, `B -> C`, and `D -> E`).
+  Task cards (`todo <ID>`, `--overview`, and full-card `-B` prompts) render `Blocks (<N> open): <ref> <emoji> [<STATUS>], ...` (or `Blocks (<N> direct, <M> transitive): ...`) below `Dependencies (...):`, and `HOLD` rows in `--list` append `[blocks: <ref1>, <ref2>]`.
+  When reviewing held tasks (`todo HOLD -B`), promote satisfied, fully scoped tasks to `🎯 [NEXT]` (`todo --promote <ID> -m ...`), move satisfied unscoped tasks to `⚪ [NEW]` (`todo --status <ID> NEW -m ...`), or update waiting notes in place (`todo --status <ID> HOLD -m ...`).
+  In orchestrators with `.todo_projects` (`.todo_projects.local` / `TODO_MD_PROJECTS`, including `<project_id>=<path>` aliases), cross-project `<project>:<ID>` dependencies resolve across configured projects while standalone repos remain self-contained (`-p <project>`, positional `<project>`, and `<project>:<ID>` require `.todo_projects`).
 
 ## CLI Reference
 
@@ -105,7 +112,7 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `-f FILE`, `--file FILE` | Target a standalone task file or directory (pairs `TODO.md` with `TODO_ARCHIVE.md`, or `<stem>.md` with `<stem>_ARCHIVE.md`; combines with `-C DIR` / `TODO_MD_PROJECTS` for cross-project `<project>:<ID>` resolution) |
 | `--full` | Show full task sections without compacting `NEW`/`HOLD`/`REVIEW` (bare `todo --full` prints the expanded Markdown overview; with `-s`/`--search` prints full matching task cards) |
 | `-c`, `--commit` | Git-commit `TODO*.md` after mutating commands (opt-in; creates a git commit) |
-| `-B`, `--bundle` | Emit a `context-bundle-protocol` v1 stream across any filter (`todo <ID>... -B`, `todo REVIEW -B`, `todo <project> REVIEW -B`, `todo --next -B`, `todo --last -B`, `todo <filter> -B`, `todo --overview -B`; read-only) |
+| `-B`, `--bundle` | Emit a `context-bundle-protocol` v1 stream across any filter (`todo <ID>... -B`, `todo REVIEW -B`, `todo HOLD -B`, `todo <project> HOLD -B`, `todo --next -B`, `todo --last -B`, `todo <filter> -B`, `todo --overview -B`; read-only) |
 | `--plain` | Disable bundle mode (`-B` / `--bundle` takes precedence) |
 | `role=ROLE` | Bundle mode explicit role override: emits `Role: ROLE` in the bundle preamble |
 | `-F`, `--focused`, `--focus` | Render the full view in scope with matched filter/search tasks in normal styling and non-matching projects/tasks dimmed in gray (`\033[2;3m` / `\033[2m`; prints `Next actionable: <ref>` when focusing a single task ID) |
@@ -171,8 +178,9 @@ single task, `Dir: <task_dir>`, `Cmd: <prog>`, and `Workdir: <dir>` auto-resolve
 target project directory when all matched tasks belong to one project, plus `Role: <role>`
 only when an explicit `role=<role>` CLI override is passed), the embedded `agents/todo.md`
 rule fragment (`kind: "rule"`, `id: "vitalio/todo-md:todo"` with `{cmd:<prog>}` preserved
-for `context` override), and the full task card(s) (for `<ID>...`, `REVIEW`, `--next`, and
-`--last`) or filtered view / overview as a prompt fragment (`kind: "prompt"`).
+for `context` override), and the full task card(s) (for `<ID>...`, `REVIEW`, `HOLD`,
+`--next`, and `--last`) or filtered view / overview as a prompt fragment
+(`kind: "prompt"`).
 
 - Explicit activation: bundle mode is emitted only when `-B` / `--bundle` (or
   `TODO_MD_BUNDLE=1`, unless overridden by `--plain` / `TODO_MD_PLAIN=1`) is explicitly

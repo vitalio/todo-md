@@ -20,28 +20,16 @@ def parse_depends_clause(raw_clause: str) -> tuple[list[list[str]], str | None]:
     stages: list[list[str]] = []
     seen_prior_stages: set[str] = set()
     for raw_stage in raw_clause.split("->"):
-        if not raw_stage.strip():
+        tok = raw_stage.strip()
+        if not tok:
             return [], f"empty stage in dependency clause {raw_clause.strip()!r}"
-        stage_refs: list[str] = []
-        seen_stage: set[str] = set()
-        for raw_item in raw_stage.split(","):
-            tok = raw_item.strip()
-            if not tok:
-                return [], f"empty item in dependency stage {raw_stage.strip()!r}"
-            norm, err = normalize_dep_ref_token(tok)
-            if err or norm is None:
-                return [], err or f"invalid dependency reference {tok!r}"
-            if norm in seen_prior_stages:
-                return [], (
-                    f"duplicate task {norm} across '->' stages in {raw_clause.strip()!r} "
-                    "(',' groups parallel items within a stage and binds tighter than '->'; "
-                    "use ';' or repeat --depends to separate independent chains)"
-                )
-            if norm not in seen_stage:
-                seen_stage.add(norm)
-                stage_refs.append(norm)
-        seen_prior_stages.update(seen_stage)
-        stages.append(stage_refs)
+        norm, err = normalize_dep_ref_token(tok)
+        if err or norm is None:
+            return [], err or f"invalid dependency reference {tok!r}"
+        if norm in seen_prior_stages:
+            return [], f"duplicate task {norm} across '->' stages in {raw_clause.strip()!r}"
+        seen_prior_stages.add(norm)
+        stages.append([norm])
     return stages, None
 
 def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], list[str]]:
@@ -60,7 +48,7 @@ def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], 
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        for sub_clause in m.group(1).split(";"):
+        for sub_clause in re.split(r"[,;\r\n]+", m.group(1)):
             stages, err = parse_depends_clause(sub_clause)
             if err:
                 errors.append(err)
@@ -81,17 +69,16 @@ def parse_task_dependencies(section_text: str) -> list[str]:
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        for sub_clause in m.group(1).split(";"):
+        for sub_clause in re.split(r"[,;\r\n]+", m.group(1)):
             for raw_stage in sub_clause.split("->"):
-                for raw in raw_stage.split(","):
-                    tok = raw.strip()
-                    if not tok:
-                        continue
-                    norm, _ = normalize_dep_ref_token(tok)
-                    val = norm if norm is not None else tok
-                    if val not in seen:
-                        seen.add(val)
-                        refs.append(val)
+                tok = raw_stage.strip()
+                if not tok:
+                    continue
+                norm, _ = normalize_dep_ref_token(tok)
+                val = norm if norm is not None else tok
+                if val not in seen:
+                    seen.add(val)
+                    refs.append(val)
     return refs
 
 
@@ -886,6 +873,36 @@ def validate_all(
                                 errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
                         else:
                             errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+            if is_orchestrator:
+                b_res_val = base_dir.resolve()
+                for clause in clauses:
+                    if len(clause) < 2:
+                        continue
+                    stage_infos: list[tuple[str, bool, str]] = []
+                    for stage in clause:
+                        for ref in stage:
+                            pm = PROJECT_TASK_RE.match(ref)
+                            if pm:
+                                p_name = pm.group(1).strip().replace("\\", "/").strip("/")
+                                r_tid = pm.group(2).upper()
+                                ext_d = lookup_external_alias(base_dir, ws_root, p_name)
+                                t_dir = canonical_project_target(ext_d) if ext_d is not None else None
+                                is_local_orch = t_dir == b_res_val
+                            else:
+                                r_tid = ref.upper()
+                                is_local_orch = True
+                            stage_infos.append((ref, is_local_orch, r_tid))
+                    for i, (left_ref, left_local, left_tid) in enumerate(stage_infos):
+                        if not left_local or left_tid.startswith("D"):
+                            continue
+                        for right_ref, right_local, _ in stage_infos[i + 1 :]:
+                            if not right_local:
+                                errors.append(
+                                    f"{act_fname}:{lineno}: task {tid} has non-D* orchestrator coordination task "
+                                    f"{left_ref} before child task {right_ref} in '->' sequence "
+                                    "(child repositories must not be blocked by parent coordination tasks)"
+                                )
+                                break
             if clauses:
                 dag = build_dependency_dag(
                     base_dir,

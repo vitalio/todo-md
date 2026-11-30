@@ -106,6 +106,8 @@ def cmd_chain(
     done_counts: dict[tuple[Path, str], int] = plan.get("done_counts", {})  # type: ignore[assignment]
     is_momentum_next: dict[tuple[Path, str], int] = plan.get("is_momentum_next", {})  # type: ignore[assignment]
     immediate_ready_targets: dict[tuple[Path, str], list[tuple[Path, str]]] = plan.get("immediate_ready_targets", {})  # type: ignore[assignment]
+    lane_by_node: dict[tuple[Path, str], int] = plan.get("lane_by_node", {})  # type: ignore[assignment]
+    repo_queue_pos_map: dict[tuple[Path, str], int] = plan.get("repo_queue_pos", {})  # type: ignore[assignment]
 
     active_set = set(active_nodes)
     relevant_active_set: set[tuple[Path, str]] = set(active_set)
@@ -224,6 +226,7 @@ def cmd_chain(
         tree_prefix: str = "",
         cont_prefix: str | None = None,
         lead_col_width: int = 24,
+        lane_badge: str | None = None,
     ) -> str:
         nd = nodes[u]
         st = str(nd["status"])
@@ -254,6 +257,8 @@ def cmd_chain(
                 if impact > 0:
                     tag_parts.append(f"🔓 unblocks: {impact}")
             else:
+                if lane_badge:
+                    tag_parts.append(lane_badge)
                 if not show_downstream:
                     tag_parts.append("🟢 ready")
                 if done_c > 0 and impact == 0:
@@ -397,6 +402,14 @@ def cmd_chain(
         for st_k in ACTIVE_STATUS_ORDER
         if ready_by_status.get(st_k, 0) > 0
     ]
+    scope_lane_repos: set[Path] = {
+        _project_dir_path(u[0]).resolve()
+        for u in overall_open_nodes
+        if u in overall_ready_nodes or str(nodes[u]["status"]) == "WIP"
+    }
+    scope_wavefront_threads = len(scope_lane_repos)
+    if scope_wavefront_threads > 1:
+        ready_breakdown.append(f"🧵 {scope_wavefront_threads} lanes")
     if ready_breakdown:
         ready_summary = f"🟢 {overall_ready} ready ({', '.join(ready_breakdown)})"
     else:
@@ -426,9 +439,32 @@ def cmd_chain(
         num_w_box[0] = len(str(max(1, len(ready_tasks))))
         f_note = _filter_note()
         if ready_tasks:
+            ready_repos_in_view = {_project_dir_path(u[0]).resolve() for u in ready_tasks}
+            show_lane_annotations = len(ready_repos_in_view) > 1 or scope_wavefront_threads > 1
+            view_lane_by_node: dict[tuple[Path, str], int] = {}
+            view_queue_pos_by_node: dict[tuple[Path, str], int] = {}
+            if show_lane_annotations:
+                seen_repo_counts: dict[Path, int] = {}
+                next_view_lane = 1
+                for u in ready_tasks:
+                    r_dir = _project_dir_path(u[0]).resolve()
+                    q_pos = repo_queue_pos_map.get(u, seen_repo_counts.get(r_dir, 0) + 1)
+                    seen_repo_counts[r_dir] = max(seen_repo_counts.get(r_dir, 0) + 1, q_pos)
+                    view_queue_pos_by_node[u] = q_pos
+                    if u in lane_by_node:
+                        view_lane_by_node[u] = lane_by_node[u]
+                    elif q_pos == 1:
+                        view_lane_by_node[u] = next_view_lane
+                        next_view_lane += 1
             sys.stdout.write("Ready tasks:\n")
             for idx, u in enumerate(ready_tasks, start=1):
-                sys.stdout.write(_format_row(idx, u, show_downstream=True))
+                l_badge: str | None = None
+                if show_lane_annotations:
+                    if u in view_lane_by_node:
+                        l_badge = f"[🧵 Lane {view_lane_by_node[u]}]"
+                    else:
+                        l_badge = f"[⏳ repo #{view_queue_pos_by_node.get(u, 2)}]"
+                sys.stdout.write(_format_row(idx, u, show_downstream=True, lane_badge=l_badge))
         elif matching_held:
             sys.stdout.write(
                 f"Ready tasks: (none{f_note} — {len(matching_held)} held task(s); pass --include-hold to include)\n"
@@ -613,7 +649,11 @@ def cmd_chain(
                     focused and has_active_filter and not any(_node_matches_filter(u) for u in chain_nodes)
                 )
                 total_c = done_c + open_c
-                chain_stat_tag = f"{pct}% · {done_c}/{total_c} ·"
+                crit_steps = int(st_info.get("critical_path_steps", open_c))
+                if crit_steps > 0 and crit_steps < open_c:
+                    chain_stat_tag = f"{pct}% · {done_c}/{total_c} · ⚡ {crit_steps} steps ·"
+                else:
+                    chain_stat_tag = f"{pct}% · {done_c}/{total_c} ·"
                 header_line = f"{chain_stat_tag} Chain {chain_idx} -> {root_ref}: {root_title}:\n"
                 styled_hdr = _style_chain_header_line(
                     header_line,
