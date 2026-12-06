@@ -1,3 +1,16 @@
+# 🎯 [NEXT] F97: Make agents/todo.md self-sufficient for task CRUD and inline notes without -h
+
+- Bump: `PATCH`
+- Update `agents/todo.md` (embedded into `./todo` via `build.py`) so models have complete in-session instructions for creating, inspecting, updating, and closing tasks without running `{{cmd:todo}} -h`:
+  - Remove the `run {{cmd:todo}} -h for full CLI options` directive from the opening rule line.
+  - Clarify in `Mutate & validate` how task fields are updated:
+    - `-m "<note>"` (with `--status`, `--edit`, `--promote`, `--reopen`, `--done`, or `--cancel`) sets or updates the inline heading status note (`— *<note>*`) in the task header.
+    - `-b '<body_md>'` in `--edit` replaces the task body (`{{cmd:todo}} <ID>` inspects current body content first), while `--append` appends new lines to the end of the body without prescribing project-specific body formatting.
+    - Document `--status <ID> WIP` for starting active work alongside `--done` and `--cancel`.
+- Acceptance criteria:
+  - `agents/todo.md` contains no `{{cmd:todo}} -h` prompt and clearly documents inline `-m` heading notes vs `-b` full-body replacement and `--append`.
+  - `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
+
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 
 - Depends on: F62 -> F71 -> F72, F78
