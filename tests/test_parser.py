@@ -354,94 +354,99 @@ class TestParser(TodoMdTestCase):
 
         disp_w = self.todo_md_mod._display_width
 
-        # 1. Emoji alignment across all statuses in list all at wide width (COLUMNS=220)
+        # 1. Dynamic emoji/file/title alignment across all statuses in list --all at wide width (COLUMNS=220)
+        # id_w=2, badge_w=11 (QUESTION/CANCELED), loc_w=15 (TODO_ARCHIVE.md) -> loc at 4, title at 21, no leading indent
         r_all_wide = self._run(
             [str(SCRIPT), "--list", "--all"],
             cwd=str(proj_a),
             env={**os.environ, "COLUMNS": "220"},
             check=True,
         )
-        task_lines = [
-            l for l in r_all_wide.stdout.splitlines() if l.startswith("  ") and not l.strip().startswith("IDs")
-        ]
+        task_lines = [l for l in r_all_wide.stdout.splitlines() if l.strip()]
         self.assertEqual(len(task_lines), 7)
+        self.assertTrue(all(not l.startswith(" ") for l in task_lines), msg=task_lines)
         desc_starts = {disp_w(l.split("TODO")[0]) for l in task_lines}
-        self.assertEqual(desc_starts, {26}, msg=f"misaligned loc column: {task_lines!r}")
+        self.assertEqual(desc_starts, {17}, msg=f"misaligned loc column: {task_lines!r}")
         title_starts = set()
         for l in task_lines:
-            marker = "TODO_ARCHIVE.md   " if "TODO_ARCHIVE.md" in l else "TODO.md           "
+            marker = "TODO_ARCHIVE.md  " if "TODO_ARCHIVE.md" in l else "TODO.md          "
             idx = l.index(marker) + len(marker)
             title_starts.add(disp_w(l[:idx]))
-        self.assertEqual(title_starts, {44}, msg=f"misaligned title column: {task_lines!r}")
+        self.assertEqual(title_starts, {34}, msg=f"misaligned title column: {task_lines!r}")
 
-        # 2. Wrapped columns in list (COLUMNS=78 -> avail_first = 78 - 44 = 34 >= 20)
+        # 2. Wrapped columns in list (id_w=2, badge_w=11, loc_w=7 -> prefix_w=26; COLUMNS=60 -> avail=34 >= 20)
         r_list_wrap = self._run(
             [str(SCRIPT), "--list"],
             cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "78"},
+            env={**os.environ, "COLUMNS": "60"},
             check=True,
         )
-        list_body_lines = [
-            l for l in r_list_wrap.stdout.splitlines() if l.startswith("  ") and not l.strip().startswith("IDs")
-        ]
+        list_body_lines = [l for l in r_list_wrap.stdout.splitlines() if l.strip()]
         self.assertGreater(len(list_body_lines), 5)
         cont_lines = [l for l in list_body_lines if l.startswith("    ")]
         self.assertTrue(cont_lines)
         for cl in cont_lines:
             leading_spaces = len(cl) - len(cl.lstrip(" "))
-            self.assertEqual(leading_spaces, 44, msg=f"unexpected list continuation indent: {cl!r}")
+            self.assertEqual(leading_spaces, 26, msg=f"unexpected list continuation indent: {cl!r}")
         for l in list_body_lines:
-            self.assertLessEqual(disp_w(l), 78, msg=f"line overflowed 78 cols: {l!r}")
+            self.assertLessEqual(disp_w(l), 60, msg=f"line overflowed 60 cols: {l!r}")
 
-        # 3. Wrapped columns in multi-project list (COLUMNS=80 -> avail_first = 80 - 48 = 32 >= 20)
+        # 3. Wrapped columns in multi-project list (ref_w=9, badge_w=11 -> prefix_w=24; COLUMNS=56 -> avail=32 >= 20)
         r_ws_list_wrap = self._run(
             [str(SCRIPT), "--list"],
             cwd=str(ws),
-            env={**os.environ, "COLUMNS": "80"},
+            env={**os.environ, "COLUMNS": "56"},
             check=True,
         )
-        ws_lines = [l for l in r_ws_list_wrap.stdout.splitlines() if l.startswith("  ")]
+        ws_lines = [l for l in r_ws_list_wrap.stdout.splitlines() if l.strip()]
         ws_cont = [l for l in ws_lines if l.startswith("    ")]
         self.assertTrue(ws_cont)
         for cl in ws_cont:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 48, msg=f"unexpected list -w indent: {cl!r}")
+            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 24, msg=f"unexpected list -w indent: {cl!r}")
         for l in ws_lines:
-            self.assertLessEqual(disp_w(l), 80, msg=f"list -w overflowed 80 cols: {l!r}")
+            self.assertLessEqual(disp_w(l), 56, msg=f"list -w overflowed 56 cols: {l!r}")
 
-        # 4. Wrapped columns in chain (COLUMNS=68 -> avail_first = 68 - 44 = 24 >= 20)
-        for chain_args in ([],):
-            with self.subTest(args=chain_args):
-                r_ch = self._run(
-                    [str(SCRIPT), *chain_args],
-                    cwd=str(proj_a),
-                    env={**os.environ, "COLUMNS": "68"},
-                    check=True,
-                )
-                row_lines = [
-                    l for l in r_ch.stdout.splitlines()
-                    if l.startswith("  ") and not l.lstrip().startswith("F4 (HOLD)") and not l.lstrip().startswith("proj_a:F4 (HOLD)")
-                ]
-                ch_cont = [l for l in row_lines if l.startswith("    ")]
-                self.assertTrue(ch_cont, msg=r_ch.stdout)
-                for cl in ch_cont:
-                    self.assertEqual(len(cl) - len(cl.lstrip(" ")), 44, msg=f"unexpected chain indent: {cl!r}")
-                for l in row_lines:
-                    self.assertLessEqual(disp_w(l), 68, msg=f"chain row overflowed 68 cols: {l!r}")
+        # 4. Wrapped columns in flat Quest-Log (id_w=2, badge_w=11 -> prefix_w=17; COLUMNS=41 -> avail=24 >= 20)
+        r_ch = self._run(
+            [str(SCRIPT)],
+            cwd=str(proj_a),
+            env={**os.environ, "COLUMNS": "41"},
+            check=True,
+        )
+        row_lines = [
+            l for l in r_ch.stdout.splitlines()
+            if l.strip()
+            and not ("%" in l and l.lstrip().split("%", 1)[0].isdigit())
+            and l.strip() not in ("Standalone tasks:", "Held branches:")
+            and not l.startswith("  F4 (HOLD)")
+        ]
+        ch_cont = [l for l in row_lines if l.startswith("    ")]
+        self.assertTrue(ch_cont, msg=r_ch.stdout)
+        for cl in ch_cont:
+            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 17, msg=f"unexpected chain indent: {cl!r}")
+        for l in row_lines:
+            self.assertLessEqual(disp_w(l), 41, msg=f"chain row overflowed 41 cols: {l!r}")
 
-        # 5. Wrapped columns in queue (alias for a focused chain, COLUMNS=66 -> avail_first = 66 - 44 = 22 >= 20)
+        # 5. Wrapped columns in focused Quest-Log (id_w=2, badge_w=11 -> prefix_w=17; COLUMNS=39 -> avail=22 >= 20)
         r_q = self._run(
             [str(SCRIPT), "F2", "-F", "--all"],
             cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "66"},
+            env={**os.environ, "COLUMNS": "39"},
             check=True,
         )
-        q_rows = [l for l in r_q.stdout.splitlines() if l.startswith("  ")]
+        q_rows = [
+            l for l in r_q.stdout.splitlines()
+            if l.strip()
+            and not ("%" in l and l.lstrip().split("%", 1)[0].isdigit())
+            and l.strip() not in ("Standalone tasks:", "Held branches:")
+            and not l.startswith(("  F4 (HOLD)", "Next actionable:"))
+        ]
         q_cont = [l for l in q_rows if l.startswith("    ")]
         self.assertTrue(q_cont, msg=r_q.stdout)
         for cl in q_cont:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 44, msg=f"unexpected queue indent: {cl!r}")
+            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 17, msg=f"unexpected queue indent: {cl!r}")
         for l in q_rows:
-            self.assertLessEqual(disp_w(l), 66, msg=f"queue row overflowed 66 cols: {l!r}")
+            self.assertLessEqual(disp_w(l), 39, msg=f"queue row overflowed 39 cols: {l!r}")
 
         # 6. Wrapped columns in projects (COLUMNS=60 -> avail_first = 60 - 39 = 21 >= 20)
         r_proj_wrap = self._run(
@@ -459,36 +464,33 @@ class TestParser(TodoMdTestCase):
             self.assertLessEqual(disp_w(l), 60, msg=f"projects row overflowed 60 cols: {l!r}")
 
         # 7. Narrow terminal fallback to 4-space continuation indent when < 20 cols remain
+        # WIP only: id_w=2, badge_w=6, loc_w=7 -> prefix_w=21; COLUMNS=36 -> avail=15 < 20
         r_narrow_list = self._run(
             [str(SCRIPT), "--list", "WIP"],
             cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "56"},
+            env={**os.environ, "COLUMNS": "36"},
             check=True,
         )
-        narrow_lines = [
-            l for l in r_narrow_list.stdout.splitlines() if l.startswith("  ") and not l.strip().startswith("IDs")
-        ]
+        narrow_lines = [l for l in r_narrow_list.stdout.splitlines() if l.strip()]
         self.assertGreaterEqual(len(narrow_lines), 2)
         for cl in narrow_lines[1:]:
             self.assertEqual(len(cl) - len(cl.lstrip(" ")), 4, msg=f"expected 4-space fallback indent: {cl!r}")
         for l in narrow_lines:
-            self.assertLessEqual(disp_w(l), 56, msg=f"narrow line overflowed 56 cols: {l!r}")
+            self.assertLessEqual(disp_w(l), 36, msg=f"narrow line overflowed 36 cols: {l!r}")
 
-        # Very narrow terminal where prefix itself exceeds COLUMNS (COLUMNS=42)
+        # Very narrow terminal where prefix itself exceeds COLUMNS (COLUMNS=20 < 21)
         r_very_narrow = self._run(
             [str(SCRIPT), "--list", "WIP"],
             cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "42"},
+            env={**os.environ, "COLUMNS": "20"},
             check=True,
         )
-        vn_lines = [
-            l for l in r_very_narrow.stdout.splitlines() if l.startswith("  ") and not l.strip().startswith("IDs")
-        ]
+        vn_lines = [l for l in r_very_narrow.stdout.splitlines() if l.strip()]
         self.assertGreaterEqual(len(vn_lines), 2)
-        self.assertEqual(vn_lines[0].strip(), "F1      🔵 WIP          TODO.md")
+        self.assertEqual(vn_lines[0], "F1  🔵 WIP  TODO.md")
         for cl in vn_lines[1:]:
             self.assertEqual(len(cl) - len(cl.lstrip(" ")), 4)
-            self.assertLessEqual(disp_w(cl), 42, msg=f"very narrow line overflowed 42 cols: {cl!r}")
+            self.assertLessEqual(disp_w(cl), 20, msg=f"very narrow line overflowed 20 cols: {cl!r}")
 
         # 8. CJK / wide Unicode text and long unbroken tokens wrap cleanly without overflowing
         cjk_dir = ws / "cjk_proj"
@@ -505,7 +507,7 @@ class TestParser(TodoMdTestCase):
             env={**os.environ, "COLUMNS": "82"},
             check=True,
         )
-        cjk_lines = [l for l in r_cjk.stdout.splitlines() if l.startswith("  ") and not l.strip().startswith("IDs")]
+        cjk_lines = [l for l in r_cjk.stdout.splitlines() if l.strip()]
         self.assertGreaterEqual(len(cjk_lines), 2)
         for l in cjk_lines:
             self.assertLessEqual(disp_w(l), 82, msg=f"CJK/URL line overflowed 82 cols: {l!r}")

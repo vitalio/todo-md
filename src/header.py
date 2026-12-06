@@ -269,9 +269,10 @@ HELP_PREFIXES: tuple[tuple[str, str], ...] = (
 )
 
 HELP_NOTES = (
-    "Tabular views (--list, Quest-Log, --projects) align status badges by display width and "
-    "wrap long descriptions into aligned columns based on terminal width (falling back to a "
-    "4-space indent on narrow terminals).",
+    "Tabular views (--list, Quest-Log) size ID, status, and file columns dynamically from "
+    "displayed rows (capping extreme outlier IDs and wrapping them inside the ID column while "
+    "keeping line-1 status and titles aligned) and wrap long descriptions by terminal width "
+    "(falling back to a 4-space indent on narrow terminals).",
     "Mutating commands first run git pull --ff-only when an upstream is configured, then "
     "automatically validate and status-order TODO.md; pass -c / --commit to also "
     "git-commit TODO*.md when inside a Git repository.",

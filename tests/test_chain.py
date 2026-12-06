@@ -1047,7 +1047,10 @@ class TestChain(TodoMdTestCase):
         )
         color_lines = r_color.stdout.splitlines()
         dim_lines = [ln for ln in color_lines if ln.startswith("\033[2;3m")]
-        normal_task_lines = [ln for ln in color_lines if ln.startswith("  ") and not ln.startswith("\033[2")]
+        normal_task_lines = [
+            ln for ln in color_lines
+            if not ln.startswith("\033[2") and re.match(r"^\s*\d+\s+\S+", ln)
+        ]
         self.assertTrue(any("run-block:F1" in ln for ln in normal_task_lines), msg=r_color.stdout)
         self.assertTrue(any("run-block:F3" in ln for ln in normal_task_lines), msg=r_color.stdout)
         self.assertTrue(any("todo-md:F1" in ln for ln in dim_lines), msg=r_color.stdout)
@@ -1564,9 +1567,9 @@ class TestChain(TodoMdTestCase):
         for banned in ("├", "└", "│", "Sub-chain"):
             self.assertNotIn(banned, out)
         self.assertIsNone(re.search(r"^\s+\d+\s+F\d+\b", out, re.M), msg=out)
-        self.assertEqual(re.findall(r"^  (F\d+) ", out, re.M), expected_refs, msg=out)
+        self.assertEqual(re.findall(r"^(F\d+) ", out, re.M), expected_refs, msg=out)
 
-        # --tree / -t: 4-char connectors, closing task flush with siblings
+        # --tree / -t: 4-char connectors, closing task flush with siblings (keeps 2-space left indent)
         out_tree = self._run([str(SCRIPT), "--tree"], cwd=str(proj), check=True).stdout
         out_t = self._run([str(SCRIPT), "-t"], cwd=str(proj), check=True).stdout
         self.assertEqual(out_tree, out_t)
@@ -1576,15 +1579,15 @@ class TestChain(TodoMdTestCase):
             re.findall(r"^  (?:│   )*[├└]─[─►] (F\d+) ", out_tree, re.M), expected_refs, msg=out_tree
         )
 
-        # --numbered[=left|right]: period-free numbers padded to len(str(total_rows)) == 2
+        # --numbered[=left|right]: period-free numbers padded to len(str(total_rows)) == 2, flush at col 0
         out_left = self._run([str(SCRIPT), "--numbered"], cwd=str(proj), check=True).stdout
         out_left_exp = self._run([str(SCRIPT), "--numbered=left"], cwd=str(proj), check=True).stdout
         self.assertEqual(out_left, out_left_exp)
-        self.assertIsNotNone(re.search(r"^  1  F1 ", out_left, re.M), msg=out_left)
-        self.assertIsNotNone(re.search(r"^  10 F10 ", out_left, re.M), msg=out_left)
+        self.assertIsNotNone(re.search(r"^1  F1 ", out_left, re.M), msg=out_left)
+        self.assertIsNotNone(re.search(r"^10 F10 ", out_left, re.M), msg=out_left)
         out_right = self._run([str(SCRIPT), "--numbered=right"], cwd=str(proj), check=True).stdout
-        self.assertIsNotNone(re.search(r"^   1 F1 ", out_right, re.M), msg=out_right)
-        self.assertIsNotNone(re.search(r"^  10 F10 ", out_right, re.M), msg=out_right)
+        self.assertIsNotNone(re.search(r"^ 1 F1 ", out_right, re.M), msg=out_right)
+        self.assertIsNotNone(re.search(r"^10 F10 ", out_right, re.M), msg=out_right)
         out_tree_num = self._run(
             [str(SCRIPT), "--tree", "--numbered"], cwd=str(proj), check=True
         ).stdout
@@ -1598,7 +1601,7 @@ class TestChain(TodoMdTestCase):
         r_long = self._run([str(SCRIPT), "--limit", "2"], cwd=str(proj), check=True).stdout
         self.assertEqual(r_n, r_long)
         r_l = r_n
-        self.assertEqual(re.findall(r"^  (F\d+) ", r_l, re.M), ["F1", "F2"], msg=r_l)
+        self.assertEqual(re.findall(r"^(F\d+) ", r_l, re.M), ["F1", "F2"], msg=r_l)
 
         # Parallel branches in flat chain vs --tree dynamic subtree re-ranking:
         # Shared high-priority NEXT task F1 feeds:
@@ -1621,7 +1624,7 @@ class TestChain(TodoMdTestCase):
         # In flat mode, ready NEXT tasks (F1, F5) rank at the very top ahead of blocked NEXT task (F6),
         # and all NEXT tasks precede NEW tasks (F2, F3, F4, F7, F8) so Branch A's NEW tail F2 never pushes F5/F6 down!
         out_branch_flat = self._run([str(SCRIPT)], cwd=str(branch_proj), check=True).stdout
-        flat_refs = re.findall(r"^  (F\d+) ", out_branch_flat, re.M)
+        flat_refs = re.findall(r"^(F\d+) ", out_branch_flat, re.M)
         self.assertEqual(flat_refs[:3], ["F1", "F5", "F6"], msg=out_branch_flat)
         self.assertEqual(set(flat_refs[3:-1]), {"F2", "F3", "F4", "F7"}, msg=out_branch_flat)
         self.assertEqual(flat_refs[-1], "F8", msg=out_branch_flat)
@@ -2146,6 +2149,147 @@ class TestChain(TodoMdTestCase):
         self.assertIn("F2", ready_rows["4."])
         self.assertIn("[🧵 Lane 3]", ready_rows["4."])
 
+
+    def test_quest_log_dynamic_unified_alignment_tree_local_widths_and_outlier_wrapping(self):
+        ws = self.tmp / "ws_ql_dyn"
+        api_dir = ws / "api"
+        web_dir = ws / "web"
+        core_dir = ws / "core"
+        long_dir = ws / "extremely-long-enterprise-platform-service"
+        for d in (api_dir, web_dir, core_dir, long_dir):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
+        (ws / ".todo_projects").write_text(
+            "api\nweb\ncore\nextremely-long-enterprise-platform-service\n",
+            encoding="utf-8",
+        )
+        # Chain 1 (short refs api:F1 -> api:F2)
+        self._run([str(SCRIPT), "--add", "Api step one", "--next"], cwd=str(api_dir), check=True)
+        self._run([str(SCRIPT), "--add", "Api root goal", "--depends", "F1"], cwd=str(api_dir), check=True)
+        # Chain 2 (normal ref web:F1 + outlier extremely-long-enterprise-platform-service:F1 -> orchestrator F1)
+        self._run([str(SCRIPT), "--init"], cwd=str(ws), check=True)
+        self._run([str(SCRIPT), "--add", "Web prereq", "--next"], cwd=str(web_dir), check=True)
+        self._run([str(SCRIPT), "--add", "Outlier prereq task", "--next"], cwd=str(long_dir), check=True)
+        self._run(
+            [
+                str(SCRIPT),
+                "--add",
+                "Outlier chain finale",
+                "--depends",
+                "web:F1, extremely-long-enterprise-platform-service:F1",
+            ],
+            cwd=str(ws),
+            check=True,
+        )
+        # Standalone tasks (core:F1, api:F3)
+        self._run([str(SCRIPT), "--add", "Core standalone", "--status", "QUESTION"], cwd=str(core_dir), check=True)
+        self._run([str(SCRIPT), "--add", "Api standalone"], cwd=str(api_dir), check=True)
+
+        disp_w = self.todo_md_mod._display_width
+        env_wide = {**os.environ, "COLUMNS": "140"}
+        r_flat = self._run([str(SCRIPT)], cwd=str(ws), env=env_wide, check=True)
+        flat_lines = r_flat.stdout.splitlines()
+
+        # 1. Flat Chain rows and Standalone rows have NO 2-space left indent
+        task_line1s = [
+            ln for ln in flat_lines
+            if not re.match(r"^\d+%\s+·", ln)
+            and any(badge in ln for badge in ("🎯 NEXT", "⏳ NEW", "⚪ NEW", "❓ QUESTION"))
+        ]
+        self.assertEqual(len(task_line1s), 7, msg=r_flat.stdout)
+        for ln in task_line1s:
+            self.assertFalse(ln.startswith(" "), msg=f"unexpected left indent on flat row: {ln!r}")
+
+        # 2. Unified ID column width & unified STATUS column width across Chain 1, Chain 2, and Standalone tasks
+        badge_starts = {
+            disp_w(re.split(r"(?=🎯|⏳|⚪|❓)", ln, maxsplit=1)[0])
+            for ln in task_line1s
+        }
+        self.assertEqual(len(badge_starts), 1, msg=r_flat.stdout)
+        id_col_w = badge_starts.pop() - 2
+        self.assertEqual(id_col_w, disp_w("ws_ql_dyn/core:F1"), msg=r_flat.stdout)
+
+        title_map = {
+            ln: next(
+                t for t in (
+                    "Api step one",
+                    "Api root goal",
+                    "Web prereq",
+                    "Outlier prereq task",
+                    "Outlier chain finale",
+                    "Core standalone",
+                    "Api standalone",
+                ) if t in ln
+            )
+            for ln in task_line1s
+        }
+        title_starts = {disp_w(ln[:ln.index(t)]) for ln, t in title_map.items()}
+        self.assertEqual(len(title_starts), 1, msg=r_flat.stdout)
+        # Dynamic status width capped at QUESTION (11 cols), not hardcoded 14:
+        # badge_starts + 11 + 2 == title_starts
+        self.assertEqual(title_starts.pop(), (id_col_w + 2) + 11 + 2, msg=r_flat.stdout)
+
+        # 3. Outlier project:ID wraps in-cell across lines while preserving line-1 badge & title alignment
+        outlier_idx = next(i for i, ln in enumerate(flat_lines) if "Outlier prereq task" in ln)
+        self.assertLessEqual(disp_w(flat_lines[outlier_idx + 1]), id_col_w, msg=flat_lines)
+        self.assertIn(":F1", "".join(flat_lines[outlier_idx:outlier_idx + 5]))
+
+        # 4. Prefer splitting at ':' when project: fits cleanly inside ID column
+        self.assertEqual(
+            self.todo_md_mod._wrap_id_cell("billing-svc-01:F100", 15),
+            ["billing-svc-01:", "F100"],
+        )
+        colon_ws = self.tmp / "ws_colon_split"
+        for pname in ("medium-svc-a", "medium-svc-b", "medium-svc-c", "medium-svc-d", "billing-svc-01"):
+            pd = colon_ws / pname
+            pd.mkdir(parents=True)
+            self._run([str(SCRIPT), "--init"], cwd=str(pd), check=True)
+            if pname == "billing-svc-01":
+                (pd / "TODO.md").write_text("# 🎯 [NEXT] F100000000: Billing task\n\nBody.\n", encoding="utf-8")
+            else:
+                self._run([str(SCRIPT), "--add", f"Task in {pname}", "--next"], cwd=str(pd), check=True)
+        (colon_ws / ".todo_projects").write_text(
+            "medium-svc-a\nmedium-svc-b\nmedium-svc-c\nmedium-svc-d\nbilling-svc-01\n",
+            encoding="utf-8",
+        )
+        r_colon = self._run([str(SCRIPT), "--list"], cwd=str(colon_ws), env=env_wide, check=True)
+        colon_lines = r_colon.stdout.splitlines()
+        bill_idx = next(i for i, ln in enumerate(colon_lines) if "Billing task" in ln)
+        self.assertTrue(colon_lines[bill_idx].startswith("billing-svc-01:"), msg=r_colon.stdout)
+        self.assertEqual(colon_lines[bill_idx + 1], "F100000000", msg=r_colon.stdout)
+
+        # 5. --tree mode keeps 2-space left indent ONLY under Chain N, uses local lead width (no 24-col floor),
+        #    sizes STATUS dynamically, and removes 2-space indent on Standalone tasks:
+        tree_proj = self.tmp / "tree_local"
+        tree_proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(tree_proj), check=True)
+        self._run([str(SCRIPT), "--add", "Step 1", "--next"], cwd=str(tree_proj), check=True)
+        self._run([str(SCRIPT), "--add", "Root 1", "--depends", "F1"], cwd=str(tree_proj), check=True)
+        self._run([str(SCRIPT), "--add", "Solo 1", "--next"], cwd=str(tree_proj), check=True)
+        r_tree = self._run([str(SCRIPT), "--tree"], cwd=str(tree_proj), env=env_wide, check=True)
+        tree_lines = r_tree.stdout.splitlines()
+        f1_line = next(ln for ln in tree_lines if "F1" in ln and "Step 1" in ln)
+        f3_line = next(ln for ln in tree_lines if "F3" in ln and "Solo 1" in ln)
+        self.assertTrue(f1_line.startswith("  ├── F1  🎯 NEXT  Step 1"), msg=r_tree.stdout)
+        # Tree lead_w = len("├── F1") = 6 (far below old 24 floor!), badge_w = 7 (NEXT), no 2-space indent on Standalone:
+        self.assertTrue(f3_line.startswith("F3  🎯 NEXT  Solo 1"), msg=r_tree.stdout)
+
+        # 6. ANSI color + search highlighting works cleanly with wrapped outlier IDs (no leaking into wrapped ID chunk)
+        color_env = {**os.environ, "FORCE_COLOR": "1", "COLUMNS": "80"}
+        r_color = self._run(
+            [str(SCRIPT), "-s", "Outlier"],
+            cwd=str(ws),
+            env=color_env,
+            check=True,
+        )
+        r_plain_80 = self._run(
+            [str(SCRIPT), "-s", "Outlier"],
+            cwd=str(ws),
+            env={**os.environ, "COLUMNS": "80"},
+            check=True,
+        )
+        self.assertEqual(self.todo_md_mod._strip_ansi(r_color.stdout), r_plain_80.stdout)
+        self.assertIn("\033[1;93mOutlier\033[0m", r_color.stdout)
 
 if __name__ == "__main__":
     unittest.main()

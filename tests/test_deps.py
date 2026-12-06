@@ -383,7 +383,7 @@ class TestDeps(TodoMdTestCase):
         rows = {
             line.split()[0]: line
             for line in r_list.stdout.splitlines()
-            if line.startswith("  ")
+            if line.strip() and not line.startswith(" ")
         }
         self.assertIn("🎯 NEXT", rows["F4"])
         self.assertIn("🎯 NEXT", rows["F1"])

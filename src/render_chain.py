@@ -218,6 +218,17 @@ def cmd_chain(
             return f"{prefix}{idx:>{width}} {ref}"
         return f"{prefix}{idx:<{width}} {ref}"
 
+    def _node_badge(u: tuple[Path, str]) -> str:
+        nd = nodes[u]
+        st = str(nd["status"])
+        if st == "MISSING":
+            return "⚠️ MISSING"
+        if st in ("CANCELED", "DONE"):
+            return f"{nd['emoji']} {st}"
+        blockers = [p for p in prereqs.get(u, []) if str(nodes[p]["status"]) not in SATISFIED_STATUSES]
+        emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
+        return f"{emoji} {st}"
+
     def _format_row(
         idx: int,
         u: tuple[Path, str],
@@ -225,7 +236,10 @@ def cmd_chain(
         also_in_refs: list[str] | None = None,
         tree_prefix: str = "",
         cont_prefix: str | None = None,
-        lead_col_width: int = 24,
+        lead_col_width: int = 0,
+        badge_col_width: int = 0,
+        left_indent: str = "",
+        wrap_lead: bool = True,
         lane_badge: str | None = None,
     ) -> str:
         nd = nodes[u]
@@ -283,12 +297,20 @@ def cmd_chain(
             tag_parts.append(f"🔗 also in: {', '.join(also_in_refs)}")
         status_tag = " · ".join(tag_parts)
         lead_cell = _lead_cell(tree_prefix, idx, ref)
-        row_prefix = (
-            f"  {_pad_display(lead_cell, lead_col_width)}  "
-            f"{_pad_display(badge, 14)}  "
-        )
+        eff_badge_w = badge_col_width if badge_col_width > 0 else _display_width(badge)
+        eff_lead_w = lead_col_width if lead_col_width > 0 else _display_width(lead_cell)
         desc = f"{title}  · {status_tag}" if status_tag else title
-        rendered = _wrap_table_row(row_prefix, desc, term_width, cont_prefix=cont_prefix) + "\n"
+        rendered_body, row_prefix, desc_offsets = _format_wrapped_table_row(
+            lead_cell=lead_cell,
+            lead_col_width=eff_lead_w,
+            other_cells=[(badge, eff_badge_w)],
+            description=desc,
+            term_width=term_width,
+            left_indent=left_indent,
+            cont_prefix=cont_prefix,
+            wrap_lead=wrap_lead,
+        )
+        rendered = rendered_body + "\n"
         is_ext_dim, is_loc_dim = _node_dim_style(u)
         is_match = not (is_ext_dim or is_loc_dim)
         return _style_chain_task_row(
@@ -303,6 +325,7 @@ def cmd_chain(
             is_highlighted=_is_highlighted_node(u),
             search_pat=(search_pat if is_match else None),
             use_color=use_color,
+            desc_offsets=desc_offsets,
         )
 
     held_paths: list[list[tuple[Path, str]]] = []
@@ -456,6 +479,13 @@ def cmd_chain(
                     elif q_pos == 1:
                         view_lane_by_node[u] = next_view_lane
                         next_view_lane += 1
+            ready_lead_w = _compute_capped_col_width(
+                [
+                    _display_width(_lead_cell("", idx, str(nodes[u]["ref"])))
+                    for idx, u in enumerate(ready_tasks, start=1)
+                ]
+            )
+            ready_badge_w = _compute_status_col_width([_node_badge(u) for u in ready_tasks])
             sys.stdout.write("Ready tasks:\n")
             for idx, u in enumerate(ready_tasks, start=1):
                 l_badge: str | None = None
@@ -464,7 +494,17 @@ def cmd_chain(
                         l_badge = f"[🧵 Lane {view_lane_by_node[u]}]"
                     else:
                         l_badge = f"[⏳ repo #{view_queue_pos_by_node.get(u, 2)}]"
-                sys.stdout.write(_format_row(idx, u, show_downstream=True, lane_badge=l_badge))
+                sys.stdout.write(
+                    _format_row(
+                        idx,
+                        u,
+                        show_downstream=True,
+                        lead_col_width=ready_lead_w,
+                        badge_col_width=ready_badge_w,
+                        left_indent="",
+                        lane_badge=l_badge,
+                    )
+                )
         elif matching_held:
             sys.stdout.write(
                 f"Ready tasks: (none{f_note} — {len(matching_held)} held task(s); pass --include-hold to include)\n"
@@ -601,6 +641,24 @@ def cmd_chain(
                         cnt += 1
                 return cnt
 
+            def _collect_tree_nodes(
+                t_node: dict[str, object],
+                seen_done: set[tuple[Path, str]],
+            ) -> list[tuple[Path, str]]:
+                out_nodes: list[tuple[Path, str]] = []
+                for ch_item in t_node.get("children", []):  # type: ignore[attr-defined]
+                    if ch_item.get("kind") == "subchain":
+                        m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
+                        if _should_collapse_done_subchain(ch_item, seen_done):
+                            seen_done.add(m_node)
+                            continue
+                        if _is_done_subchain(ch_item):
+                            seen_done.add(m_node)
+                        out_nodes.extend(_collect_tree_nodes(ch_item, seen_done))
+                    else:
+                        out_nodes.append(ch_item["node"])  # type: ignore[arg-type]
+                return out_nodes
+
             chain_trees = [_build_chain_tree(c_nodes, c_info) for c_nodes, c_info in chains_with_stats]
             sim_seen_done_count: set[tuple[Path, str]] = set()
             total_rows = len(standalone) + sum(
@@ -609,6 +667,31 @@ def cmd_chain(
             )
             rendered_done_milestones: set[tuple[Path, str]] = set()
             num_w_box[0] = len(str(max(1, total_rows)))
+            if tree:
+                sim_seen_badges: set[tuple[Path, str]] = set()
+                displayed_nodes: list[tuple[Path, str]] = []
+                for ct in chain_trees:
+                    displayed_nodes.extend(_collect_tree_nodes(ct, sim_seen_badges))
+                displayed_nodes.extend(standalone)
+                unified_badge_w = _compute_status_col_width([_node_badge(u) for u in displayed_nodes])
+                flat_lead_w = _compute_capped_col_width(
+                    [
+                        _display_width(_lead_cell("", total_rows - len(standalone) + 1 + k, str(nodes[u]["ref"])))
+                        for k, u in enumerate(standalone)
+                    ]
+                )
+            else:
+                flat_all_nodes: list[tuple[Path, str]] = []
+                for comp, _ in chains_with_stats:
+                    flat_all_nodes.extend(comp)
+                flat_all_nodes.extend(standalone)
+                flat_lead_w = _compute_capped_col_width(
+                    [
+                        _display_width(_lead_cell("", k, str(nodes[u]["ref"])))
+                        for k, u in enumerate(flat_all_nodes, start=1)
+                    ]
+                )
+                unified_badge_w = _compute_status_col_width([_node_badge(u) for u in flat_all_nodes])
             for chain_idx, (comp, st_info) in enumerate(chains_with_stats, start=1):
                 if wrote_section:
                     sys.stdout.write("\n")
@@ -673,7 +756,7 @@ def cmd_chain(
                     active_bars: list[bool],
                     sim_idx: int,
                 ) -> tuple[int, int]:
-                    max_w = 24
+                    max_w = 0
                     ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
                     for c_i, ch_item in enumerate(ch_list):
                         is_last_c = c_i == len(ch_list) - 1
@@ -782,6 +865,9 @@ def cmd_chain(
                                     tree_prefix=t_pref,
                                     cont_prefix=c_pref,
                                     lead_col_width=chain_lead_w,
+                                    badge_col_width=unified_badge_w,
+                                    left_indent="  ",
+                                    wrap_lead=False,
                                 )
                             )
                             cur_idx += 1
@@ -790,23 +876,15 @@ def cmd_chain(
                 if tree:
                     row_idx = _render_chain_tree_children(chain_tree, [], row_idx)
                 else:
-                    flat_nodes = list(comp)
-                    flat_w = max(
-                        [
-                            24,
-                            *(
-                                _display_width(_lead_cell("", row_idx + k, str(nodes[fu]["ref"])))
-                                for k, fu in enumerate(flat_nodes)
-                            ),
-                        ]
-                    )
-                    for fu in flat_nodes:
+                    for fu in comp:
                         sys.stdout.write(
                             _format_row(
                                 row_idx,
                                 fu,
                                 also_in_refs=also_in_map.get(fu),
-                                lead_col_width=flat_w,
+                                lead_col_width=flat_lead_w,
+                                badge_col_width=unified_badge_w,
+                                left_indent="",
                             )
                         )
                         row_idx += 1
@@ -816,7 +894,15 @@ def cmd_chain(
                     sys.stdout.write("\n")
                 sys.stdout.write("Standalone tasks:\n")
                 for u in standalone:
-                    sys.stdout.write(_format_row(row_idx, u))
+                    sys.stdout.write(
+                        _format_row(
+                            row_idx,
+                            u,
+                            lead_col_width=flat_lead_w,
+                            badge_col_width=unified_badge_w,
+                            left_indent="",
+                        )
+                    )
                     row_idx += 1
         elif matching_held:
             f_note = _filter_note()

@@ -328,6 +328,12 @@ MIN_TABLE_DESC_COLS = 20
 
 COMPACT_CONTINUATION_INDENT = 4
 
+ID_COL_MAX_WIDTH = 24
+
+ID_COL_OUTLIER_WRAP_MIN = 10
+
+STATUS_COL_MAX_WIDTH = 14
+
 def _get_terminal_columns(fallback: int = DEFAULT_TERMINAL_WIDTH) -> int:
     cols = shutil.get_terminal_size(fallback=(fallback, 24)).columns
     return cols if cols > 0 else fallback
@@ -645,6 +651,7 @@ def _style_chain_task_row(
     is_highlighted: bool = False,
     search_pat: re.Pattern[str] | None = None,
     use_color: bool | None = None,
+    desc_offsets: list[int] | None = None,
 ) -> str:
     active_color = _use_ansi_color() if use_color is None else use_color
     if not active_color:
@@ -662,11 +669,30 @@ def _style_chain_task_row(
         return _highlight_search_matches(out, search_pat, use_color=active_color)
     base_sgr = "2;3" if is_external else ("2" if is_dimmed else "")
     pos = len(row_prefix)
+    line_starts: list[int] = []
+    if desc_offsets:
+        off = 0
+        for ln in rendered.split("\n"):
+            line_starts.append(off)
+            off += len(ln) + 1
     for word in title.split():
-        found = rendered.find(word, pos)
-        if found == -1:
+        while True:
+            found = rendered.find(word, pos)
+            if found == -1:
+                pos = -1
+                break
+            if desc_offsets:
+                li = 0
+                while li + 1 < len(line_starts) and line_starts[li + 1] <= found:
+                    li += 1
+                min_col = desc_offsets[li] if li < len(desc_offsets) else 0
+                if found - line_starts[li] < min_col:
+                    pos = line_starts[li] + min_col
+                    continue
+            pos = found + len(word)
             break
-        pos = found + len(word)
+        if pos == -1:
+            break
     head_part = _colorize_closed_badges(rendered[:pos], base_sgr=base_sgr)
     tail_part = rendered[pos:]
     tail_lines = tail_part.split("\n")
@@ -837,6 +863,143 @@ def _wrap_table_row(
         out_lines.append(f"{cont_indent}{cont}")
     return "\n".join(out_lines)
 
+def _compute_capped_col_width(widths: list[int], max_cap: int = ID_COL_MAX_WIDTH) -> int:
+    vals = sorted(w for w in widths if w > 0)
+    if not vals:
+        return 0
+    max_w = vals[-1]
+    if len(vals) >= 3:
+        main_idx = min(len(vals) - 1, max(0, int(0.8 * (len(vals) - 1))))
+        base = vals[main_idx]
+        cutoff = max(16, base + 8, int(base * 1.6))
+        if max_w > cutoff:
+            non_outliers = [w for w in vals if w <= cutoff]
+            if non_outliers:
+                target = max(non_outliers[-1], ID_COL_OUTLIER_WRAP_MIN)
+                return min(max_cap, target)
+    return min(max_cap, max_w)
+
+def _compute_status_col_width(badges: list[str], max_cap: int = STATUS_COL_MAX_WIDTH) -> int:
+    if not badges:
+        return 0
+    return min(max_cap, max(_display_width(b) for b in badges))
+
+def _wrap_id_cell(text: str, max_width: int) -> list[str]:
+    if max_width <= 0 or _display_width(text) <= max_width:
+        return [text]
+    colon_idx = text.rfind(":")
+    if colon_idx != -1:
+        left = text[:colon_idx + 1]
+        right = text[colon_idx + 1:]
+        left_chunks = _split_word_by_display_width(left, max_width)
+        if right:
+            if left_chunks and _display_width(left_chunks[-1]) + _display_width(right) <= max_width:
+                left_chunks[-1] = left_chunks[-1] + right
+            else:
+                left_chunks.extend(_split_word_by_display_width(right, max_width))
+        return left_chunks
+    return _split_word_by_display_width(text, max_width)
+
+def _format_wrapped_table_row(
+    lead_cell: str,
+    lead_col_width: int,
+    other_cells: list[tuple[str, int]],
+    description: str,
+    term_width: int | None = None,
+    left_indent: str = "",
+    cont_prefix: str | None = None,
+    wrap_lead: bool = True,
+) -> tuple[str, str, list[int]]:
+    lead_lines = _wrap_id_cell(lead_cell, lead_col_width) if wrap_lead else [lead_cell]
+    lead_cell_w = max(lead_col_width, _display_width(lead_lines[0]))
+    cell_parts = [_pad_display(lead_lines[0], lead_cell_w)]
+    for cell_text, cell_w in other_cells:
+        cell_parts.append(_pad_display(cell_text, cell_w))
+    line1_prefix = left_indent + "  ".join(cell_parts) + "  "
+
+    if len(lead_lines) == 1:
+        rendered = _wrap_table_row(line1_prefix, description, term_width, cont_prefix=cont_prefix)
+        out_lines = rendered.split("\n")
+        base_cont = cont_prefix if cont_prefix is not None else ""
+        base_cont_w = _display_width(base_cont)
+        width = _get_terminal_columns() if term_width is None else term_width
+        prefix_w = _display_width(line1_prefix)
+        avail_first = width - prefix_w
+        if avail_first >= MIN_TABLE_DESC_COLS:
+            cont_indent = base_cont + (" " * max(0, prefix_w - base_cont_w))
+        else:
+            target_cont_w = max(COMPACT_CONTINUATION_INDENT, base_cont_w)
+            cont_indent = base_cont + (" " * max(0, target_cont_w - base_cont_w))
+        offsets = [len(line1_prefix) if out_lines[0].startswith(line1_prefix) else len(out_lines[0])]
+        for ln in out_lines[1:]:
+            offsets.append(len(cont_indent) if ln.startswith(cont_indent) else len(ln))
+        return rendered, line1_prefix, offsets
+
+    width = _get_terminal_columns() if term_width is None else term_width
+    prefix_w = _display_width(line1_prefix)
+    avail_first = width - prefix_w
+    base_cont = cont_prefix if cont_prefix is not None else left_indent
+    base_cont_w = _display_width(base_cont)
+
+    def _merge_columns(target_col_w: int, wrapped_desc: list[str]) -> tuple[str, list[int]]:
+        cont_indent = base_cont + (" " * max(0, target_col_w - base_cont_w))
+        out_lines: list[str] = []
+        offsets: list[int] = []
+        if wrapped_desc and wrapped_desc[0]:
+            out_lines.append(f"{line1_prefix}{wrapped_desc[0]}")
+            offsets.append(len(line1_prefix))
+        else:
+            l0 = line1_prefix.rstrip()
+            out_lines.append(l0)
+            offsets.append(len(l0))
+        total_lines = max(len(lead_lines), len(wrapped_desc))
+        for i in range(1, total_lines):
+            lead_i = lead_lines[i] if i < len(lead_lines) else None
+            desc_i = wrapped_desc[i] if i < len(wrapped_desc) else None
+            if lead_i is not None and desc_i is not None:
+                left_part = f"{base_cont}{lead_i}"
+                pad = " " * max(1, target_col_w - _display_width(left_part))
+                out_lines.append(f"{left_part}{pad}{desc_i}")
+                offsets.append(len(left_part) + len(pad))
+            elif lead_i is not None:
+                ln = f"{base_cont}{lead_i}".rstrip()
+                out_lines.append(ln)
+                offsets.append(len(ln))
+            elif desc_i is not None:
+                out_lines.append(f"{cont_indent}{desc_i}")
+                offsets.append(len(cont_indent))
+        return "\n".join(out_lines), offsets
+
+    if avail_first >= MIN_TABLE_DESC_COLS:
+        cont_indent = base_cont + (" " * max(0, prefix_w - base_cont_w))
+        avail_cont = max(1, width - _display_width(cont_indent))
+        wrapped_desc = _wrap_display_lines(description, avail_first, avail_cont) if description else []
+        rendered, offsets = _merge_columns(prefix_w, wrapped_desc)
+        return rendered, line1_prefix, offsets
+
+    min_lead_cont_w = base_cont_w + lead_cell_w + 2
+    if avail_first > 0 and width - min_lead_cont_w >= 10:
+        target_cont_w = max(COMPACT_CONTINUATION_INDENT, min_lead_cont_w)
+        avail_cont = max(1, width - target_cont_w)
+        wrapped_desc = _wrap_display_lines(description, avail_first, avail_cont) if description else []
+        rendered, offsets = _merge_columns(target_cont_w, wrapped_desc)
+        return rendered, line1_prefix, offsets
+
+    target_cont_w = max(COMPACT_CONTINUATION_INDENT, base_cont_w)
+    cont_indent = base_cont + (" " * max(0, target_cont_w - base_cont_w))
+    avail_cont = max(1, width - _display_width(cont_indent))
+    wrapped_desc = _wrap_display_lines(description, avail_cont, avail_cont) if description else []
+    out_lines = [line1_prefix.rstrip()]
+    offsets = [len(out_lines[0])]
+    for lead_i in lead_lines[1:]:
+        ln = f"{base_cont}{lead_i}".rstrip()
+        out_lines.append(ln)
+        offsets.append(len(ln))
+    for desc_i in wrapped_desc:
+        out_lines.append(f"{cont_indent}{desc_i}")
+        offsets.append(len(cont_indent))
+    return "\n".join(out_lines), line1_prefix, offsets
+
 @_discovery_scoped
 def cmd_list(
     base_dir: Path,
@@ -985,21 +1148,29 @@ def cmd_list(
     else:
         term_width = _get_terminal_columns()
         use_color = _use_ansi_color()
-        loc_w = max([16, *(_display_width(str(t["file"])) for t in shown)])
+        list_rows: list[tuple[dict[str, object], str, str, str]] = []
         for t in shown:
             is_blocked, dep_suffix = _dep_info(t)
             st_str = str(t["status"])
-            tid_up = str(t["id"]).upper()
             emoji = "⏳" if (st_str in ("WIP", "NEXT") and is_blocked) else str(t["emoji"])
             badge = f"{emoji} {st_str}"
             loc = str(t["file"])
-            row_prefix = (
-                f"  {_pad_display(str(t['id']), 6)}  "
-                f"{_pad_display(badge, 14)}  "
-                f"{_pad_display(loc, loc_w)}  "
-            )
+            list_rows.append((t, badge, dep_suffix, loc))
+        id_w = _compute_capped_col_width([_display_width(str(t["id"])) for t, _, _, _ in list_rows])
+        badge_w = _compute_status_col_width([badge for _, badge, _, _ in list_rows])
+        loc_w = max((_display_width(loc) for _, _, _, loc in list_rows), default=0)
+        for t, badge, dep_suffix, loc in list_rows:
+            st_str = str(t["status"])
             desc = f"{t['title']}{dep_suffix}"
-            rendered = _wrap_table_row(row_prefix, desc, term_width) + "\n"
+            rendered_body, _, _ = _format_wrapped_table_row(
+                lead_cell=str(t["id"]),
+                lead_col_width=id_w,
+                other_cells=[(badge, badge_w), (loc, loc_w)],
+                description=desc,
+                term_width=term_width,
+                left_indent="",
+            )
+            rendered = rendered_body + "\n"
             is_match = _item_matches(t) if has_any_filter else True
             is_dimmed = bool(focused and has_any_filter and not is_match)
             sys.stdout.write(
@@ -1351,20 +1522,29 @@ def cmd_workspace_list(
         return 0
     term_width = _get_terminal_columns()
     use_color = _use_ansi_color()
+    ws_rows: list[tuple[str, Path, dict[str, object], str, str, str]] = []
     for name, proj_dir, t in items:
         is_blocked, dep_suffix = _ws_dep_info(proj_dir, t)
         st_str = str(t["status"])
-        tid_up = str(t["id"]).upper()
-        p_res = proj_dir.resolve()
         ref = f"{name}:{t['id']}"
         emoji = "⏳" if (st_str in ("WIP", "NEXT") and is_blocked) else str(t["emoji"])
         badge = f"{emoji} {st_str}"
-        row_prefix = (
-            f"  {_pad_display(ref, 28)}  "
-            f"{_pad_display(badge, 14)}  "
-        )
+        ws_rows.append((name, proj_dir, t, ref, badge, dep_suffix))
+    ref_w = _compute_capped_col_width([_display_width(ref) for _, _, _, ref, _, _ in ws_rows])
+    badge_w = _compute_status_col_width([badge for _, _, _, _, badge, _ in ws_rows])
+    for name, proj_dir, t, ref, badge, dep_suffix in ws_rows:
+        st_str = str(t["status"])
+        p_res = proj_dir.resolve()
         desc = f"{t['title']}{dep_suffix}"
-        rendered = _wrap_table_row(row_prefix, desc, term_width) + "\n"
+        rendered_body, _, _ = _format_wrapped_table_row(
+            lead_cell=ref,
+            lead_col_width=ref_w,
+            other_cells=[(badge, badge_w)],
+            description=desc,
+            term_width=term_width,
+            left_indent="",
+        )
+        rendered = rendered_body + "\n"
         is_match = _ws_item_matches(name, proj_dir, t) if has_any_filter else True
         is_ext_dim = bool(focused and has_any_filter and not is_match and proj_filter_set and p_res not in proj_filter_set)
         is_dimmed = bool(focused and has_any_filter and not is_match and not is_ext_dim)

@@ -58,34 +58,43 @@ class TodoMdTestCase(unittest.TestCase):
     def _table_rows(self, output: str) -> dict[str, str]:
         rows: dict[str, str] = {}
         cur_key: str | None = None
+        badge_pat = re.compile(
+            r"(?:⏳|🔵|🎯|❓|⚪|⏸️?|🔎|✅|❌|⚠️)\s+(?:WIP|NEXT|QUESTION|NEW|HOLD|REVIEW|DONE|CANCELED|MISSING)\b"
+        )
         for line in output.splitlines():
-            if not line.startswith("  ") or line.strip().startswith("IDs"):
+            stripped = line.strip()
+            if (
+                not stripped
+                or stripped.startswith("IDs")
+                or "Sub-chain -> " in line
+                or re.match(r"^\d+%\s+·", stripped)
+                or stripped in ("Ready tasks:", "Standalone tasks:", "Held branches:")
+                or stripped.startswith(("Ready tasks:", "Chain:", "Next actionable:", "No matching tasks", "No open tasks"))
+            ):
                 cur_key = None
                 continue
-            if "Sub-chain -> " in line:
-                cur_key = None
-                continue
-            parts = [p for p in line.split() if p not in ("│", "├─", "└─", "├──", "└──", "└─►")]
-            if parts and (parts[0].isdigit() or (parts[0].endswith(".") and parts[0][:-1].isdigit())):
-                cur_key = parts[0] if parts[0].endswith(".") else f"{parts[0]}."
-                rows[cur_key] = line
-                continue
-            if line.startswith("    ") and cur_key is not None:
-                rows[cur_key] = f"{rows[cur_key]} {line.strip()}"
-                continue
-            if cur_key is not None and line.lstrip().startswith("│"):
-                stripped_cont = line.lstrip(" │").strip()
-                if stripped_cont:
-                    rows[cur_key] = f"{rows[cur_key]} {stripped_cont}"
-                continue
-            if parts:
-                cur_key = parts[0]
-                rows[cur_key] = line
+            if badge_pat.search(line):
+                parts = [p for p in line.split() if p not in ("│", "├─", "└─", "├──", "└──", "└─►")]
+                if parts and (parts[0].isdigit() or (parts[0].endswith(".") and parts[0][:-1].isdigit())):
+                    cur_key = parts[0] if parts[0].endswith(".") else f"{parts[0]}."
+                    rows[cur_key] = line
+                    continue
+                if parts:
+                    cur_key = parts[0]
+                    rows[cur_key] = line
+                    continue
+            if cur_key is not None:
+                if line.lstrip().startswith("│"):
+                    stripped_cont = line.lstrip(" │").strip()
+                    if stripped_cont:
+                        rows[cur_key] = f"{rows[cur_key]} {stripped_cont}"
+                else:
+                    rows[cur_key] = f"{rows[cur_key]} {stripped}"
         return rows
 
     def _row_refs(self, output: str) -> list[str]:
         return re.findall(
-            r"^  (?:[│ ]*(?:├── |└── |└─► ))?(\S+)\s+\S+\s+\[?(?:WIP|NEXT|QUESTION|NEW|HOLD|REVIEW|DONE|CANCELED|MISSING)\]?(?!\S)",
+            r"^(?:  [│ ]*(?:├── |└── |└─► ))?(\S+)\s+(?:⏳|🔵|🎯|❓|⚪|⏸️?|🔎|✅|❌|⚠️)\s+\[?(?:WIP|NEXT|QUESTION|NEW|HOLD|REVIEW|DONE|CANCELED|MISSING)\]?(?!\S)",
             output,
             re.M,
         )

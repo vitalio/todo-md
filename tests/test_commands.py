@@ -708,15 +708,15 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("D2", r_s_arch.stdout)
 
         r_s_lim = self._run([str(SCRIPT), "--list", "-s", "body", "-n", "2"], cwd=str(proj_a), check=True)
-        s_lim_rows = [ln for ln in r_s_lim.stdout.splitlines() if ln.startswith("  ")]
+        s_lim_rows = [ln for ln in r_s_lim.stdout.splitlines() if ln.strip()]
         self.assertEqual(len(s_lim_rows), 2)
 
         color_env = {**os.environ, "FORCE_COLOR": "1"}
         r_s_hl = self._run([str(SCRIPT), "--list", "-s", "Bug", "-F"], cwd=str(proj_a), env=color_env, check=True)
         hl_lines = r_s_hl.stdout.splitlines()
-        self.assertTrue(any(not ln.startswith("\033[2") and "  B1 " in ln for ln in hl_lines), msg=r_s_hl.stdout)
+        self.assertTrue(any(not ln.startswith("\033[2") and ln.startswith("B1 ") for ln in hl_lines), msg=r_s_hl.stdout)
         self.assertTrue(
-            any(ln.startswith("\033[2m") and "  F1 " in ln for ln in hl_lines),
+            any(ln.startswith("\033[2mF1 ") for ln in hl_lines),
             msg=r_s_hl.stdout,
         )
 
@@ -1473,6 +1473,71 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("# ⚪ [NEW] F2: Task 2 — *unblocked, needs scoping*", updated_todo)
         self.assertIn("# ⏸️ [HOLD] F3: Task 3 — *still waiting on v2 endpoint*", updated_todo)
 
+
+    def test_list_dynamic_column_widths_zero_indent_and_outlier_wrapping(self):
+        ws = self.tmp / "ws_dyn_list"
+        short_a = ws / "api"
+        short_b = ws / "web"
+        short_c = ws / "core"
+        long_p = ws / "extremely-long-enterprise-platform-service"
+        for d in (short_a, short_b, short_c, long_p):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
+        self._run([str(SCRIPT), "--add", "Api task one", "--next"], cwd=str(short_a), check=True)
+        self._run([str(SCRIPT), "--add", "Api task two", "--status", "WIP"], cwd=str(short_a), check=True)
+        self._run([str(SCRIPT), "--add", "Web task one", "--next"], cwd=str(short_b), check=True)
+        self._run([str(SCRIPT), "--add", "Core task one"], cwd=str(short_c), check=True)
+        self._run([str(SCRIPT), "--add", "Outlier project task with wrapping ref"], cwd=str(long_p), check=True)
+
+        # Single-project --list: no leading 2-space indent, dynamic ID (2), status (7), and file (7) widths
+        r_single = self._run(
+            [str(SCRIPT), "--list"],
+            cwd=str(short_a),
+            env={**os.environ, "COLUMNS": "140"},
+            check=True,
+        )
+        single_lines = r_single.stdout.splitlines()
+        self.assertEqual(len(single_lines), 2, msg=r_single.stdout)
+        for ln in single_lines:
+            self.assertFalse(ln.startswith(" "), msg=f"unexpected leading space: {ln!r}")
+        # F2 (WIP, 6 cols) and F1 (NEXT, 7 cols) -> badge padded to 7, TODO.md starts at col 4, title at col 13
+        self.assertEqual(single_lines[0], "F2  🔵 WIP   TODO.md  Api task two")
+        self.assertEqual(single_lines[1], "F1  🎯 NEXT  TODO.md  Api task one")
+
+        # Workspace --list with extreme outlier project:ID:
+        (ws / ".todo_projects").write_text(
+            "api\nweb\ncore\nextremely-long-enterprise-platform-service\n",
+            encoding="utf-8",
+        )
+        r_ws = self._run(
+            [str(SCRIPT), "--list"],
+            cwd=str(ws),
+            env={**os.environ, "COLUMNS": "140"},
+            check=True,
+        )
+        ws_lines = r_ws.stdout.splitlines()
+        disp_w = self.todo_md_mod._display_width
+        line1_rows = [ln for ln in ws_lines if any(st in ln for st in ("WIP", "NEXT", "NEW"))]
+        self.assertEqual(len(line1_rows), 5, msg=r_ws.stdout)
+        for ln in line1_rows:
+            self.assertFalse(ln.startswith(" "), msg=f"unexpected leading space: {ln!r}")
+        # Normal refs stay compact (id cell <= 10 cols instead of 44), and status + title align on line 1
+        badge_cols = {disp_w(ln[:min(ln.index(e) for e in ("🔵", "🎯", "⚪") if e in ln)]) for ln in line1_rows}
+        self.assertEqual(len(badge_cols), 1, msg=r_ws.stdout)
+        id_col_w = badge_cols.pop() - 2
+        self.assertLessEqual(id_col_w, 12, msg=r_ws.stdout)
+        # Exact title column alignment across normal and wrapped outlier rows:
+        expected_titles = {
+            ln: next(t for t in ("Api task two", "Api task one", "Web task one", "Core task one", "Outlier project task") if t in ln)
+            for ln in line1_rows
+        }
+        title_starts = {disp_w(ln[:ln.index(t)]) for ln, t in expected_titles.items()}
+        self.assertEqual(len(title_starts), 1, msg=r_ws.stdout)
+        # Outlier ref wraps onto subsequent line(s) inside the ID column
+        self.assertGreater(len(ws_lines), 5, msg=r_ws.stdout)
+        outlier_idx = next(i for i, ln in enumerate(ws_lines) if "Outlier project task" in ln)
+        self.assertIn(":F1", "".join(ws_lines[outlier_idx:]))
+        self.assertLessEqual(disp_w(ws_lines[outlier_idx + 1]), id_col_w, msg=ws_lines)
 
 if __name__ == "__main__":
     unittest.main()
