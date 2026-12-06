@@ -5,11 +5,11 @@
   - Remove the `run {{cmd:todo}} -h for full CLI options` directive from the opening rule line.
   - Clarify in `Mutate & validate` how task fields are updated:
     - `-m "<note>"` (with `--status`, `--edit`, `--promote`, `--reopen`, `--done`, or `--cancel`) sets or updates the inline heading status note (`— *<note>*`) in the task header.
-    - `-b '<body_md>'` in `--edit` replaces the task body (`{{cmd:todo}} <ID>` inspects current body content first), while `--append` appends new lines to the end of the body without prescribing project-specific body formatting.
+    - `-b '<body_md>'` in `--edit` replaces the task body while preserving existing `- Depends on:` lines omitted from the new body (`{{cmd:todo}} <ID>` inspects current body content first; `--depends ''` clears dependencies), while `--append` appends new lines to the end of the body without prescribing project-specific body formatting.
     - Document `--status <ID> WIP` for starting active work alongside `--done` and `--cancel`.
 - Acceptance criteria:
-  - `agents/todo.md` contains no `{{cmd:todo}} -h` prompt and clearly documents inline `-m` heading notes vs `-b` full-body replacement and `--append`.
-  - `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
+  - `agents/todo.md` contains no `{{cmd:todo}} -h` prompt, clearly documents inline `-m` heading notes vs `-b` body replacement (preserving omitted `- Depends on:`) and `--append`, stays within `25..45` lines and `<= 80` columns, and remains in sync with `src/header.py` (`--help`) and `README.md`.
+  - Unit tests in `tests/test_cli.py` cover the updated `agents/todo.md` contract, and `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
 
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 
