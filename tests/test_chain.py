@@ -1067,7 +1067,7 @@ class TestChain(TodoMdTestCase):
         # - With NO_COLOR=1 (and no FORCE_COLOR) on a real PTY: plain text without ANSI codes
         master_fd, slave_fd = pty.openpty()
         try:
-            proc_pty = subprocess.run(
+            proc_pty = subprocess.Popen(
                 [str(SCRIPT)],
                 cwd=str(todo_flow),
                 env={**base_env, "NO_COLOR": "1"},
@@ -1075,22 +1075,24 @@ class TestChain(TodoMdTestCase):
                 stdout=slave_fd,
                 stderr=slave_fd,
                 close_fds=True,
-                check=False,
             )
         finally:
             os.close(slave_fd)
         pty_chunks: list[bytes] = []
-        while True:
-            try:
-                data = os.read(master_fd, 4096)
-                if not data:
+        try:
+            while True:
+                try:
+                    data = os.read(master_fd, 4096)
+                    if not data:
+                        break
+                    pty_chunks.append(data)
+                except OSError:
                     break
-                pty_chunks.append(data)
-            except OSError:
-                break
-        os.close(master_fd)
+        finally:
+            os.close(master_fd)
+        rc_pty = proc_pty.wait(timeout=10)
         pty_out = b"".join(pty_chunks).decode("utf-8", errors="replace")
-        self.assertEqual(proc_pty.returncode, 0, msg=pty_out)
+        self.assertEqual(rc_pty, 0, msg=pty_out)
         self.assertNotIn("\033[", pty_out)
 
         # 7. Support .todo_projects.local and TODO_MD_PROJECTS env override in orchestrator

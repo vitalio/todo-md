@@ -1,7 +1,7 @@
 # Description: Structured Markdown task management (TODO.md, TODO_ARCHIVE.md)
 - Task management (`{{cmd:todo}}`: `TODO.md`, `TODO_ARCHIVE.md`): Always inspect
   and modify `TODO.md` and `TODO_ARCHIVE.md` via `{{cmd:todo}}` (never via `cat`
-  or manual file edits; run `{{cmd:todo}} -h` for full CLI options).
+  or manual file edits).
   - Target selection & views: pass `-C <dir>` (directory relative to `PWD`),
     `-p <project>` / `--project <name>` (`.todo_projects` name/alias), or
     `-f <path>` / `--file <path>` (standalone task file) before commands
@@ -22,17 +22,22 @@
     `[--depends <spec>]` (auto-assigns and prints `<ID>`; capture via
     `id=$({{cmd:todo}} --add -q ...)`),
     `{{cmd:todo}} --edit <ID>... [--next] [--status <S>] [-t "<title>"]`
-    `[-m "<note>"] [-b '<body_md>'|-]... [--depends <spec>]`,
-    `{{cmd:todo}} --append <ID>... [-b '<text>'|-]...` (quote bodies containing
-    backticks or `$` with single quotes `-b '...'` or `-b - <<'EOF'`),
-    `{{cmd:todo}} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,
+    `[-m "<note>"] [-b '<body_md>'|-]... [--depends <spec>]` (`-b` replaces the
+    body while keeping existing `- Depends on:` lines omitted from the new
+    body; `{{cmd:todo}} <ID>` inspects current body first; `--depends ''`
+    clears dependencies),
+    `{{cmd:todo}} --append <ID>... [-b '<text>'|-]...` (appends lines to the end
+    of the body; quote backticks or `$` with `-b '...'` or `-b - <<'EOF'`),
+    `{{cmd:todo}} --status <ID>... <STATUS> [-m "<note>"]` (`--status <ID> WIP`
+    to start active work; `NEW` for satisfied unscoped `HOLD`; `HOLD -m` for
+    waiting notes),
     `{{cmd:todo}} --promote <ID>... [-m "<note>"]` (promote satisfied scoped
     `HOLD`/`NEW` to `🎯 [NEXT]`),
-    `{{cmd:todo}} --status <ID>... <STATUS> [-m "<note>"]` (`NEW` for satisfied
-    unscoped `HOLD`, or `HOLD -m` to update waiting notes),
     `{{cmd:todo}} --reopen <ID>... [--status <S>] [-m "<note>"]`,
+    `{{cmd:todo}} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,
     `{{cmd:todo}} --done <ID|REVIEW>... [-m "<note>"] [--archive]`,
     `{{cmd:todo}} --cancel <ID>... [-m "<reason>"]`, `{{cmd:todo}} --check`.
+    `-m "<note>"` sets/updates the inline heading status note (`— *<note>*`).
   - Dependencies (`--depends` and `- Depends on:`): use `,` (or repeated
     `--depends`) to separate independent branches and `->` for linear
     `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`,

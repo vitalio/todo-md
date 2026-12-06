@@ -111,7 +111,7 @@ class TestDeps(TodoMdTestCase):
         self.assertIn("Dependencies (ready): proj_a:F1 ✅ [DONE]", r_show_ready.stdout)
 
         # Configured .todo_projects listing includes only configured projects and skips unconfigured .hidden_proj and node_modules
-        r_projs = self._run([str(SCRIPT), "--projects"], cwd=str(ws), check=True)
+        r_projs = self._run([str(SCRIPT), "--projects"], cwd=str(ws), env={**os.environ, "COLUMNS": "240"}, check=True)
         self.assertIn("(3 project(s))", r_projs.stdout)
         self.assertIn("proj_a", r_projs.stdout)
         self.assertIn(str(proj_a.resolve()), r_projs.stdout)
@@ -839,7 +839,7 @@ class TestDeps(TodoMdTestCase):
         self._run([str(SCRIPT), "--check"], cwd=str(orch), check=True)
 
         # `todo projects` inside orchestrator lists only managed projects + orchestrator with resolved paths
-        r_projs = self._run([str(SCRIPT), "--projects"], cwd=str(orch), check=True)
+        r_projs = self._run([str(SCRIPT), "--projects"], cwd=str(orch), env={**os.environ, "COLUMNS": "240"}, check=True)
         self.assertIn("(3 project(s))", r_projs.stdout)
         self.assertIn("todo-flow", r_projs.stdout)
         self.assertIn(str(orch.resolve()), r_projs.stdout)

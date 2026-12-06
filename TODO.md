@@ -1,4 +1,4 @@
-# 🎯 [NEXT] F97: Make agents/todo.md self-sufficient for task CRUD and inline notes without -h
+# 🔎 [REVIEW] F97: Make agents/todo.md self-sufficient for task CRUD and inline notes without -h — *Make agents/todo.md self-sufficient without -h and fix PTY test drain*
 
 - Bump: `PATCH`
 - Update `agents/todo.md` (embedded into `./todo` via `build.py`) so models have complete in-session instructions for creating, inspecting, updating, and closing tasks without running `{{cmd:todo}} -h`:
