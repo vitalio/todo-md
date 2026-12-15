@@ -347,6 +347,31 @@ class TestCli(TodoMdTestCase):
         self.assertIn("-> 99.0.0", out_buf.getvalue())
         self.assertEqual(dest_bin.read_text(encoding="utf-8"), remote_payload)
 
+        # Truncated or syntactically invalid update script is rejected before touching target binary
+        broken_remote = self.tmp / "remote_broken"
+        broken_remote.write_text(
+            "#!/usr/bin/env python3\n"
+            "# todo-md-repo: vitalio/todo-md\n"
+            "VERSION = '100.0.0'\n"
+            "def truncated(\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "invalid Python syntax"):
+            self.todo_md_mod.fetch_remote_script(broken_remote.as_uri())
+        chk_out, chk_err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(chk_out), contextlib.redirect_stderr(chk_err):
+            self.assertEqual(self.todo_md_mod.cmd_check_update(url=broken_remote.as_uri()), 1)
+        self.assertIn("invalid Python syntax", chk_err.getvalue())
+        upd_out, upd_err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(upd_out), contextlib.redirect_stderr(upd_err):
+            self.assertEqual(
+                self.todo_md_mod.cmd_update(force=True, url=broken_remote.as_uri(), target_path=dest_bin),
+                1,
+            )
+        self.assertIn("invalid Python syntax", upd_err.getvalue())
+        self.assertEqual(dest_bin.read_text(encoding="utf-8"), remote_payload)
+        self.assertEqual([p.name for p in self.tmp.glob(".todo_local.*")], [])
+
     def test_global_project_selector_and_precedence(self):
         ws = self.tmp / "ws"
         proj_a = ws / "proj_a"
@@ -515,6 +540,21 @@ class TestCli(TodoMdTestCase):
         r = self._run_subprocess(["sh", str(INSTALL_SH), "--dir", str(bin_dir), "--yes"], env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue((bin_dir / "todo").is_file())
+        installed_bytes = (bin_dir / "todo").read_bytes()
+        bad_src = self.tmp / "bad_install_payload"
+        bad_src.write_text(
+            "#!/usr/bin/env python3\n"
+            "# todo-md-repo: vitalio/todo-md\n"
+            "def invalid_syntax(\n",
+            encoding="utf-8",
+        )
+        r_bad = self._run_subprocess(
+            ["sh", str(INSTALL_SH), "--dir", str(bin_dir), "--yes"],
+            env={**env, "TODO_MD_UPDATE_URL": bad_src.as_uri()},
+        )
+        self.assertNotEqual(r_bad.returncode, 0, msg=r_bad.stdout)
+        self.assertIn("invalid Python syntax", r_bad.stderr)
+        self.assertEqual((bin_dir / "todo").read_bytes(), installed_bytes)
         r_un = self._run_subprocess(["sh", str(INSTALL_SH), "--dir", str(bin_dir), "--uninstall"], env=env)
         self.assertEqual(r_un.returncode, 0, r_un.stderr)
         self.assertFalse((bin_dir / "todo").exists())
@@ -691,9 +731,56 @@ class TestCli(TodoMdTestCase):
         self.assertRegex(arch_txt, r"# ✅ \[DONE\] F2: Second — \*\d{4}-\d{2}-\d{2}, done batch\*")
         self.assertRegex(arch_txt, r"# ❌ \[CANCELED\] F4: Fourth — \*\d{4}-\d{2}-\d{2}, drop batch\*")
 
-        # BrokenPipeError in main() exits 0 cleanly without traceback
-        with mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()):
+        # Repeated task IDs and `--done <ID> REVIEW` when <ID> is already in REVIEW deduplicate targets cleanly
+        r_dup_prom = self._run([str(SCRIPT), "--promote", "F1,F1", "f1"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_prom.stdout.count("F1"), 1, msg=r_dup_prom.stdout)
+        r_dup_st = self._run([str(SCRIPT), "--status", "F1,f1", "WIP", "-m", "dedup wip"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_st.stdout.count("F1"), 1, msg=r_dup_st.stdout)
+        # Repeated ID on --done transitions WIP -> REVIEW once (without double-stepping to DONE)
+        r_dup_done1 = self._run([str(SCRIPT), "--done", "F1,F1", "-m", "ready for review"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_done1.stdout.count("F1"), 1, msg=r_dup_done1.stdout)
+        self.assertIn("# 🔎 [REVIEW] F1: First", (proj / "TODO.md").read_text(encoding="utf-8"))
+        # `--done F1 REVIEW` when F1 is already in REVIEW archives F1 once without failing on a second pass
+        r_done_rev = self._run([str(SCRIPT), "--done", "F1", "REVIEW", "-m", "reviewed"], cwd=str(proj), check=True)
+        self.assertEqual(r_done_rev.stdout.count("F1"), 1, msg=r_done_rev.stdout)
+        r_dup_cancel = self._run([str(SCRIPT), "--cancel", "F3,F3", "-m", "dup cancel"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_cancel.stdout.count("F3"), 1, msg=r_dup_cancel.stdout)
+        r_dup_reopen = self._run(
+            [str(SCRIPT), "--reopen", "F1,f1", "F3,F3", "--status", "NEXT", "-m", "reopened once"],
+            cwd=str(proj),
+            check=True,
+        )
+        self.assertEqual(r_dup_reopen.stdout.count("F1"), 1, msg=r_dup_reopen.stdout)
+        self.assertEqual(r_dup_reopen.stdout.count("F3"), 1, msg=r_dup_reopen.stdout)
+
+        # BrokenPipeError in main([...]) exits 0 cleanly without redirecting host OS stdout fd 1
+        fd1_before = (os.fstat(1).st_dev, os.fstat(1).st_ino)
+        with (
+            mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
+            mock.patch.object(self.todo_md_mod.os, "dup2", wraps=os.dup2) as m_dup2,
+        ):
             self.assertEqual(self.todo_md_mod.main([]), 0)
+        m_dup2.assert_not_called()
+        self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
+        with (self.tmp / "stdout_probe.txt").open("w+", encoding="utf-8") as tmp_stdout:
+            tmp_fd = tmp_stdout.fileno()
+            tmp_before = (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino)
+            with (
+                contextlib.redirect_stdout(tmp_stdout),
+                mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
+            ):
+                self.assertEqual(self.todo_md_mod.main(["--list"]), 0)
+                self.assertEqual((os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino), tmp_before)
+                os.write(tmp_fd, b"intact")
+                tmp_stdout.seek(0)
+                self.assertEqual(tmp_stdout.read(), "intact")
+                self.assertEqual(self.todo_md_mod.main(None), 0)
+                devnull_stat = os.stat(os.devnull)
+                self.assertEqual(
+                    (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino),
+                    (devnull_stat.st_dev, devnull_stat.st_ino),
+                )
+        self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
 
     def test_next_id_next_last_id_last_and_bundle_composition(self):
         ws = self.tmp / "ws_next_id"

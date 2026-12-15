@@ -925,6 +925,38 @@ class TestCommands(TodoMdTestCase):
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
         self.assertEqual(todo_txt.count("- Batch bullet"), 3)
 
+        # _dedup_targets preserves first-seen order and deduplicates resolved (dir, ID) pairs
+        dir_a = self.tmp / "sub_a"
+        dir_b = self.tmp / "sub_b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        link_a = self.tmp / "link_a"
+        link_a.symlink_to(dir_a)
+        deduped = self.todo_md_mod._dedup_targets(
+            [
+                (dir_a, " f2 "),
+                (link_a, "F2"),
+                (dir_b, "f2"),
+                (dir_a, "F1"),
+                (dir_b, "F2"),
+                (link_a, "f1"),
+            ]
+        )
+        self.assertEqual(deduped, [(dir_a, "F2"), (dir_b, "F2"), (dir_a, "F1")])
+
+        # Repeated IDs on --edit and --append execute once per unique target
+        r_ed_dup = self._run([str(SCRIPT), "--edit", "F1,f1", "F2", "F1", "-m", "dedup edit"], check=True)
+        self.assertEqual(r_ed_dup.stdout.count("F1"), 1, msg=r_ed_dup.stdout)
+        self.assertEqual(r_ed_dup.stdout.count("F2"), 1, msg=r_ed_dup.stdout)
+        r_app_dup = self._run(
+            [str(SCRIPT), "--append", "F1,F1", "f1", "F2,f2", "-b", "- Single dedup bullet"],
+            check=True,
+        )
+        self.assertEqual(r_app_dup.stdout.count("F1"), 1, msg=r_app_dup.stdout)
+        self.assertEqual(r_app_dup.stdout.count("F2"), 1, msg=r_app_dup.stdout)
+        todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
+        self.assertEqual(todo_txt.count("- Single dedup bullet"), 2)
+
     def test_edit_next_and_status_flags(self):
         self._run([str(SCRIPT), "--init"], check=True)
         self._run([str(SCRIPT), "--add", "First new", "-b", "Body 1."], check=True)

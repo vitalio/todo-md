@@ -516,6 +516,18 @@ def cmd_transition(
             sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
     return rc
 
+def _dedup_targets(targets: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+    seen: set[tuple[Path, str]] = set()
+    unique: list[tuple[Path, str]] = []
+    for tdir, tid in targets:
+        norm_id = tid.strip().upper()
+        key = (tdir.resolve(), norm_id)
+        if key not in seen:
+            seen.add(key)
+            unique.append((tdir, norm_id))
+    return unique
+
+
 def cmd_transition_batch(
     targets: list[tuple[Path, str]],
     new_status: str | None = None,
@@ -530,6 +542,7 @@ def cmd_transition_batch(
 ) -> int:
     if new_status and new_status not in VALID_STATUSES:
         raise SystemExit(f"{prog_name()}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
+    targets = _dedup_targets(targets)
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         resolved_dir = tdir.resolve()
@@ -586,6 +599,7 @@ def cmd_done_batch(
     base_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> int:
+    targets = _dedup_targets(targets)
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         resolved_dir = tdir.resolve()
@@ -651,7 +665,9 @@ def cmd_reopen(
         raise SystemExit(
             f"{prog}: --reopen --status must be an active status ({', '.join(ACTIVE_STATUS_ORDER)}), got {target_status!r}"
         )
-    targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    targets = _dedup_targets(
+        [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    )
     return cmd_transition_batch(
         targets,
         new_status=target_status,
@@ -1021,7 +1037,9 @@ def cmd_edit(
         raise SystemExit(
             f"{prog}: --edit requires at least one of --next, --status STATUS, -t TITLE, -m NOTE, -b BODY, --depends, or stdin"
         )
-    targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    targets = _dedup_targets(
+        [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    )
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         res_dir = tdir.resolve()
@@ -1165,7 +1183,9 @@ def cmd_append(
     body = _resolve_body_arg(body_parts or None)
     if not body or not body.strip():
         raise SystemExit(f"{prog}: --append requires non-empty text via -b TEXT or stdin")
-    targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    targets = _dedup_targets(
+        [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    )
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         res_dir = tdir.resolve()

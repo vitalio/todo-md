@@ -153,6 +153,10 @@ if ! is_our_binary "$TMP_FILE"; then
     echo "Error: downloaded file is not a valid vitalio/todo-md script." >&2
     exit 1
 fi
+if ! python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$TMP_FILE" >/dev/null 2>&1; then
+    echo "Error: downloaded file has invalid Python syntax." >&2
+    exit 1
+fi
 
 chmod 0755 "$TMP_FILE"
 mv "$TMP_FILE" "$TARGET"

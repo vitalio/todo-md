@@ -6,6 +6,7 @@ from __future__ import annotations
 if __doc__ is None:
     raise SystemExit("missing usage documentation")
 
+import ast
 import contextlib
 import heapq
 import io

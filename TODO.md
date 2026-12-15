@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B18: Verify update script syntax, protect stdout fd on BrokenPipeError, and deduplicate batch targets
+# 🔎 [REVIEW] B18: Verify update script syntax, protect stdout fd on BrokenPipeError, and deduplicate batch targets — *validate update syntax, guard stdout fd on BrokenPipeError, deduplicate batch targets*
 
 - Bump: `PATCH`
 - Fix runtime safety defects in self-update/installer validation, in-process `BrokenPipeError` handling, and batch target resolution:

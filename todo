@@ -6,6 +6,7 @@ from __future__ import annotations
 if __doc__ is None:
     raise SystemExit("missing usage documentation")
 
+import ast
 import contextlib
 import heapq
 import io
@@ -7513,6 +7514,18 @@ def cmd_transition(
             sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
     return rc
 
+def _dedup_targets(targets: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+    seen: set[tuple[Path, str]] = set()
+    unique: list[tuple[Path, str]] = []
+    for tdir, tid in targets:
+        norm_id = tid.strip().upper()
+        key = (tdir.resolve(), norm_id)
+        if key not in seen:
+            seen.add(key)
+            unique.append((tdir, norm_id))
+    return unique
+
+
 def cmd_transition_batch(
     targets: list[tuple[Path, str]],
     new_status: str | None = None,
@@ -7527,6 +7540,7 @@ def cmd_transition_batch(
 ) -> int:
     if new_status and new_status not in VALID_STATUSES:
         raise SystemExit(f"{prog_name()}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
+    targets = _dedup_targets(targets)
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         resolved_dir = tdir.resolve()
@@ -7583,6 +7597,7 @@ def cmd_done_batch(
     base_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> int:
+    targets = _dedup_targets(targets)
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         resolved_dir = tdir.resolve()
@@ -7648,7 +7663,9 @@ def cmd_reopen(
         raise SystemExit(
             f"{prog}: --reopen --status must be an active status ({', '.join(ACTIVE_STATUS_ORDER)}), got {target_status!r}"
         )
-    targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    targets = _dedup_targets(
+        [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    )
     return cmd_transition_batch(
         targets,
         new_status=target_status,
@@ -8018,7 +8035,9 @@ def cmd_edit(
         raise SystemExit(
             f"{prog}: --edit requires at least one of --next, --status STATUS, -t TITLE, -m NOTE, -b BODY, --depends, or stdin"
         )
-    targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    targets = _dedup_targets(
+        [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    )
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         res_dir = tdir.resolve()
@@ -8162,7 +8181,9 @@ def cmd_append(
     body = _resolve_body_arg(body_parts or None)
     if not body or not body.strip():
         raise SystemExit(f"{prog}: --append requires non-empty text via -b TEXT or stdin")
-    targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    targets = _dedup_targets(
+        [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+    )
     seen_dirs: set[Path] = set()
     for tdir, _ in targets:
         res_dir = tdir.resolve()
@@ -8752,6 +8773,10 @@ def fetch_remote_script(url: str | None = None) -> str:
         data = resp.read().decode("utf-8")
     if REPO_MARKER not in data:
         raise ValueError(f"remote file at {target_url} is not a valid vitalio/todo-md script")
+    try:
+        ast.parse(data, filename=target_url)
+    except SyntaxError as exc:
+        raise ValueError(f"remote file at {target_url} has invalid Python syntax: {exc}") from exc
     return data
 
 
@@ -10249,7 +10274,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
             raw_ids = _expand_task_id_args(pos)
             if not raw_ids:
                 raise SystemExit(f"{prog}: usage: {prog} --promote <ID>... [-m NOTE] [--reopen]")
-            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            targets = _dedup_targets(
+                [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            )
             return cmd_transition_batch(
                 targets,
                 new_status="NEXT",
@@ -10275,6 +10302,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 raise SystemExit(f"{prog}: usage: {prog} --done <ID|REVIEW>... [-m NOTE] [--archive]")
 
             proj_dirs_for_review: list[Path] = []
+            seen_proj_dirs: set[Path] = set()
             explicit_refs: list[str] = []
             wants_review_batch = False
             for tok in raw_tokens:
@@ -10283,11 +10311,16 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 elif tok.upper().endswith(":REVIEW"):
                     wants_review_batch = True
                     p_name = tok.rsplit(":", 1)[0]
-                    proj_dirs_for_review.append(resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir))
+                    p_dir = resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir)
+                    if p_dir.resolve() not in seen_proj_dirs:
+                        seen_proj_dirs.add(p_dir.resolve())
+                        proj_dirs_for_review.append(p_dir)
                 else:
                     p_cand = _resolve_positional_project(prog, base_dir, tok, explicit_dir=explicit_dir)
                     if p_cand is not None:
-                        proj_dirs_for_review.append(p_cand)
+                        if p_cand.resolve() not in seen_proj_dirs:
+                            seen_proj_dirs.add(p_cand.resolve())
+                            proj_dirs_for_review.append(p_cand)
                     else:
                         explicit_refs.append(tok)
 
@@ -10348,7 +10381,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
             raw_ids = _expand_task_id_args(pos)
             if not raw_ids:
                 raise SystemExit(f"{prog}: usage: {prog} --cancel <ID>... [-m REASON]")
-            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            targets = _dedup_targets(
+                [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            )
             return cmd_transition_batch(
                 targets,
                 new_status="CANCELED",
@@ -10392,7 +10427,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
             raw_ids = _expand_task_id_args(pos[:-1])
             if not raw_ids:
                 raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
-            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            targets = _dedup_targets(
+                [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            )
             st_up = pos[-1].upper()
             return cmd_transition_batch(
                 targets,
@@ -10415,12 +10452,13 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
         return rc
     except BrokenPipeError:
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
-            os.close(devnull)
-        except Exception:
-            pass
+        if argv is None:
+            try:
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, sys.stdout.fileno())
+                os.close(devnull)
+            except Exception:
+                pass
         return 0
 
 

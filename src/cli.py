@@ -26,6 +26,10 @@ def fetch_remote_script(url: str | None = None) -> str:
         data = resp.read().decode("utf-8")
     if REPO_MARKER not in data:
         raise ValueError(f"remote file at {target_url} is not a valid vitalio/todo-md script")
+    try:
+        ast.parse(data, filename=target_url)
+    except SyntaxError as exc:
+        raise ValueError(f"remote file at {target_url} has invalid Python syntax: {exc}") from exc
     return data
 
 
@@ -1523,7 +1527,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
             raw_ids = _expand_task_id_args(pos)
             if not raw_ids:
                 raise SystemExit(f"{prog}: usage: {prog} --promote <ID>... [-m NOTE] [--reopen]")
-            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            targets = _dedup_targets(
+                [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            )
             return cmd_transition_batch(
                 targets,
                 new_status="NEXT",
@@ -1549,6 +1555,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 raise SystemExit(f"{prog}: usage: {prog} --done <ID|REVIEW>... [-m NOTE] [--archive]")
 
             proj_dirs_for_review: list[Path] = []
+            seen_proj_dirs: set[Path] = set()
             explicit_refs: list[str] = []
             wants_review_batch = False
             for tok in raw_tokens:
@@ -1557,11 +1564,16 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 elif tok.upper().endswith(":REVIEW"):
                     wants_review_batch = True
                     p_name = tok.rsplit(":", 1)[0]
-                    proj_dirs_for_review.append(resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir))
+                    p_dir = resolve_project_dir(base_dir, p_name, explicit_dir=explicit_dir)
+                    if p_dir.resolve() not in seen_proj_dirs:
+                        seen_proj_dirs.add(p_dir.resolve())
+                        proj_dirs_for_review.append(p_dir)
                 else:
                     p_cand = _resolve_positional_project(prog, base_dir, tok, explicit_dir=explicit_dir)
                     if p_cand is not None:
-                        proj_dirs_for_review.append(p_cand)
+                        if p_cand.resolve() not in seen_proj_dirs:
+                            seen_proj_dirs.add(p_cand.resolve())
+                            proj_dirs_for_review.append(p_cand)
                     else:
                         explicit_refs.append(tok)
 
@@ -1622,7 +1634,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
             raw_ids = _expand_task_id_args(pos)
             if not raw_ids:
                 raise SystemExit(f"{prog}: usage: {prog} --cancel <ID>... [-m REASON]")
-            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            targets = _dedup_targets(
+                [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            )
             return cmd_transition_batch(
                 targets,
                 new_status="CANCELED",
@@ -1666,7 +1680,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
             raw_ids = _expand_task_id_args(pos[:-1])
             if not raw_ids:
                 raise SystemExit(f"{prog}: usage: {prog} --status <ID>... <STATUS> [-m NOTE] [--reopen]")
-            targets = [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            targets = _dedup_targets(
+                [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
+            )
             st_up = pos[-1].upper()
             return cmd_transition_batch(
                 targets,
@@ -1689,12 +1705,13 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
         return rc
     except BrokenPipeError:
-        try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
-            os.close(devnull)
-        except Exception:
-            pass
+        if argv is None:
+            try:
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, sys.stdout.fileno())
+                os.close(devnull)
+            except Exception:
+                pass
         return 0
 
 
