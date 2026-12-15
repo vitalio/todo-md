@@ -23,11 +23,16 @@ MODULE_ORDER = [
     "workspace.py",
     "parser.py",
     "dag.py",
+    "chain_dag.py",
     "chains.py",
+    "style.py",
     "render.py",
+    "render_list.py",
     "render_chain.py",
+    "transitions.py",
     "commands.py",
     "bundle.py",
+    "query.py",
     "cli.py",
 ]
 
@@ -45,6 +50,18 @@ def assemble_source() -> str:
                 raise SystemExit("build.py: EMBEDDED_RULE_TODO placeholder missing in src/header.py")
             rule_text = RULE_FILE.read_text(encoding="utf-8")
             txt = txt.replace(placeholder, f"EMBEDDED_RULE_TODO = {rule_text!r}")
+        else:
+            out_lines: list[str] = []
+            skip_blank = False
+            for ln in txt.splitlines():
+                if ln.strip() == "from __future__ import annotations":
+                    skip_blank = True
+                    continue
+                if skip_blank and not ln.strip():
+                    continue
+                skip_blank = False
+                out_lines.append(ln)
+            txt = "\n".join(out_lines)
         chunks.append(txt)
     source = "\n\n\n".join(chunks) + "\n"
     ast.parse(source)

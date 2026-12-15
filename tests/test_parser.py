@@ -1,102 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for todo parser, overview, headers, check validation, and table rendering."""
+"""Task file parsing, Markdown section normalization, and structural validation tests."""
 
-from datetime import date
-import os
 import unittest
 from tests.helpers import SCRIPT, TodoMdTestCase
 
 
 class TestParser(TodoMdTestCase):
-    def test_init_summary_priority_smart_truncation_and_check(self):
-        r_init = self._run([str(SCRIPT), "--init"], check=True)
-        self.assertTrue((self.tmp / "TODO.md").is_file())
-        self.assertTrue((self.tmp / "TODO_ARCHIVE.md").is_file())
-
-        # Add 6 tasks using prefix / default auto-numbering; task P1 has a multi-line body
-        long_body = "\n".join(f"Detail line {i}" for i in range(1, 10))
-        self._run([str(SCRIPT), "--add", "P", "Long backlog item", "-b", long_body], check=True)
-        for idx in range(1, 6):
-            self._run([str(SCRIPT), "--add", f"Feature {idx}", "-b", f"Body {idx}"], check=True)
-
-        # Promote F3 to NEXT priority
-        r_nxt = self._run([str(SCRIPT), "--promote", "F3", "-m", "top priority"])
-        self.assertEqual(r_nxt.returncode, 0, r_nxt.stderr)
-        todo_content = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertLess(todo_content.index("F3:"), todo_content.index("P1:"))
-        self.assertIn("# 🎯 [NEXT] F3: Feature 3 — *top priority*", todo_content)
-
-        # Default summary truncates long NEW task P1 (>5 tasks total), while --full shows all lines
-        r_sum = self._run([str(SCRIPT), "--overview"], check=True)
-        self.assertIn("Body 3", r_sum.stdout)
-        self.assertIn("Detail line 1", r_sum.stdout)
-        self.assertNotIn("Detail line 8", r_sum.stdout)
-        self.assertIn("+8 more lines", r_sum.stdout)
-
-        r_full = self._run([str(SCRIPT), "--full"], check=True)
-        self.assertIn("Detail line 8", r_full.stdout)
-
-        # Done automatically stamps ISO date
-        today = date.today().isoformat()
-        r_done = self._run([str(SCRIPT), "--done", "--archive", "F3", "-m", "abc1234"])
-        self.assertEqual(r_done.returncode, 0, r_done.stderr)
-        arch_txt = (self.tmp / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
-        self.assertIn(f"# ✅ [DONE] F3: Feature 3 — *{today}, abc1234*", arch_txt)
-
-        r_chk = self._run([str(SCRIPT), "--check"])
-        self.assertEqual(r_chk.returncode, 0, r_chk.stderr)
-
-    def test_summary_expands_first_task_when_only_new_or_hold(self):
-        self._run([str(SCRIPT), "--init"], check=True)
-        self._run(
-            [str(SCRIPT), "--add", "First new", "-b", "N1 line 1\nN1 line 2\nN1 line 3"],
-            check=True,
-        )
-        self._run(
-            [str(SCRIPT), "--add", "Second new", "-b", "N2 line 1\nN2 line 2\nN2 line 3"],
-            check=True,
-        )
-        self._run(
-            [str(SCRIPT), "--add", "First hold", "--status", "HOLD", "-b", "H1 line 1\nH1 line 2\nH1 line 3"],
-            check=True,
-        )
-
-        # No WIP/NEXT/QUESTION -> first ordered task (F1) is expanded, subsequent NEW/HOLD are compacted
-        r_only_new = self._run([str(SCRIPT), "--overview"], check=True)
-        self.assertIn("N1 line 3", r_only_new.stdout)
-        self.assertIn("N2 line 1", r_only_new.stdout)
-        self.assertNotIn("N2 line 3", r_only_new.stdout)
-        self.assertIn("todo F2", r_only_new.stdout)
-        self.assertNotIn("H1 line 3", r_only_new.stdout)
-        self.assertIn("todo F3", r_only_new.stdout)
-
-        # Adding a WIP/NEXT/QUESTION task compacts all NEW/HOLD tasks including F1
-        self._run(
-            [str(SCRIPT), "--add", "Active question", "--status", "QUESTION", "-b", "Q1 line 1\nQ1 line 2"],
-            check=True,
-        )
-        r_with_q = self._run([str(SCRIPT), "--overview"], check=True)
-        self.assertIn("Q1 line 2", r_with_q.stdout)
-        self.assertIn("N1 line 1", r_with_q.stdout)
-        self.assertNotIn("N1 line 3", r_with_q.stdout)
-        self.assertIn("todo F1", r_with_q.stdout)
-
-        # When only HOLD tasks exist, the first HOLD task is expanded and later HOLD tasks stay compact
-        self._run([str(SCRIPT), "--init", "--force"], check=True)
-        self._run(
-            [str(SCRIPT), "--add", "Hold one", "--status", "HOLD", "-b", "H1 line 1\nH1 line 2\nH1 line 3"],
-            check=True,
-        )
-        self._run(
-            [str(SCRIPT), "--add", "Hold two", "--status", "HOLD", "-b", "H2 line 1\nH2 line 2\nH2 line 3"],
-            check=True,
-        )
-        r_only_hold = self._run([str(SCRIPT), "--overview"], check=True)
-        self.assertIn("H1 line 3", r_only_hold.stdout)
-        self.assertIn("H2 line 1", r_only_hold.stdout)
-        self.assertNotIn("H2 line 3", r_only_hold.stdout)
-        self.assertIn("todo F2", r_only_hold.stdout)
-
     def test_single_task_headers_prefix_status_and_workdir(self):
         ws = self.tmp / "ws"
         ws.mkdir()
@@ -245,19 +154,6 @@ class TestParser(TodoMdTestCase):
         r_chk_ok = self._run([str(SCRIPT), "--check"], cwd=str(chk_dir), check=True)
         self.assertIn("OK", r_chk_ok.stdout)
 
-    def test_ids_prefix_legend(self):
-        proj = self.tmp / "legend"
-        proj.mkdir()
-        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
-        r_ids = self._run([str(SCRIPT), "--ids"], cwd=str(proj), check=True)
-        lines = r_ids.stdout.splitlines()
-        self.assertTrue(lines[0].startswith("IDs in use:"), msg=r_ids.stdout)
-        self.assertEqual(
-            lines[1],
-            "Prefixes: F=feature (default), B=bugfix, D=design, L=legislative rule, other A-Z=custom domain",
-        )
-        self.assertEqual(len(lines), 2, msg=r_ids.stdout)
-
     def test_check_detects_stale_completion_date_note_on_active_tasks(self):
         self._run([str(SCRIPT), "--init"], check=True)
         self._run([str(SCRIPT), "--add", "Valid priority note", "--next", "-m", "top priority"], check=True)
@@ -317,297 +213,6 @@ class TestParser(TodoMdTestCase):
         )
         self._run([str(SCRIPT), "--done", "F1"], cwd=str(fix_arch), check=True)
         self._run([str(SCRIPT), "--check"], cwd=str(fix_arch), check=True)
-
-    def test_tabular_column_wrapping_and_emoji_alignment(self):
-        ws = self.tmp / "ws_wrap"
-        proj_a = ws / "proj_a"
-        proj_b = ws / "proj_b"
-        proj_a.mkdir(parents=True)
-        proj_b.mkdir(parents=True)
-        self._run([str(SCRIPT), "--init"], cwd=str(proj_a), check=True)
-        self._run([str(SCRIPT), "--init"], cwd=str(proj_b), check=True)
-
-        long_title_1 = "Wrap long task descriptions cleanly across aligned tabular output columns without breaking words"
-        long_title_2 = "Second chained task with multi-word description verifying hanging indent and emoji width alignment"
-        self._run([str(SCRIPT), "--add", long_title_1, "--status", "WIP"], cwd=str(proj_a), check=True)
-        self._run(
-            [str(SCRIPT), "--add", long_title_2, "--next", "--depends", "F1"],
-            cwd=str(proj_a),
-            check=True,
-        )
-        self._run([str(SCRIPT), "--add", "Question item for alignment check", "--status", "QUESTION"], cwd=str(proj_a), check=True)
-        self._run([str(SCRIPT), "--add", "Hold item for alignment check", "--status", "HOLD"], cwd=str(proj_a), check=True)
-        self._run([str(SCRIPT), "--add", "New item for alignment check", "--status", "NEW"], cwd=str(proj_a), check=True)
-        self._run([str(SCRIPT), "--add", "Done item for alignment check"], cwd=str(proj_a), check=True)
-        self._run([str(SCRIPT), "--done", "--archive", "F6", "-m", "done"], cwd=str(proj_a), check=True)
-        self._run([str(SCRIPT), "--add", "Canceled item for alignment check"], cwd=str(proj_a), check=True)
-        self._run([str(SCRIPT), "--cancel", "F7", "-m", "canceled"], cwd=str(proj_a), check=True)
-
-        (proj_b / ".todo_projects").write_text("proj_a\nproj_b\n", encoding="utf-8")
-        (ws / ".todo_projects").write_text("proj_a\nproj_b\n", encoding="utf-8")
-        self._run(
-            [str(SCRIPT), "--add", "Cross-project dependent task with a lengthy title for workspace views", "--next", "--depends", "proj_a:F2"],
-            cwd=str(proj_b),
-            check=True,
-        )
-        self._run([str(SCRIPT), "--add", "Second question in proj_b", "--status", "QUESTION"], cwd=str(proj_b), check=True)
-
-        disp_w = self.todo_md_mod._display_width
-
-        # 1. Dynamic emoji/file/title alignment across all statuses in list --all at wide width (COLUMNS=220)
-        # id_w=2, badge_w=11 (QUESTION/CANCELED), loc_w=15 (TODO_ARCHIVE.md) -> loc at 4, title at 21, no leading indent
-        r_all_wide = self._run(
-            [str(SCRIPT), "--list", "--all"],
-            cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "220"},
-            check=True,
-        )
-        task_lines = [l for l in r_all_wide.stdout.splitlines() if l.strip()]
-        self.assertEqual(len(task_lines), 7)
-        self.assertTrue(all(not l.startswith(" ") for l in task_lines), msg=task_lines)
-        desc_starts = {disp_w(l.split("TODO")[0]) for l in task_lines}
-        self.assertEqual(desc_starts, {17}, msg=f"misaligned loc column: {task_lines!r}")
-        title_starts = set()
-        for l in task_lines:
-            marker = "TODO_ARCHIVE.md  " if "TODO_ARCHIVE.md" in l else "TODO.md          "
-            idx = l.index(marker) + len(marker)
-            title_starts.add(disp_w(l[:idx]))
-        self.assertEqual(title_starts, {34}, msg=f"misaligned title column: {task_lines!r}")
-
-        # 2. Wrapped columns in list (id_w=2, badge_w=11, loc_w=7 -> prefix_w=26; COLUMNS=60 -> avail=34 >= 20)
-        r_list_wrap = self._run(
-            [str(SCRIPT), "--list"],
-            cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "60"},
-            check=True,
-        )
-        list_body_lines = [l for l in r_list_wrap.stdout.splitlines() if l.strip()]
-        self.assertGreater(len(list_body_lines), 5)
-        cont_lines = [l for l in list_body_lines if l.startswith("    ")]
-        self.assertTrue(cont_lines)
-        for cl in cont_lines:
-            leading_spaces = len(cl) - len(cl.lstrip(" "))
-            self.assertEqual(leading_spaces, 26, msg=f"unexpected list continuation indent: {cl!r}")
-        for l in list_body_lines:
-            self.assertLessEqual(disp_w(l), 60, msg=f"line overflowed 60 cols: {l!r}")
-
-        # 3. Wrapped columns in multi-project list (ref_w=9, badge_w=11 -> prefix_w=24; COLUMNS=56 -> avail=32 >= 20)
-        r_ws_list_wrap = self._run(
-            [str(SCRIPT), "--list"],
-            cwd=str(ws),
-            env={**os.environ, "COLUMNS": "56"},
-            check=True,
-        )
-        ws_lines = [l for l in r_ws_list_wrap.stdout.splitlines() if l.strip()]
-        ws_cont = [l for l in ws_lines if l.startswith("    ")]
-        self.assertTrue(ws_cont)
-        for cl in ws_cont:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 24, msg=f"unexpected workspace --list indent: {cl!r}")
-        for l in ws_lines:
-            self.assertLessEqual(disp_w(l), 56, msg=f"workspace --list overflowed 56 cols: {l!r}")
-
-        # 4. Wrapped columns in flat Quest-Log (id_w=2, badge_w=11 -> prefix_w=17; COLUMNS=41 -> avail=24 >= 20)
-        r_ch = self._run(
-            [str(SCRIPT)],
-            cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "41"},
-            check=True,
-        )
-        row_lines = [
-            l for l in r_ch.stdout.splitlines()
-            if l.strip()
-            and not ("%" in l and l.lstrip().split("%", 1)[0].isdigit())
-            and l.strip() not in ("Standalone tasks:", "Held branches:")
-            and not l.startswith("  F4 (HOLD)")
-        ]
-        ch_cont = [l for l in row_lines if l.startswith("    ")]
-        self.assertTrue(ch_cont, msg=r_ch.stdout)
-        for cl in ch_cont:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 17, msg=f"unexpected chain indent: {cl!r}")
-        for l in row_lines:
-            self.assertLessEqual(disp_w(l), 41, msg=f"chain row overflowed 41 cols: {l!r}")
-
-        # 5. Wrapped columns in focused Quest-Log (id_w=2, badge_w=11 -> prefix_w=17; COLUMNS=39 -> avail=22 >= 20)
-        r_q = self._run(
-            [str(SCRIPT), "F2", "-F", "--all"],
-            cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "39"},
-            check=True,
-        )
-        q_rows = [
-            l for l in r_q.stdout.splitlines()
-            if l.strip()
-            and not ("%" in l and l.lstrip().split("%", 1)[0].isdigit())
-            and l.strip() not in ("Standalone tasks:", "Held branches:")
-            and not l.startswith(("  F4 (HOLD)", "Next actionable:"))
-        ]
-        q_cont = [l for l in q_rows if l.startswith("    ")]
-        self.assertTrue(q_cont, msg=r_q.stdout)
-        for cl in q_cont:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 17, msg=f"unexpected queue indent: {cl!r}")
-        for l in q_rows:
-            self.assertLessEqual(disp_w(l), 39, msg=f"queue row overflowed 39 cols: {l!r}")
-
-        # 6. Wrapped columns in projects (COLUMNS=60 -> avail_first = 60 - 39 = 21 >= 20)
-        r_proj_wrap = self._run(
-            [str(SCRIPT), "--projects"],
-            cwd=str(ws),
-            env={**os.environ, "COLUMNS": "60"},
-            check=True,
-        )
-        proj_rows = [l for l in r_proj_wrap.stdout.splitlines() if l.startswith("  ")]
-        proj_cont = [l for l in proj_rows if l.startswith("    ")]
-        self.assertTrue(proj_cont, msg=r_proj_wrap.stdout)
-        for cl in proj_cont:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 39, msg=f"unexpected projects indent: {cl!r}")
-        for l in proj_rows:
-            self.assertLessEqual(disp_w(l), 60, msg=f"projects row overflowed 60 cols: {l!r}")
-
-        # 7. Narrow terminal fallback to 4-space continuation indent when < 20 cols remain
-        # WIP only: id_w=2, badge_w=6, loc_w=7 -> prefix_w=21; COLUMNS=36 -> avail=15 < 20
-        r_narrow_list = self._run(
-            [str(SCRIPT), "--list", "WIP"],
-            cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "36"},
-            check=True,
-        )
-        narrow_lines = [l for l in r_narrow_list.stdout.splitlines() if l.strip()]
-        self.assertGreaterEqual(len(narrow_lines), 2)
-        for cl in narrow_lines[1:]:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 4, msg=f"expected 4-space fallback indent: {cl!r}")
-        for l in narrow_lines:
-            self.assertLessEqual(disp_w(l), 36, msg=f"narrow line overflowed 36 cols: {l!r}")
-
-        # Very narrow terminal where prefix itself exceeds COLUMNS (COLUMNS=20 < 21)
-        r_very_narrow = self._run(
-            [str(SCRIPT), "--list", "WIP"],
-            cwd=str(proj_a),
-            env={**os.environ, "COLUMNS": "20"},
-            check=True,
-        )
-        vn_lines = [l for l in r_very_narrow.stdout.splitlines() if l.strip()]
-        self.assertGreaterEqual(len(vn_lines), 2)
-        self.assertEqual(vn_lines[0], "F1  🔵 WIP  TODO.md")
-        for cl in vn_lines[1:]:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 4)
-            self.assertLessEqual(disp_w(cl), 20, msg=f"very narrow line overflowed 20 cols: {cl!r}")
-
-        # 8. CJK / wide Unicode text and long unbroken tokens wrap cleanly without overflowing
-        cjk_dir = ws / "cjk_proj"
-        cjk_dir.mkdir()
-        self._run([str(SCRIPT), "--init"], cwd=str(cjk_dir), check=True)
-        self._run(
-            [str(SCRIPT), "--add", "日本語の長いタスク説明文をテーブル列幅に合わせて折り返すテスト https://example.com/very/long/unbroken/path/segment"],
-            cwd=str(cjk_dir),
-            check=True,
-        )
-        r_cjk = self._run(
-            [str(SCRIPT), "--list"],
-            cwd=str(cjk_dir),
-            env={**os.environ, "COLUMNS": "82"},
-            check=True,
-        )
-        cjk_lines = [l for l in r_cjk.stdout.splitlines() if l.strip()]
-        self.assertGreaterEqual(len(cjk_lines), 2)
-        for l in cjk_lines:
-            self.assertLessEqual(disp_w(l), 82, msg=f"CJK/URL line overflowed 82 cols: {l!r}")
-
-        # 9. Full Markdown section views remain unwrapped even on narrow terminals
-        for cmd in ([str(SCRIPT), "--overview"], [str(SCRIPT), "--show", "F1"], [str(SCRIPT), "--last", "NEW"], [str(SCRIPT), "--archive", "--full"]):
-            r_unwrapped = self._run(
-                cmd,
-                cwd=str(proj_a),
-                env={**os.environ, "COLUMNS": "65"},
-                check=True,
-            )
-            if "--archive" in cmd:
-                self.assertIn("Canceled item for alignment check", r_unwrapped.stdout)
-            elif cmd[-1] == "NEW":
-                self.assertIn("New item for alignment check", r_unwrapped.stdout)
-            else:
-                self.assertIn(long_title_1, r_unwrapped.stdout)
-
-    def test_composable_task_styling_in_chain_and_list(self):
-        mod = self.todo_md_mod
-        sample = "  1. F1                    ✅ DONE         Done task\n"
-        canc_sample = "  2. F2                    ❌ CANCELED     Canceled task\n"
-        self.assertEqual(
-            mod._style_task_row(sample, is_external=True, is_done=True, is_highlighted=True, use_color=False),
-            sample,
-        )
-        # Green ✅ DONE badge ([32m) and red ❌ CANCELED badge/row ([31m / [2;31m)
-        done_local = mod._style_task_row(sample, is_done=True, use_color=True)
-        self.assertTrue(done_local.startswith("\033[2;90m"), msg=done_local)
-        self.assertIn("\033[32m✅ DONE\033[0m\033[2;90m", done_local)
-
-        done_ext = mod._style_task_row(sample, is_external=True, is_done=True, use_color=True)
-        self.assertTrue(done_ext.startswith("\033[2;3;90m"), msg=done_ext)
-        self.assertIn("\033[32m✅ DONE\033[0m\033[2;3;90m", done_ext)
-
-        canc_local = mod._style_task_row(canc_sample, is_canceled=True, use_color=True)
-        self.assertTrue(canc_local.startswith("\033[2;31m"), msg=canc_local)
-        self.assertIn("\033[31m❌ CANCELED\033[0m\033[2;31m", canc_local)
-
-        # Focused dimming (-F) and bold-yellow substring search highlighting (-s)
-        ws = self.tmp / "ws_style"
-        todo_flow = ws / "todo_flow"
-        child_rb = ws / "run-block"
-        for d in (todo_flow, child_rb):
-            d.mkdir(parents=True)
-            self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
-        (todo_flow / ".todo_projects").write_text("todo_flow\nrun-block\n", encoding="utf-8")
-
-        self._run([str(SCRIPT), "--add", "D", "RB done design"], cwd=str(child_rb), check=True)
-        self._run([str(SCRIPT), "--done", "D1", "-m", "done"], cwd=str(child_rb), check=True)
-        self._run([str(SCRIPT), "--add", "F", "RB finale task", "--next", "--depends", "D1"], cwd=str(child_rb), check=True)
-        self._run([str(SCRIPT), "--add", "F", "RB chain task", "--next"], cwd=str(child_rb), check=True)
-        self._run([str(SCRIPT), "--add", "F", "RB canceled task", "--next"], cwd=str(child_rb), check=True)
-        self._run([str(SCRIPT), "--cancel", "F3", "-m", "drop"], cwd=str(child_rb), check=True)
-
-        self._run([str(SCRIPT), "--add", "D", "Flow prereq", "--next"], cwd=str(todo_flow), check=True)
-        self._run(
-            [str(SCRIPT), "--add", "F", "Flow goal", "--depends", "D1 -> run-block:F2"],
-            cwd=str(todo_flow),
-            check=True,
-        )
-
-        base_env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "TODO_MD_PROJECTS")}
-        color_env = {**base_env, "FORCE_COLOR": "1", "COLUMNS": "80"}
-
-        # 1. Orchestrator default view (`todo` with no project filter) renders all .todo_projects tasks un-dimmed
-        r_orch_def = self._run([str(SCRIPT)], cwd=str(todo_flow), env=color_env, check=True)
-        for ln in r_orch_def.stdout.splitlines():
-            if "run-block:F1" in ln or "run-block:F2" in ln or "Flow prereq" in ln:
-                self.assertFalse(ln.startswith("\033[2"), msg=ln)
-
-        # 2. `todo run-block -F` renders run_block tasks in normal styling and other projects dimmed in gray ([2;3m)
-        r_proj_f = self._run([str(SCRIPT), "run-block", "-F"], cwd=str(todo_flow), env=color_env, check=True)
-        for ln in r_proj_f.stdout.splitlines():
-            if "RB finale task" in ln and "Chain " not in ln:
-                self.assertFalse(ln.startswith("\033[2"), msg=ln)
-            elif "Flow prereq" in ln:
-                self.assertTrue(ln.startswith("\033[2;3m"), msg=ln)
-
-        # 3. `todo run-block:F1 -F` shows run-block:F1 in white and all other tasks in gray, plus Next actionable
-        r_task_f = self._run([str(SCRIPT), "run-block:F1", "-F"], cwd=str(todo_flow), env=color_env, check=True)
-        self.assertIn("Next actionable: run-block:F1", mod._strip_ansi(r_task_f.stdout))
-        for ln in r_task_f.stdout.splitlines():
-            if "RB finale task" in ln and "Chain " not in ln:
-                self.assertFalse(ln.startswith("\033[2"), msg=ln)
-            elif "RB chain task" in ln or "Flow prereq" in ln:
-                self.assertTrue(ln.startswith("\033[2"), msg=ln)
-
-        # 4. `todo -l --all` colors ✅ DONE green ([32m) and ❌ CANCELED red ([31m / [2;31m)
-        r_list_all = self._run([str(SCRIPT), "-l", "--all"], cwd=str(child_rb), env=color_env, check=True)
-        all_lines = r_list_all.stdout.splitlines()
-        self.assertTrue(
-            any(ln.startswith("\033[2;90m") and "\033[32m✅ DONE\033[0m" in ln and "D1" in ln for ln in all_lines),
-            msg=r_list_all.stdout,
-        )
-        self.assertTrue(
-            any(ln.startswith("\033[2;31m") and "\033[31m❌ CANCELED\033[0m" in ln and "F3" in ln for ln in all_lines),
-            msg=r_list_all.stdout,
-        )
 
     def test_validate_rejects_swallowed_shell_expansions_and_broken_markdown(self):
         proj = self.tmp / "md_check_proj"
@@ -799,7 +404,6 @@ class TestParser(TodoMdTestCase):
         clean_lines[9] = clean_lines[9].replace("and  `code.  keep`", "and `code.  keep`")
         self.assertEqual(mod.validate_task_section_markdown(clean_lines, tid="F1"), [])
 
-
     def test_archive_optional_reads_and_check_in_default_and_file_mode(self):
         # 1. Default directory mode with only TODO.md and no TODO_ARCHIVE.md on disk
         no_arch_dir = self.tmp / "no_arch_repo"
@@ -854,6 +458,43 @@ class TestParser(TodoMdTestCase):
                 proc = self._run([str(SCRIPT), *ro_args], check=True)
                 self.assertFalse(custom_arch.exists())
                 self.assertIn("OK" if "--check" in ro_args else "D1", proc.stdout)
+
+    def test_uniform_comma_semicolon_branch_parsing_and_hold_review_transitions(self):
+        proj = self.tmp / "proj_branches_hold"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+        for idx in range(1, 5):
+            self._run([str(SCRIPT), "--add", "F", f"Task {idx}"], cwd=str(proj), check=True)
+
+        # "F1, F2, F3 -> F4" parses unambiguously into 3 independent branches: [F1], [F2], and [F3 -> F4]
+        self._run(
+            [str(SCRIPT), "--add", "F", "Linear branch target", "--depends", "F1, F2, F3 -> F4"],
+            cwd=str(proj),
+            check=True,
+        )
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("- Depends on: F1\n- Depends on: F2\n- Depends on: F3 -> F4", todo_txt)
+        # In Quest-Log chain for F5, F4 is only blocked by F3 (not by F1 or F2)
+        r_ql = self._run([str(SCRIPT), "F5", "-F"], cwd=str(proj), check=True)
+        ql_rows = self._table_rows(r_ql.stdout)
+        self.assertIn("🔒 blocked by: F3", ql_rows["F4"])
+        self.assertNotIn("F1", ql_rows["F4"])
+        self.assertNotIn("F2", ql_rows["F4"])
+
+        # Explicit HOLD review transition rules:
+        # - Place F1, F2, F3 on HOLD
+        self._run([str(SCRIPT), "--status", "F1,F2,F3", "HOLD", "-m", "waiting on upstream"], cwd=str(proj), check=True)
+        # 1) Satisfied & fully scoped HOLD task -> promote to 🎯 [NEXT] (--promote <ID> -m ...)
+        self._run([str(SCRIPT), "--promote", "F1", "-m", "upstream ready and scoped"], cwd=str(proj), check=True)
+        # 2) Satisfied & unscoped HOLD task -> move to ⚪ [NEW] (--status <ID> NEW -m ...)
+        self._run([str(SCRIPT), "--status", "F2", "NEW", "-m", "unblocked, needs scoping"], cwd=str(proj), check=True)
+        # 3) Still waiting -> update waiting note in place (--status <ID> HOLD -m ...)
+        self._run([str(SCRIPT), "--status", "F3", "HOLD", "-m", "still waiting on v2 endpoint"], cwd=str(proj), check=True)
+
+        updated_todo = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# 🎯 [NEXT] F1: Task 1 — *upstream ready and scoped*", updated_todo)
+        self.assertIn("# ⚪ [NEW] F2: Task 2 — *unblocked, needs scoping*", updated_todo)
+        self.assertIn("# ⏸️ [HOLD] F3: Task 3 — *still waiting on v2 endpoint*", updated_todo)
 
 
 if __name__ == "__main__":

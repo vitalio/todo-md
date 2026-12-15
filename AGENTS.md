@@ -28,7 +28,7 @@ rules are loaded via `.context.bundle`.
 - Positional filter model & `--<cmd>` command boundary: all action and metadata
   subcommands require `--`. Positional arguments without `--` act strictly as
   combinable `<project>`, `<ID>` / `<project>:<ID>`, and `<STATUS>` filters
-  sharing a single view/query parser in `src/cli.py`.
+  sharing a single view/query parser in `src/query.py`.
 - Review gate & unlock feedback loop: `🔎 [REVIEW]` sits immediately after
   `WIP` and ahead of `NEXT` in `ACTIVE_STATUS_ORDER`
   (`WIP -> REVIEW -> NEXT -> QUESTION -> NEW -> HOLD`), remains actionable at
@@ -47,8 +47,9 @@ rules are loaded via `.context.bundle`.
 - Pure parsing vs. DAG vs. rendering separation: keep `TODO.md` /
   `TODO_ARCHIVE.md` parsing and structural validation (`todo --check` in
   `src/parser.py`) free of terminal output; keep dependency graph construction
-  and execution chain ranking (`src/dag.py`, `src/chains.py`) decoupled from
-  ANSI/table rendering (`src/render.py`, `src/render_chain.py`). Never mutate
+  and execution chain ranking (`src/dag.py`, `src/chain_dag.py`,
+  `src/chains.py`) decoupled from ANSI/table rendering (`src/style.py`,
+  `src/render.py`, `src/render_list.py`, `src/render_chain.py`). Never mutate
   task files inside an active read-only `discovery_session()` cache scope.
 - In-place task file writes & standalone `-f` file pairs: write `TODO.md` and
   `TODO_ARCHIVE.md` in place (`O_WRONLY | O_CREAT | O_TRUNC`) without

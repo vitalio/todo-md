@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 @_discovery_scoped
 def _order_active_tasks(
     active_tasks: list[dict[str, object]],

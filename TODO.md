@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B20: Split oversized modules along architectural layers, align Python 3.9 annotations, and mirror in-process tests
+# 🔎 [REVIEW] B20: Split oversized modules along architectural layers, align Python 3.9 annotations, and mirror in-process tests — *Split src/ and tests/ along layered boundaries, aligned Python 3.9 __future__ annotations, and converted CLI subprocess tests to in-process calls*
 
 - Depends on: B18 -> B19
 - Bump: `PATCH`

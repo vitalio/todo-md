@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 EMPTY_DEPENDS_LINE_RE = re.compile(r"^\s*[-*]\s*Depends on:\s*$", re.IGNORECASE)
 
 def normalize_dep_ref_token(tok: str) -> tuple[str | None, str | None]:

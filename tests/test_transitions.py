@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""File initialization, in-place writes, Git hooks, status transitions, and reopen tests."""
+
+import contextlib
+import os
+import unittest
+from unittest import mock
+from tests.helpers import SCRIPT, TodoMdTestCase
+
+
+class TestTransitions(TodoMdTestCase):
+    def test_status_ordering_and_archive_prepend(self):
+        self._run([str(SCRIPT), "--init"], check=True)
+        self._run([str(SCRIPT), "--add", "Hold task", "--status", "HOLD", "-b", "Hold line 1\nHold line 2"], check=True)
+        self._run([str(SCRIPT), "--add", "New task", "--status", "NEW", "-b", "New line 1\nNew line 2"], check=True)
+        self._run([str(SCRIPT), "--add", "Question task", "--status", "QUESTION", "-b", "Q line 1\nQ line 2"], check=True)
+
+        # Transition F1 (HOLD) -> WIP and F2 (NEW) -> NEXT; verify TODO.md is ordered WIP -> NEXT -> QUESTION
+        self._run([str(SCRIPT), "--status", "F2", "NEXT"], check=True)
+        self._run([str(SCRIPT), "--status", "F1", "WIP"], check=True)
+        self._run([str(SCRIPT), "--add", "Another new", "--status", "NEW", "-b", "Compact line 1\nCompact line 2"], check=True)
+        self._run([str(SCRIPT), "--add", "Another hold", "--status", "HOLD", "-b", "Hold body 1\nHold body 2"], check=True)
+
+        todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
+        self.assertLess(todo_txt.index("F1:"), todo_txt.index("F2:"))
+        self.assertLess(todo_txt.index("F2:"), todo_txt.index("F3:"))
+        self.assertLess(todo_txt.index("F3:"), todo_txt.index("F4:"))
+        self.assertLess(todo_txt.index("F4:"), todo_txt.index("F5:"))
+
+        # Summary compacts NEW/HOLD even when <= 5 tasks total, while expanding WIP/NEXT/QUESTION
+        r_sum = self._run([str(SCRIPT), "--overview"], check=True)
+        self.assertIn("Q line 2", r_sum.stdout)
+        self.assertIn("Compact line 1", r_sum.stdout)
+        self.assertNotIn("Compact line 2", r_sum.stdout)
+        self.assertNotIn("Hold body 2", r_sum.stdout)
+
+        # Archiving tasks prepends newest to the top of TODO_ARCHIVE.md
+        self._run([str(SCRIPT), "--done", "--archive", "F1", "-m", "first"], check=True)
+        self._run([str(SCRIPT), "--cancel", "F5", "-m", "second"], check=True)
+        arch_txt = (self.tmp / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertLess(arch_txt.index("F5:"), arch_txt.index("F1:"))
+
+    def test_git_default_no_commit_and_opt_in_commit(self):
+        self._run_subprocess(["git", "init"], check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], check=True)
+
+        # Create a staged non-TODO file to verify todo --commit commits ONLY TODO*.md
+        other_file = self.tmp / "unrelated.txt"
+        other_file.write_text("unrelated staged work\n", encoding="utf-8")
+        self._run_subprocess(["git", "add", "unrelated.txt"], check=True)
+
+        # Default init does NOT git-commit
+        r_init = self._run([str(SCRIPT), "--init", "Initial idea"], check=True)
+        self.assertNotIn("committed", r_init.stdout)
+
+        # Add with -c / --commit commits TODO*.md (including the initialized files)
+        r_add1 = self._run([str(SCRIPT), "--add", "Task A", "-c"], check=True)
+        self.assertIn("committed TODO.md, TODO_ARCHIVE.md", r_add1.stdout)
+
+        # Verify unrelated.txt is still staged and was NOT included in the todo commit
+        r_show = self._run_subprocess(["git", "show", "--name-only", "--pretty=format:", "HEAD"], check=True)
+        committed_files = r_show.stdout.strip().splitlines()
+        self.assertEqual(committed_files, ["TODO.md", "TODO_ARCHIVE.md"])
+        r_st = self._run_subprocess(["git", "status", "--porcelain"], check=True)
+        self.assertIn("A  unrelated.txt", r_st.stdout)
+
+        # Default add without --commit does not commit
+        r_add2 = self._run([str(SCRIPT), "--add", "Task B"], check=True)
+        self.assertNotIn("committed", r_add2.stdout)
+
+        # Done with --commit moves task to TODO_ARCHIVE.md and commits both files
+        r_done = self._run([str(SCRIPT), "--done", "--archive", "F2", "-m", "1234567", "--commit"], check=True)
+        self.assertIn("committed TODO.md, TODO_ARCHIVE.md", r_done.stdout)
+        self.assertIn("Complete task F2: Task A", r_done.stdout)
+
+        r_log = self._run_subprocess(["git", "log", "--oneline"], check=True)
+        self.assertEqual(len(r_log.stdout.strip().splitlines()), 2)
+
+    def test_non_git_directory_skips_git_subprocess(self):
+        with mock.patch.object(self.todo_md_mod.subprocess, "run") as mock_run:
+            self._run([str(SCRIPT), "--init", "Initial idea"], check=True)
+            self._run([str(SCRIPT), "--add", "Task A", "-c"], check=True)
+            self._run([str(SCRIPT), "--status", "F2", "WIP", "-c"], check=True)
+            self._run([str(SCRIPT), "--done", "F2", "-c"], check=True)
+            self.assertEqual(mock_run.call_count, 0)
+
+        # Subdirectory inside a git worktree / submodule (.git file or ancestor .git dir) still runs git
+        git_root = self.tmp / "repo"
+        sub_dir = git_root / "nested" / "sub"
+        sub_dir.mkdir(parents=True)
+        self._run_subprocess(["git", "init"], cwd=str(git_root), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(git_root), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(git_root), check=True)
+        r_sub = self._run([str(SCRIPT), "--init", "Subproject", "-c"], cwd=str(sub_dir), check=True)
+        self.assertIn("committed TODO.md, TODO_ARCHIVE.md", r_sub.stdout)
+
+        # GIT_DIR / GIT_WORK_TREE override without .git in ancestor path still invokes git
+        ext_git = self.tmp / "detached_git_dir"
+        work_tree = self.tmp / "detached_work_tree"
+        work_tree.mkdir()
+        self._run_subprocess(
+            ["git", f"--git-dir={ext_git}", f"--work-tree={work_tree}", "init"],
+            check=True,
+        )
+        self._run_subprocess(
+            ["git", f"--git-dir={ext_git}", "config", "user.name", "Test User"],
+            check=True,
+        )
+        self._run_subprocess(
+            ["git", f"--git-dir={ext_git}", "config", "user.email", "test@example.com"],
+            check=True,
+        )
+        git_env = dict(os.environ, GIT_DIR=str(ext_git), GIT_WORK_TREE=str(work_tree))
+        r_env = self._run(
+            [str(SCRIPT), "--init", "Detached repo", "-c"],
+            cwd=str(work_tree),
+            env=git_env,
+            check=True,
+        )
+        self.assertIn("committed TODO.md, TODO_ARCHIVE.md", r_env.stdout)
+
+    def test_upstream_sync_before_mutation(self):
+        def git(cwd, *args):
+            return self._run_subprocess(["git", *args], cwd=str(cwd), check=True)
+
+        def tmd(cwd, *args, **kwargs):
+            return self._run([str(SCRIPT), *args], cwd=str(cwd), **kwargs)
+
+        def identify(cwd):
+            git(cwd, "config", "user.name", "Test User")
+            git(cwd, "config", "user.email", "test@example.com")
+
+        no_pull = dict(os.environ, TODO_MD_NO_GIT_PULL="1")
+        remote = self.tmp / "remote.git"
+        repo_a = self.tmp / "a"
+        repo_b = self.tmp / "b"
+        remote.mkdir()
+        repo_a.mkdir()
+        git(remote, "init", "--bare")
+        git(remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        git(repo_a, "init")
+        git(repo_a, "symbolic-ref", "HEAD", "refs/heads/main")
+        identify(repo_a)
+        git(repo_a, "remote", "add", "origin", str(remote))
+        (repo_a / "code.txt").write_text("code\n", encoding="utf-8")
+        git(repo_a, "add", "code.txt")
+        git(repo_a, "commit", "-m", "Add code")
+        tmd(repo_a, "--init", input="", check=True)
+        tmd(repo_a, "--add", "Task A", "-c", check=True)
+        git(repo_a, "push", "-u", "origin", "main")
+        git(self.tmp, "clone", str(remote), "b")
+        identify(repo_b)
+
+        # Upstream moved ahead: the mutation pulls first, so the new ID is not a duplicate
+        tmd(repo_a, "--add", "Task B", "-c", check=True)
+        git(repo_a, "push")
+        r_c = tmd(repo_b, "--add", "Task C", "-c", check=True)
+        self.assertIn("added F3", r_c.stdout)
+        self.assertIn("Task B", (repo_b / "TODO.md").read_text(encoding="utf-8"))
+        git(repo_b, "push")
+
+        # Uncommitted tracked code changes or earlier uncommitted TODO*.md mutation: sync is skipped
+        git(repo_b, "config", "pull.rebase", "true")
+        (repo_b / "code.txt").write_text("dirty\n", encoding="utf-8")
+        tmd(repo_a, "--add", "Task D", "-c", check=True)
+        git(repo_a, "push")
+        r_e = tmd(repo_b, "--add", "Task E", check=True)
+        self.assertIn("added F4", r_e.stdout)
+        self.assertNotIn("Task D", (repo_b / "TODO.md").read_text(encoding="utf-8"))
+        # Clean code.txt while TODO.md remains dirty from the uncommitted batch: sync is still skipped
+        git(repo_b, "checkout", "--", "code.txt")
+        r_e2 = tmd(repo_b, "--promote", "F4", check=True)
+        self.assertIn("promoted F4", r_e2.stdout)
+        self.assertNotIn("Task D", (repo_b / "TODO.md").read_text(encoding="utf-8"))
+
+        # Diverged branch: fail fast without touching TODO.md; TODO_MD_NO_GIT_PULL skips the sync
+        git(repo_b, "checkout", "--", ".")
+        tmd(repo_b, "--add", "Local F", "-c", env=no_pull, check=True)
+        r_div = tmd(repo_b, "--add", "Task G", "-c")
+        self.assertNotEqual(r_div.returncode, 0, msg=r_div.stdout)
+        self.assertIn("git pull --ff-only failed", r_div.stderr)
+        self.assertNotIn("Task G", (repo_b / "TODO.md").read_text(encoding="utf-8"))
+        r_skip = tmd(repo_b, "--add", "Task G", env=no_pull)
+        self.assertEqual(r_skip.returncode, 0, msg=r_skip.stderr)
+
+    def test_forbid_implicit_reopen_and_reopen_command(self):
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        proj = ws / "proj"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "Done task", "-b", "Body 1"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "Canceled task", "-b", "Body 2"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "Second done", "-b", "Body 3"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "Second canceled", "-b", "Body 4"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F1", "-m", "abc1234"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--cancel", "F2", "-m", "obsolete"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F3", "-m", "def5678"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--cancel", "F4", "-m", "wontfix"], cwd=str(proj), check=True)
+
+        todo_before = (proj / "TODO.md").read_text(encoding="utf-8")
+        arch_before = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+
+        # Reject implicit reopening via status / next and reject re-archiving
+        reject_cases = [
+            (["--status", "F1", "WIP"], "DONE", "abc1234"),
+            (["--status", "F1", "NEW"], "DONE", "abc1234"),
+            (["--promote", "F1"], "DONE", "abc1234"),
+            (["--status", "F2", "HOLD"], "CANCELED", "obsolete"),
+            (["--promote", "F2"], "CANCELED", "obsolete"),
+            (["--done", "F1"], "DONE", "abc1234"),
+            (["--cancel", "F1"], "DONE", "abc1234"),
+            (["--done", "--archive", "F1"], "DONE", "abc1234"),
+            (["--status", "F1", "DONE"], "DONE", "abc1234"),
+            (["--status", "F2", "CANCELED"], "CANCELED", "obsolete"),
+        ]
+        for args, exp_status, exp_note in reject_cases:
+            with self.subTest(args=args):
+                proc = self._run([str(SCRIPT), *args], cwd=str(proj))
+                self.assertNotEqual(proc.returncode, 0, msg=proc.stdout)
+                self.assertIn(exp_status, proc.stderr)
+                self.assertIn(exp_note, proc.stderr)
+                self.assertIn("--reopen", proc.stderr)
+                self.assertIn("reopen", proc.stderr)
+
+        self.assertEqual((proj / "TODO.md").read_text(encoding="utf-8"), todo_before)
+        self.assertEqual((proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), arch_before)
+
+        # Read/audit commands continue to work on archived tasks
+        for cmd in ([str(SCRIPT), "F1"], [str(SCRIPT), "--show", "F1"]):
+            r_read = self._run(cmd, cwd=str(proj), check=True)
+            self.assertTrue(r_read.stdout.strip())
+
+        # status --reopen clears prior closing note unless -m is provided
+        r_reopen_wip = self._run([str(SCRIPT), "--status", "F1", "WIP", "--reopen"], cwd=str(proj), check=True)
+        self.assertIn("moved F1 ([WIP])", r_reopen_wip.stdout)
+        todo_after_f1 = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# 🔵 [WIP] F1: Done task\n", todo_after_f1)
+        self.assertNotIn("abc1234", todo_after_f1)
+        self.assertNotIn("F1:", (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8"))
+
+        # next --reopen with -m replaces closing note
+        self._run([str(SCRIPT), "--promote", "F2", "--reopen", "-m", "retrying"], cwd=str(proj), check=True)
+        todo_after_f2 = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# 🎯 [NEXT] F2: Canceled task — *retrying*", todo_after_f2)
+        self.assertNotIn("obsolete", todo_after_f2)
+
+        # reopen defaults to NEW and clears closing note; --status and -m customize it
+        (ws / ".todo_projects").write_text("proj\n", encoding="utf-8")
+        self._run([str(SCRIPT), "--reopen", "proj:F3"], cwd=str(ws), check=True)
+        todo_after_f3 = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# ⚪ [NEW] F3: Second done\n", todo_after_f3)
+        self.assertNotIn("def5678", todo_after_f3)
+
+        self._run([str(SCRIPT), "--reopen", "F4", "--status", "HOLD", "-m", "paused"], cwd=str(proj), check=True)
+        todo_after_f4 = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# ⏸️ [HOLD] F4: Second canceled — *paused*", todo_after_f4)
+        self.assertNotIn("wontfix", todo_after_f4)
+
+        # Reopening an already-active task or passing an archive status to reopen fails explicitly
+        r_active = self._run([str(SCRIPT), "--reopen", "F3"], cwd=str(proj))
+        self.assertNotEqual(r_active.returncode, 0, msg=r_active.stderr)
+        self.assertIn("already active", r_active.stderr)
+        r_bad_st = self._run([str(SCRIPT), "--reopen", "F3", "--status", "DONE"], cwd=str(proj))
+        self.assertNotEqual(r_bad_st.returncode, 0, msg=r_bad_st.stderr)
+        self.assertIn("active status", r_bad_st.stderr)
+
+        self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+
+    def test_auto_file_creation_archive_optional_mutations_and_git_hook_skipping(self):
+        # 1. Auto-creation of parent directories and both active & archive files on first --add and --init
+        auto_dir = self.tmp / "auto_parent" / "default_repo"
+        self._run([str(SCRIPT), "-C", str(auto_dir), "--add", "F", "First task in new dir", "--next"], check=True)
+        self.assertTrue((auto_dir / "TODO.md").is_file())
+        self.assertTrue((auto_dir / "TODO_ARCHIVE.md").is_file())
+
+        missing_c_init = self.tmp / "missing_c_init_dir"
+        self._run(
+            [str(SCRIPT), "-C", str(missing_c_init), "-f", "plan.md", "--init", "Initial custom plan"],
+            check=True,
+        )
+        self.assertTrue((missing_c_init / "plan.md").is_file())
+        self.assertTrue((missing_c_init / "plan_ARCHIVE.md").is_file())
+
+        missing_c_add = self.tmp / "missing_c_add_dir"
+        self._run(
+            [str(SCRIPT), "-C", str(missing_c_add), "-f", "nested/shortlist.md", "--add", "F", "Task in missing -C dir", "--next"],
+            check=True,
+        )
+        self.assertTrue((missing_c_add / "nested" / "shortlist.md").is_file())
+        self.assertTrue((missing_c_add / "nested" / "shortlist_ARCHIVE.md").is_file())
+
+        custom_file = self.tmp / "custom_nested" / "sub" / "shortlist.md"
+        custom_arch = self.tmp / "custom_nested" / "sub" / "shortlist_ARCHIVE.md"
+        self._run([str(SCRIPT), "-f", str(custom_file), "--add", "F", "Shortlist task 1", "--next"], check=True)
+        self.assertTrue(custom_file.is_file())
+        self.assertTrue(custom_arch.is_file())
+        self._run([str(SCRIPT), "-f", str(custom_file), "--add", "D", "Shortlist design 1"], check=True)
+
+        # 2. Delete archive file: in-file mutations (--edit, --append, --rename, --status, --promote, first-step --done -> REVIEW)
+        # succeed without creating the archive file
+        custom_arch.unlink()
+        self.assertFalse(custom_arch.exists())
+
+        self._run([str(SCRIPT), "-f", str(custom_file), "--edit", "F1", "-t", "Shortlist task 1 edited"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--append", "F1", "-b", "- Subpoint A"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--rename", "F1", "F5"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--status", "F5", "WIP"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--promote", "F5"], check=True)
+        self._run([str(SCRIPT), "-f", str(custom_file), "--done", "F5", "-m", "ready for review"], check=True)
+        self.assertFalse(custom_arch.exists())
+        self.assertIn("# 🔎 [REVIEW] F5: Shortlist task 1 edited", custom_file.read_text(encoding="utf-8"))
+
+        # 3. Archiving transitions (second-step --done on REVIEW, --done on D*, --done --archive, --cancel)
+        # automatically create the paired archive file beside the active file
+        self._run([str(SCRIPT), "-f", str(custom_file), "--done", "F5"], check=True)
+        self.assertTrue(custom_arch.is_file())
+        self.assertIn("# ✅ [DONE] F5: Shortlist task 1 edited", custom_arch.read_text(encoding="utf-8"))
+
+        custom_arch.unlink()
+        self._run([str(SCRIPT), "-f", str(custom_file), "--done", "D1", "-m", "design done"], check=True)
+        self.assertTrue(custom_arch.is_file())
+        self.assertIn("# ✅ [DONE] D1: Shortlist design 1", custom_arch.read_text(encoding="utf-8"))
+
+        self._run([str(SCRIPT), "-f", str(custom_file), "--add", "F", "To cancel"], check=True)
+        custom_arch.unlink()
+        self._run([str(SCRIPT), "-f", str(custom_file), "--cancel", "F1", "-m", "dropped"], check=True)
+        self.assertTrue(custom_arch.is_file())
+        self.assertIn("# ❌ [CANCELED] F1: To cancel", custom_arch.read_text(encoding="utf-8"))
+
+        # Reopen from custom archive back to custom active file
+        self._run([str(SCRIPT), "-f", str(custom_file), "--reopen", "F1", "--status", "NEXT"], check=True)
+        self.assertIn("# 🎯 [NEXT] F1: To cancel", custom_file.read_text(encoding="utf-8"))
+
+        # 4. Git hooks skipped for untracked non-standard -f <path> inside a Git work tree,
+        # and enabled when explicitly tracked by Git
+        git_repo = self.tmp / "git_custom_file_repo"
+        git_repo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(git_repo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(git_repo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(git_repo), check=True)
+        self._run([str(SCRIPT), "--init", "-c"], cwd=str(git_repo), check=True)
+
+        untracked_shortlist = git_repo / "shortlist.md"
+        r_untracked = self._run(
+            [str(SCRIPT), "-f", str(untracked_shortlist), "--add", "F", "Ad-hoc task", "-c"],
+            cwd=str(git_repo),
+            check=True,
+        )
+        self.assertNotIn("committed", r_untracked.stdout)
+
+        # Once explicitly tracked with git add, -c commits the custom task file pair
+        self._run_subprocess(["git", "add", "shortlist.md"], cwd=str(git_repo), check=True)
+        r_tracked = self._run(
+            [str(SCRIPT), "-f", str(untracked_shortlist), "--add", "F", "Tracked shortlist task", "-c"],
+            cwd=str(git_repo),
+            check=True,
+        )
+        self.assertIn("committed shortlist.md", r_tracked.stdout)
+
+        # Mutating <project>:<ID> with -c while -f shortlist.md is active in the same git repo commits TODO.md
+        (git_repo / ".todo_projects").write_text(".\n", encoding="utf-8")
+        self._run([str(SCRIPT), "--add", "F", "Repo canonical task", "-c"], cwd=str(git_repo), check=True)
+        r_proj_commit = self._run(
+            [
+                str(SCRIPT),
+                "-f",
+                str(untracked_shortlist),
+                "--edit",
+                f"{git_repo.name}:F1",
+                "-t",
+                "Repo canonical task edited",
+                "-c",
+            ],
+            cwd=str(git_repo),
+            check=True,
+        )
+        self.assertIn("committed TODO.md", r_proj_commit.stdout)
+
+    def test_in_place_writes_preserve_inodes_inside_readonly_parent_directory(self):
+        tickets_dir = self.tmp / "readonly_tickets"
+        tickets_dir.mkdir()
+        todo_p = tickets_dir / "TODO.md"
+        arch_p = tickets_dir / "TODO_ARCHIVE.md"
+        self._run([str(SCRIPT), "-C", str(tickets_dir), "--init"], check=True)
+        todo_ino = todo_p.stat().st_ino
+        arch_ino = arch_p.stat().st_ino
+
+        # Lock parent directory to 0o555 (simulating file-level bind mounts inside read-only ~/tickets/)
+        tickets_dir.chmod(0o555)
+        try:
+            # --add
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--add", "F", "Ticket one", "-b", "Initial body"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--add", "F", "Ticket two"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+
+            # --status & --promote
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--status", "F1", "WIP", "-m", "working"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--promote", "F2", "-m", "up next"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+
+            # --edit & --append
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--edit", "F1", "-t", "Ticket one edited", "--depends", "F2"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--append", "F1", "-b", "- Appended line"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+
+            # --rename
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--rename", "F2", "F9"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertIn("- Depends on: F9", todo_p.read_text(encoding="utf-8"))
+
+            # --done (active -> REVIEW -> DONE archive)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--done", "F9", "-m", "review ready"], check=True)
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--done", "F9", "-m", "merged"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+            self.assertIn("# ✅ [DONE] F9:", arch_p.read_text(encoding="utf-8"))
+
+            # --reopen
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--reopen", "F9", "--status", "NEXT"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+
+            # --cancel
+            self._run([str(SCRIPT), "-C", str(tickets_dir), "--cancel", "F9", "-m", "obsolete"], check=True)
+            self.assertEqual(todo_p.stat().st_ino, todo_ino)
+            self.assertEqual(arch_p.stat().st_ino, arch_ino)
+            self.assertIn("# ❌ [CANCELED] F9:", arch_p.read_text(encoding="utf-8"))
+        finally:
+            tickets_dir.chmod(0o755)
+
+    def test_multi_id_status_transitions_review_lifecycle_and_single_sync(self):
+        proj = self.tmp / "multi_tr"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+        for title in ("First", "Second", "Third", "Fourth"):
+            self._run([str(SCRIPT), "--add", title], cwd=str(proj), check=True)
+
+        with mock.patch.object(self.todo_md_mod, "_sync_upstream") as m_sync:
+            self._run([str(SCRIPT), "--promote", "F1", "F2"], cwd=str(proj), check=True)
+            self.assertEqual(m_sync.call_count, 1)
+
+            self._run([str(SCRIPT), "--status", "F1,F2", "WIP", "-m", "active"], cwd=str(proj), check=True)
+            self.assertEqual(m_sync.call_count, 2)
+
+            # First --done on non-D/L tasks transitions them to REVIEW in TODO.md without a completion date
+            self._run([str(SCRIPT), "--done", "F1", "F2", "-m", "done batch"], cwd=str(proj), check=True)
+            self.assertEqual(m_sync.call_count, 3)
+
+            todo_mid = (proj / "TODO.md").read_text(encoding="utf-8")
+            self.assertIn("# 🔎 [REVIEW] F1: First — *done batch*", todo_mid)
+            self.assertIn("# 🔎 [REVIEW] F2: Second — *done batch*", todo_mid)
+
+            # Second --done (or --done REVIEW) moves REVIEW tasks to TODO_ARCHIVE.md as DONE with YYYY-MM-DD date
+            self._run([str(SCRIPT), "--done", "REVIEW"], cwd=str(proj), check=True)
+            self.assertEqual(m_sync.call_count, 4)
+
+            self._run([str(SCRIPT), "--cancel", "F3,F4", "-m", "drop batch"], cwd=str(proj), check=True)
+            self.assertEqual(m_sync.call_count, 5)
+
+            self._run(
+                [str(SCRIPT), "--reopen", "F1", "F3", "--status", "NEXT", "-m", "back"],
+                cwd=str(proj),
+                check=True,
+            )
+            self.assertEqual(m_sync.call_count, 6)
+
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        arch_txt = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertIn("# 🎯 [NEXT] F1: First — *back*", todo_txt)
+        self.assertIn("# 🎯 [NEXT] F3: Third — *back*", todo_txt)
+        self.assertRegex(arch_txt, r"# ✅ \[DONE\] F2: Second — \*\d{4}-\d{2}-\d{2}, done batch\*")
+        self.assertRegex(arch_txt, r"# ❌ \[CANCELED\] F4: Fourth — \*\d{4}-\d{2}-\d{2}, drop batch\*")
+
+        # Repeated task IDs and `--done <ID> REVIEW` when <ID> is already in REVIEW deduplicate targets cleanly
+        r_dup_prom = self._run([str(SCRIPT), "--promote", "F1,F1", "f1"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_prom.stdout.count("F1"), 1, msg=r_dup_prom.stdout)
+        r_dup_st = self._run([str(SCRIPT), "--status", "F1,f1", "WIP", "-m", "dedup wip"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_st.stdout.count("F1"), 1, msg=r_dup_st.stdout)
+        # Repeated ID on --done transitions WIP -> REVIEW once (without double-stepping to DONE)
+        r_dup_done1 = self._run([str(SCRIPT), "--done", "F1,F1", "-m", "ready for review"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_done1.stdout.count("F1"), 1, msg=r_dup_done1.stdout)
+        self.assertIn("# 🔎 [REVIEW] F1: First", (proj / "TODO.md").read_text(encoding="utf-8"))
+        # `--done F1 REVIEW` when F1 is already in REVIEW archives F1 once without failing on a second pass
+        r_done_rev = self._run([str(SCRIPT), "--done", "F1", "REVIEW", "-m", "reviewed"], cwd=str(proj), check=True)
+        self.assertEqual(r_done_rev.stdout.count("F1"), 1, msg=r_done_rev.stdout)
+        r_dup_cancel = self._run([str(SCRIPT), "--cancel", "F3,F3", "-m", "dup cancel"], cwd=str(proj), check=True)
+        self.assertEqual(r_dup_cancel.stdout.count("F3"), 1, msg=r_dup_cancel.stdout)
+        r_dup_reopen = self._run(
+            [str(SCRIPT), "--reopen", "F1,f1", "F3,F3", "--status", "NEXT", "-m", "reopened once"],
+            cwd=str(proj),
+            check=True,
+        )
+        self.assertEqual(r_dup_reopen.stdout.count("F1"), 1, msg=r_dup_reopen.stdout)
+        self.assertEqual(r_dup_reopen.stdout.count("F3"), 1, msg=r_dup_reopen.stdout)
+
+        # BrokenPipeError in main([...]) exits 0 cleanly without redirecting host OS stdout fd 1
+        fd1_before = (os.fstat(1).st_dev, os.fstat(1).st_ino)
+        with (
+            mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
+            mock.patch.object(self.todo_md_mod.os, "dup2", wraps=os.dup2) as m_dup2,
+        ):
+            self.assertEqual(self.todo_md_mod.main([]), 0)
+        m_dup2.assert_not_called()
+        self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
+        with (self.tmp / "stdout_probe.txt").open("w+", encoding="utf-8") as tmp_stdout:
+            tmp_fd = tmp_stdout.fileno()
+            tmp_before = (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino)
+            with (
+                contextlib.redirect_stdout(tmp_stdout),
+                mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
+            ):
+                self.assertEqual(self.todo_md_mod.main(["--list"]), 0)
+                self.assertEqual((os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino), tmp_before)
+                os.write(tmp_fd, b"intact")
+                tmp_stdout.seek(0)
+                self.assertEqual(tmp_stdout.read(), "intact")
+                self.assertEqual(self.todo_md_mod.main(None), 0)
+                devnull_stat = os.stat(os.devnull)
+                self.assertEqual(
+                    (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino),
+                    (devnull_stat.st_dev, devnull_stat.st_ino),
+                )
+        self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
+
+
+if __name__ == "__main__":
+    unittest.main()

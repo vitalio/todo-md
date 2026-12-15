@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 _ACTIVE_FILE_PAIR: tuple[Path, Path] | None = None
 _ACTIVE_FILE_CONTEXT_DIR: Path | None = None
 

@@ -311,7 +311,7 @@ class TestBundle(TodoMdTestCase):
         )
         for extra, args, expected in cases:
             with self.subTest(extra=extra, args=args):
-                r = self._run_subprocess(
+                r = self._run(
                     [str(SCRIPT), *args], env={**base_env, **extra}, check=True
                 )
                 self.assertEqual("Bundle-Protocol: 1" in r.stdout, expected, msg=r.stdout)
@@ -355,14 +355,14 @@ class TestBundle(TodoMdTestCase):
                 )
 
     def test_help_documents_bundle_flags(self):
-        r = self._run_subprocess([str(SCRIPT), "--help"], check=True)
+        r = self._run([str(SCRIPT), "--help"], check=True)
         for frag in ("-B, --bundle", "--plain", "role=ROLE", "TODO_MD_BUNDLE", "TODO_MD_PLAIN"):
             with self.subTest(frag=frag):
                 self.assertIn(frag, r.stdout)
         self.assertNotIn("--no-files", r.stdout)
 
     def test_help_drops_no_wip_and_role_flags(self):
-        r = self._run_subprocess([str(SCRIPT), "--help"], check=True)
+        r = self._run([str(SCRIPT), "--help"], check=True)
         self.assertNotIn("--no-wip", r.stdout)
         self.assertNotIn("--role", r.stdout)
         self.assertNotIn("--by-role", r.stdout)

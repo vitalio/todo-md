@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Tests for todo CLI flags, lazy imports, project selector, and install.sh."""
+"""CLI dispatch, structured help, self-update, installer, and module invariant tests."""
 
+import ast
 import contextlib
+import importlib.util
+import inspect
 import io
 import os
 import re
@@ -13,7 +16,7 @@ from tests.helpers import INSTALL_SH, ROOT, SCRIPT, TodoMdTestCase
 
 class TestCli(TodoMdTestCase):
     def test_help_version_and_agents(self):
-        rh = self._run_subprocess([str(SCRIPT), "-h"], check=True)
+        rh = self._run([str(SCRIPT), "-h"], check=True)
         self.assertIn("Usage:", rh.stdout)
         flat = self._flat_text(rh.stdout)
         self.assertNotIn("resume", rh.stdout)
@@ -240,7 +243,7 @@ class TestCli(TodoMdTestCase):
         self.assertIn("`-t`/`--title TITLE`", readme)
 
     def test_help_structured_sections_and_alignment(self):
-        rh = self._run_subprocess([str(SCRIPT), "--help"], check=True)
+        rh = self._run([str(SCRIPT), "--help"], check=True)
         self.assertEqual(rh.stderr, "")
         lines = rh.stdout.splitlines()
         for section in (
@@ -258,53 +261,6 @@ class TestCli(TodoMdTestCase):
         self._assert_help_aligned(rh.stdout)
         with mock.patch.object(self.todo_md_mod, "prog_name", return_value="todo_custom"):
             self._assert_help_aligned(self.todo_md_mod.usage_text())
-
-    def test_case_insensitive_status_keyword_filters_and_removed_flags_rejected(self):
-        proj = self.tmp / "status_kw_check"
-        proj.mkdir()
-        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
-        self._run([str(SCRIPT), "--add", "Next item", "--next"], cwd=str(proj), check=True)
-        self._run([str(SCRIPT), "--add", "Done item"], cwd=str(proj), check=True)
-        self._run([str(SCRIPT), "--done", "--archive", "F2", "-m", "done"], cwd=str(proj), check=True)
-        self._run([str(SCRIPT), "--add", "Canceled item"], cwd=str(proj), check=True)
-        self._run([str(SCRIPT), "--cancel", "F3", "-m", "drop"], cwd=str(proj), check=True)
-
-        for kw, expected_title in (
-            ("next", "Next item"),
-            ("Next", "Next item"),
-            ("NEXT", "Next item"),
-            ("done", "Done item"),
-            ("Done", "Done item"),
-            ("DONE", "Done item"),
-            ("canceled", "Canceled item"),
-            ("Canceled", "Canceled item"),
-            ("CANCELED", "Canceled item"),
-        ):
-            with self.subTest(kw=kw):
-                r_kw = self._run([str(SCRIPT), kw], cwd=str(proj), check=True)
-                self.assertIn(expected_title, r_kw.stdout)
-
-        for bad_args in (
-            ["-w"],
-            ["--workspace"],
-            ["--no-commit", "--add", "Task"],
-            ["--add", "Task", "--no-commit"],
-            ["--add", "Task", "--id-only"],
-            ["--add", "Task", "--top"],
-            ["--add", "Task", "-n"],
-            ["--edit", "F1", "-n"],
-            ["--edit", "F1", "--top"],
-            ["--filter", "F1"],
-            ["--filter=F1"],
-            ["--focused=F1"],
-            ["--focus=F1"],
-            ["--with-hold"],
-            ["-a"],
-            ["--done", "F1", "-a"],
-        ):
-            with self.subTest(bad_args=bad_args):
-                proc = self._run([str(SCRIPT), *bad_args], cwd=str(proj))
-                self.assertNotEqual(proc.returncode, 0, msg=f"args={bad_args!r}\nstdout={proc.stdout}")
 
     def test_lazy_urllib_import_and_offline_update(self):
         probe = (
@@ -335,7 +291,7 @@ class TestCli(TodoMdTestCase):
         remote_file.write_text(remote_payload, encoding="utf-8")
         env = {**os.environ, "TODO_MD_UPDATE_URL": remote_file.as_uri()}
 
-        r_chk = self._run_subprocess([str(SCRIPT), "--update", "--check"], env=env)
+        r_chk = self._run([str(SCRIPT), "--update", "--check"], env=env)
         self.assertEqual(r_chk.returncode, 0, msg=r_chk.stderr)
         self.assertIn("update available:", r_chk.stdout)
         self.assertIn("99.0.0", r_chk.stdout)
@@ -379,167 +335,6 @@ class TestCli(TodoMdTestCase):
         self.assertEqual(dest_bin.read_text(encoding="utf-8"), remote_payload)
         self.assertEqual([p.name for p in self.tmp.glob(".todo_local.*")], [])
 
-    def test_global_project_selector_and_precedence(self):
-        ws = self.tmp / "ws"
-        proj_a = ws / "proj_a"
-        proj_b = ws / "parent_proj" / "sub_proj"
-        proj_c = ws / "proj_c"
-        dup_1 = ws / "g1" / "shared"
-        dup_2 = ws / "g2" / "shared"
-        outside = self.tmp / "outside"
-        for d in (proj_a, proj_b, proj_c, dup_1, dup_2, outside):
-            d.mkdir(parents=True)
-        for d in (proj_a, proj_b, proj_c, dup_1, dup_2):
-            self._run([str(SCRIPT), "-C", str(d), "--init"], cwd=str(outside), check=True)
-
-        (proj_a / "mod.py").write_text("x = 1\n", encoding="utf-8")
-        env_ws = {**os.environ, "TODO_MD_WORKSPACE": str(ws)}
-
-        # Without .todo_projects, -p <project> and <project>:<ID> fail explicitly requiring .todo_projects
-        for standalone_cmd in (
-            ["-p", "proj_c", "--ids"],
-            ["--show", "proj_a:B1"],
-        ):
-            with self.subTest(standalone_cmd=standalone_cmd):
-                r_no_cfg = self._run([str(SCRIPT), *standalone_cmd], cwd=str(proj_c))
-                self.assertNotEqual(r_no_cfg.returncode, 0, msg=r_no_cfg.stdout)
-                self.assertIn(".todo_projects", r_no_cfg.stderr)
-
-        (outside / ".todo_projects").write_text(
-            "proj_a\nparent_proj/sub_proj\nproj_c\ng1/shared\ng2/shared\n",
-            encoding="utf-8",
-        )
-
-        # -C <dir> (relative to PWD like git -C) and -p/--project <name> across mutating and read-only subcommands
-        self._run(
-            [str(SCRIPT), "-C", str(proj_a), "--add", "-p", "B", "Bug from -C", "-b", "Body for B1."],
-            cwd=str(outside),
-            check=True,
-        )
-        # Relative -C <dir> from ws directory and global -p <project> combined with --add -p <P>
-        self._run(
-            [str(SCRIPT), "-p", "proj_c", "--add", "-p", "D", "Design via -p proj_c"],
-            cwd=str(outside),
-            env=env_ws,
-            check=True,
-        )
-        r_rel_c = self._run([str(SCRIPT), "-C", "proj_c", "--ids"], cwd=str(ws), check=True)
-        self.assertIn("D:1", r_rel_c.stdout)
-        (proj_b / ".todo_projects").write_text("proj_a\nparent_proj/sub_proj\n", encoding="utf-8")
-        self._run(
-            [str(SCRIPT), "--project", "parent_proj/sub_proj", "--add", "Sub task", "--depends", "proj_a:B1"],
-            cwd=str(outside),
-            env=env_ws,
-            check=True,
-        )
-        # Unique leaf project name resolves across workspace with -p / --project
-        self._run(
-            [str(SCRIPT), "--project=sub_proj", "--edit", "F1", "-t", "Sub task updated"],
-            cwd=str(outside),
-            env=env_ws,
-            check=True,
-        )
-        self._run([str(SCRIPT), "-p", "sub_proj", "--append", "F1", "-b", "More notes."], cwd=str(outside), env=env_ws, check=True)
-        self._run([str(SCRIPT), "-p", "sub_proj", "--status", "F1", "HOLD"], cwd=str(outside), env=env_ws, check=True)
-        self._run([str(SCRIPT), "-p", "sub_proj", "--promote", "F1"], cwd=str(outside), env=env_ws, check=True)
-
-        # Read-only commands with -p / --project from outside and -C <dir> relative to cwd
-        r_ids = self._run([str(SCRIPT), "-p", "proj_a", "--ids"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("B:1", r_ids.stdout)
-        r_list = self._run([str(SCRIPT), "-p", "proj_a", "--list"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("B1", r_list.stdout)
-        r_show = self._run([str(SCRIPT), "-p", "proj_a", "--show", "B1"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("Bug from -C", r_show.stdout)
-        r_last_id = self._run([str(SCRIPT), "-p", "proj_a", "--last-id", "NEW"], cwd=str(outside), env=env_ws, check=True)
-        self.assertEqual(r_last_id.stdout.strip(), "B1")
-        r_last = self._run([str(SCRIPT), "-p", "proj_a", "--last", "NEW"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("Bug from -C", r_last.stdout)
-        self._run([str(SCRIPT), "-p", "proj_a", "--check"], cwd=str(outside), env=env_ws, check=True)
-        r_nid_sub = self._run([str(SCRIPT), "-p", "sub_proj", "--next-id", "F1"], cwd=str(outside), env=env_ws, check=True)
-        self.assertEqual(r_nid_sub.stdout.strip(), "proj_a:B1")
-        r_nid_blocked = self._run([str(SCRIPT), "-p", "sub_proj", "--next-id"], cwd=str(outside), env=env_ws)
-        self.assertEqual(r_nid_blocked.returncode, 1, msg=r_nid_blocked.stderr)
-
-        # First --done transitions B1 to REVIEW (keeping sub_proj:F1 blocked while selecting proj_a:B1 via --next-id); second --done archives to DONE and unblocks sub_proj:F1
-        self._run([str(SCRIPT), "-p", "proj_a", "--done", "B1", "-m", "fixed"], cwd=str(outside), env=env_ws, check=True)
-        self.assertEqual(
-            self._run([str(SCRIPT), "-p", "proj_a", "--next-id"], cwd=str(outside), env=env_ws, check=True).stdout.strip(),
-            "B1",
-        )
-        self.assertEqual(
-            self._run([str(SCRIPT), "-p", "proj_a", "REVIEW", "--next-id"], cwd=str(outside), env=env_ws, check=True).stdout.strip(),
-            "B1",
-        )
-        self.assertEqual(
-            self._run([str(SCRIPT), "-p", "sub_proj", "--next-id"], cwd=str(outside), env=env_ws, check=True).stdout.strip(),
-            "proj_a:B1",
-        )
-        r_nid_still_blocked = self._run([str(SCRIPT), "-p", "sub_proj", "NEXT", "--next-id"], cwd=str(outside), env=env_ws)
-        self.assertEqual(r_nid_still_blocked.returncode, 1, msg=r_nid_still_blocked.stderr)
-        self._run([str(SCRIPT), "-p", "proj_a", "--done", "B1"], cwd=str(outside), env=env_ws, check=True)
-        r_nid_top = self._run([str(SCRIPT), "-p", "sub_proj", "--next-id"], cwd=str(outside), env=env_ws, check=True)
-        self.assertEqual(r_nid_top.stdout.strip(), "F1")
-        r_arch = self._run([str(SCRIPT), "-p", "proj_a", "--archive"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("B1", r_arch.stdout)
-        self.assertIn("Bug from -C", r_arch.stdout)
-        self._run([str(SCRIPT), "-p", "sub_proj", "--cancel", "F1", "-m", "dropped"], cwd=str(outside), env=env_ws, check=True)
-        r_sub_arch = self._run([str(SCRIPT), "-p", "sub_proj", "--archive"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("F1", r_sub_arch.stdout)
-        self.assertIn("Sub task updated", r_sub_arch.stdout)
-
-        # Overview, focused view, and reopen with -p from outside
-        r_sum = self._run([str(SCRIPT), "-p", "proj_a", "--overview"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("Archived in TODO_ARCHIVE.md: 1 task(s)", r_sum.stdout)
-        self._run([str(SCRIPT), "-p", "proj_a", "--reopen", "B1"], cwd=str(outside), env=env_ws, check=True)
-        self._run([str(SCRIPT), "-p", "sub_proj", "--reopen", "F1"], cwd=str(outside), env=env_ws, check=True)
-        r_q = self._run([str(SCRIPT), "-p", "sub_proj", "F1", "-F", "--all"], cwd=str(outside), env=env_ws, check=True)
-        self.assertIn("proj_a:B1", r_q.stdout)
-
-        # Configured .todo_projects discovery without TODO_MD_WORKSPACE env var (-p project and -C ../proj_a)
-        (proj_c / ".todo_projects").write_text("proj_a\nproj_c\n", encoding="utf-8")
-        r_sib = self._run([str(SCRIPT), "-p", "proj_a", "--ids"], cwd=str(proj_c), check=True)
-        self.assertIn("B:1", r_sib.stdout)
-        r_sib_c = self._run([str(SCRIPT), "-C", "../proj_a", "--ids"], cwd=str(proj_c), check=True)
-        self.assertIn("B:1", r_sib_c.stdout)
-
-        # Precedence: -C/-p/--project > TODO_MD_CWD > <project>:<ID> > cwd
-        env_cwd_b = {**os.environ, "TODO_MD_WORKSPACE": str(ws), "TODO_MD_CWD": str(proj_b)}
-        r_prec_env = self._run([str(SCRIPT), "--ids"], cwd=str(proj_a), env=env_cwd_b, check=True)
-        self.assertIn("F:1", r_prec_env.stdout)
-        self.assertNotIn("B:1", r_prec_env.stdout)
-
-        r_prec_cli = self._run([str(SCRIPT), "-p", "proj_a", "--ids"], cwd=str(outside), env=env_cwd_b, check=True)
-        self.assertIn("B:1", r_prec_cli.stdout)
-        self.assertNotIn("F:1", r_prec_cli.stdout)
-
-        r_prec_c = self._run([str(SCRIPT), "-C", str(proj_a), "--ids"], cwd=str(outside), env=env_cwd_b, check=True)
-        self.assertIn("B:1", r_prec_c.stdout)
-        self.assertNotIn("F:1", r_prec_c.stdout)
-
-        r_prec_ref = self._run([str(SCRIPT), "--show", "proj_a:B1"], cwd=str(proj_c), check=True)
-        self.assertIn("Bug from -C", r_prec_ref.stdout)
-
-        # Explicit error on missing/empty/ambiguous targets and non-directory -C argument
-        for bad_args in (
-            ["-C"],
-            ["-p"],
-            ["--project"],
-            ["--project="],
-            ["-C", ""],
-            ["-p", ""],
-            ["-C", "/nonexistent_todo_dir"],
-            ["-C", "sub_proj", "--list"],
-            ["-C", "does_not_exist", "--list"],
-            ["-p", "does_not_exist", "--list"],
-            ["-p", str(proj_a), "--list"],
-            ["--project", "shared", "--list"],
-            ["-p", "shared", "--list"],
-            ["--list", "proj_a:"],
-        ):
-            with self.subTest(bad_args=bad_args):
-                proc = self._run([str(SCRIPT), *bad_args], cwd=str(outside), env=env_ws)
-                self.assertNotEqual(proc.returncode, 0, msg=proc.stdout)
-
     def test_install_sh(self):
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
@@ -569,300 +364,6 @@ class TestCli(TodoMdTestCase):
         r_cli_un = self._run([str(SCRIPT), "--uninstall"], env={**env, "TODO_MD_INSTALL_DIR": str(bin_dir)}, check=True)
         self.assertIn("uninstalled", r_cli_un.stdout)
         self.assertFalse((bin_dir / "todo").exists())
-
-    def test_default_quest_log_overview_multi_show_focused_dimming_and_status_filters(self):
-        proj = self.tmp / "ql"
-        proj.mkdir()
-        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
-        for title, extra in (
-            ("Alpha", []),
-            ("Beta", ["--depends", "F1"]),
-            ("Gamma", ["--status", "HOLD"]),
-            ("Delta", []),
-        ):
-            self._run([str(SCRIPT), "--add", title, *extra], cwd=str(proj), check=True)
-
-        # Default view is the Quest-Log; --overview / --full render the Markdown overview
-        out = self._run([str(SCRIPT)], cwd=str(proj), check=True).stdout
-        self.assertIn("Chain 1 -> F2: Beta", out)
-        self.assertIn("Standalone tasks:", out)
-        out_ov = self._run([str(SCRIPT), "--overview"], cwd=str(proj), check=True).stdout
-        self.assertNotIn("Chain 1 ->", out_ov)
-        self.assertIn("F1", out_ov)
-        out_full = self._run([str(SCRIPT), "--full"], cwd=str(proj), check=True).stdout
-        self.assertNotIn("Chain 1 ->", out_full)
-        self.assertIn("F1: Alpha", out_full)
-
-        # Multi-ID show: space- and comma-separated, blank-line separated, same output
-        out_multi = self._run([str(SCRIPT), "F1", "F2"], cwd=str(proj), check=True).stdout
-        out_multi_show = self._run([str(SCRIPT), "--show", "F1,F2"], cwd=str(proj), check=True).stdout
-        self.assertEqual(out_multi, out_multi_show)
-        self.assertLess(out_multi.index("Task: F1"), out_multi.index("Task: F2"))
-        self.assertIn("\n\nTask: F2", out_multi)
-        r_miss = self._run([str(SCRIPT), "--show", "F1", "F99"], cwd=str(proj))
-        self.assertNotEqual(r_miss.returncode, 0)
-        self.assertIn("Task: F1", r_miss.stdout)
-
-        # Contextual focus (-F / --focused): renders full Quest-Log with matched tasks normal and non-matching dimmed,
-        # plus Next actionable for a single ID
-        env_color = {**os.environ, "FORCE_COLOR": "1"}
-        env_color.pop("NO_COLOR", None)
-        out_focus = self._run([str(SCRIPT), "--focused", "F4"], cwd=str(proj), env=env_color, check=True).stdout
-        out_focus_short = self._run([str(SCRIPT), "F4", "-F"], cwd=str(proj), env=env_color, check=True).stdout
-        self.assertEqual(out_focus, out_focus_short)
-        self.assertIn("Chain 1 -> F2: Beta", out_focus)
-        self.assertIn("Delta", out_focus)
-        self.assertIn("Next actionable: F4", out_focus)
-        delta_line = [ln for ln in out_focus.splitlines() if "Delta" in ln][0]
-        beta_line = [ln for ln in out_focus.splitlines() if "Beta" in ln and "Chain 1" not in ln][0]
-        self.assertFalse(delta_line.startswith("\033[2"), msg=delta_line)
-        self.assertTrue(beta_line.startswith("\033[2m"), msg=beta_line)
-
-        out_f2_focus = self._run([str(SCRIPT), "F2", "-F"], cwd=str(proj), check=True).stdout
-        self.assertIn("Chain 1 -> F2: Beta", out_f2_focus)
-        self.assertIn("Next actionable: F1", out_f2_focus)
-
-        # Status filters (positional keyword and --status) and top-level -n N
-        out_hold = self._run([str(SCRIPT), "HOLD"], cwd=str(proj), check=True).stdout
-        self.assertIn("Gamma", out_hold)
-        self.assertNotIn("Alpha", out_hold)
-        out_wip = self._run([str(SCRIPT), "--status", "WIP"], cwd=str(proj), check=True).stdout
-        self.assertIn("Chain: (none)", out_wip)
-        r_done = self._run([str(SCRIPT), "DONE"], cwd=str(proj))
-        self.assertEqual(r_done.returncode, 0, msg=r_done.stderr)
-        out_lim = self._run([str(SCRIPT), "-n", "1"], cwd=str(proj), check=True).stdout
-        self.assertNotIn("Delta", out_lim)
-        for bad in (["--status", "bogus"], ["--focused"], ["-F"], ["--numbered=middle"]):
-            with self.subTest(bad=bad):
-                self.assertNotEqual(self._run([str(SCRIPT), *bad], cwd=str(proj)).returncode, 0)
-
-    def test_search_bold_yellow_substring_highlighting_and_single_card_search(self):
-        proj = self.tmp / "srch"
-        proj.mkdir()
-        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
-        self._run(
-            [str(SCRIPT), "--add", "Parser rewrite", "--next", "-b", "Mentions tokenizer details."],
-            cwd=str(proj),
-            check=True,
-        )
-        self._run([str(SCRIPT), "--add", "Docs polish", "--next", "--depends", "F1"], cwd=str(proj), check=True)
-        self._run([str(SCRIPT), "--add", "Unrelated cleanup", "--next"], cwd=str(proj), check=True)
-
-        # Body match without -F shows only matching tasks
-        out = self._run([str(SCRIPT), "--search", "tokenizer"], cwd=str(proj), check=True).stdout
-        self.assertIn("Parser rewrite", out)
-        self.assertEqual(self._row_refs(out), ["F1"])
-        self.assertNotIn("Unrelated cleanup", out)
-        out_short = self._run([str(SCRIPT), "-s", "tokenizer"], cwd=str(proj), check=True).stdout
-        self.assertEqual(out, out_short)
-
-        # Bold-yellow ([1;93m) match highlighting on matched substrings only, preserving row/card styling
-        env_color = {**os.environ, "FORCE_COLOR": "1"}
-        env_color.pop("NO_COLOR", None)
-        out_sub_hl = self._run([str(SCRIPT), "-s", "rewrite"], cwd=str(proj), env=env_color, check=True).stdout
-        f1_line = [ln for ln in out_sub_hl.splitlines() if "Parser" in ln][0]
-        self.assertIn("Parser \033[1;93mrewrite\033[0m", f1_line)
-        self.assertFalse(f1_line.startswith("\033[1;93m"), msg=f1_line)
-
-        # Single task card search: `todo F1 -s tokenizer`
-        out_card_s = self._run([str(SCRIPT), "F1", "-s", "tokenizer"], cwd=str(proj), env=env_color, check=True).stdout
-        self.assertIn("Task: F1", out_card_s)
-        self.assertIn("Mentions \033[1;93mtokenizer\033[0m details.", out_card_s)
-        self.assertNotEqual(self._run([str(SCRIPT), "F1", "-s", "nonexistent"], cwd=str(proj)).returncode, 0)
-
-        # Combining -s with -F: non-matching rows dim to gray while matched rows stay white with bold-yellow spans
-        out_sf = self._run([str(SCRIPT), "-s", "rewrite", "-F"], cwd=str(proj), env=env_color, check=True).stdout
-        sf_f1 = [ln for ln in out_sf.splitlines() if "Parser" in ln][0]
-        sf_f3 = [ln for ln in out_sf.splitlines() if "Unrelated cleanup" in ln][0]
-        self.assertIn("Parser \033[1;93mrewrite\033[0m", sf_f1)
-        self.assertFalse(sf_f1.startswith("\033[2m"), msg=sf_f1)
-        self.assertTrue(sf_f3.startswith("\033[2m"), msg=sf_f3)
-
-        # --full prints full task cards of matches
-        out_full = self._run([str(SCRIPT), "--full", "--search", "tokenizer"], cwd=str(proj), check=True).stdout
-        self.assertIn("Task: F1", out_full)
-        self.assertIn("Mentions tokenizer details.", out_full)
-        self.assertNotIn("Chain 1", out_full)
-
-        # No match -> non-zero exit; archive searched with --all or --archive
-        self.assertNotEqual(self._run([str(SCRIPT), "-s", "no-such-text"], cwd=str(proj)).returncode, 0)
-        self._run([str(SCRIPT), "--done", "--archive", "F3"], cwd=str(proj), check=True)
-        self.assertNotEqual(self._run([str(SCRIPT), "-s", "unrelated"], cwd=str(proj)).returncode, 0)
-        out_arch_ql = self._run([str(SCRIPT), "--all", "-s", "unrelated"], cwd=str(proj), check=True).stdout
-        self.assertIn("F3", out_arch_ql)
-        self.assertIn("Unrelated cleanup", out_arch_ql)
-        self.assertNotIn("Parser rewrite", out_arch_ql)
-        out_arch = self._run([str(SCRIPT), "--full", "--all", "-s", "unrelated"], cwd=str(proj), check=True).stdout
-        self.assertIn("Task: F3", out_arch)
-
-    def test_multi_id_status_transitions_review_lifecycle_and_single_sync(self):
-        proj = self.tmp / "multi_tr"
-        proj.mkdir()
-        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
-        for title in ("First", "Second", "Third", "Fourth"):
-            self._run([str(SCRIPT), "--add", title], cwd=str(proj), check=True)
-
-        with mock.patch.object(self.todo_md_mod, "_sync_upstream") as m_sync:
-            self._run([str(SCRIPT), "--promote", "F1", "F2"], cwd=str(proj), check=True)
-            self.assertEqual(m_sync.call_count, 1)
-
-            self._run([str(SCRIPT), "--status", "F1,F2", "WIP", "-m", "active"], cwd=str(proj), check=True)
-            self.assertEqual(m_sync.call_count, 2)
-
-            # First --done on non-D/L tasks transitions them to REVIEW in TODO.md without a completion date
-            self._run([str(SCRIPT), "--done", "F1", "F2", "-m", "done batch"], cwd=str(proj), check=True)
-            self.assertEqual(m_sync.call_count, 3)
-
-            todo_mid = (proj / "TODO.md").read_text(encoding="utf-8")
-            self.assertIn("# 🔎 [REVIEW] F1: First — *done batch*", todo_mid)
-            self.assertIn("# 🔎 [REVIEW] F2: Second — *done batch*", todo_mid)
-
-            # Second --done (or --done REVIEW) moves REVIEW tasks to TODO_ARCHIVE.md as DONE with YYYY-MM-DD date
-            self._run([str(SCRIPT), "--done", "REVIEW"], cwd=str(proj), check=True)
-            self.assertEqual(m_sync.call_count, 4)
-
-            self._run([str(SCRIPT), "--cancel", "F3,F4", "-m", "drop batch"], cwd=str(proj), check=True)
-            self.assertEqual(m_sync.call_count, 5)
-
-            self._run(
-                [str(SCRIPT), "--reopen", "F1", "F3", "--status", "NEXT", "-m", "back"],
-                cwd=str(proj),
-                check=True,
-            )
-            self.assertEqual(m_sync.call_count, 6)
-
-        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
-        arch_txt = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F1: First — *back*", todo_txt)
-        self.assertIn("# 🎯 [NEXT] F3: Third — *back*", todo_txt)
-        self.assertRegex(arch_txt, r"# ✅ \[DONE\] F2: Second — \*\d{4}-\d{2}-\d{2}, done batch\*")
-        self.assertRegex(arch_txt, r"# ❌ \[CANCELED\] F4: Fourth — \*\d{4}-\d{2}-\d{2}, drop batch\*")
-
-        # Repeated task IDs and `--done <ID> REVIEW` when <ID> is already in REVIEW deduplicate targets cleanly
-        r_dup_prom = self._run([str(SCRIPT), "--promote", "F1,F1", "f1"], cwd=str(proj), check=True)
-        self.assertEqual(r_dup_prom.stdout.count("F1"), 1, msg=r_dup_prom.stdout)
-        r_dup_st = self._run([str(SCRIPT), "--status", "F1,f1", "WIP", "-m", "dedup wip"], cwd=str(proj), check=True)
-        self.assertEqual(r_dup_st.stdout.count("F1"), 1, msg=r_dup_st.stdout)
-        # Repeated ID on --done transitions WIP -> REVIEW once (without double-stepping to DONE)
-        r_dup_done1 = self._run([str(SCRIPT), "--done", "F1,F1", "-m", "ready for review"], cwd=str(proj), check=True)
-        self.assertEqual(r_dup_done1.stdout.count("F1"), 1, msg=r_dup_done1.stdout)
-        self.assertIn("# 🔎 [REVIEW] F1: First", (proj / "TODO.md").read_text(encoding="utf-8"))
-        # `--done F1 REVIEW` when F1 is already in REVIEW archives F1 once without failing on a second pass
-        r_done_rev = self._run([str(SCRIPT), "--done", "F1", "REVIEW", "-m", "reviewed"], cwd=str(proj), check=True)
-        self.assertEqual(r_done_rev.stdout.count("F1"), 1, msg=r_done_rev.stdout)
-        r_dup_cancel = self._run([str(SCRIPT), "--cancel", "F3,F3", "-m", "dup cancel"], cwd=str(proj), check=True)
-        self.assertEqual(r_dup_cancel.stdout.count("F3"), 1, msg=r_dup_cancel.stdout)
-        r_dup_reopen = self._run(
-            [str(SCRIPT), "--reopen", "F1,f1", "F3,F3", "--status", "NEXT", "-m", "reopened once"],
-            cwd=str(proj),
-            check=True,
-        )
-        self.assertEqual(r_dup_reopen.stdout.count("F1"), 1, msg=r_dup_reopen.stdout)
-        self.assertEqual(r_dup_reopen.stdout.count("F3"), 1, msg=r_dup_reopen.stdout)
-
-        # BrokenPipeError in main([...]) exits 0 cleanly without redirecting host OS stdout fd 1
-        fd1_before = (os.fstat(1).st_dev, os.fstat(1).st_ino)
-        with (
-            mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
-            mock.patch.object(self.todo_md_mod.os, "dup2", wraps=os.dup2) as m_dup2,
-        ):
-            self.assertEqual(self.todo_md_mod.main([]), 0)
-        m_dup2.assert_not_called()
-        self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
-        with (self.tmp / "stdout_probe.txt").open("w+", encoding="utf-8") as tmp_stdout:
-            tmp_fd = tmp_stdout.fileno()
-            tmp_before = (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino)
-            with (
-                contextlib.redirect_stdout(tmp_stdout),
-                mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
-            ):
-                self.assertEqual(self.todo_md_mod.main(["--list"]), 0)
-                self.assertEqual((os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino), tmp_before)
-                os.write(tmp_fd, b"intact")
-                tmp_stdout.seek(0)
-                self.assertEqual(tmp_stdout.read(), "intact")
-                self.assertEqual(self.todo_md_mod.main(None), 0)
-                devnull_stat = os.stat(os.devnull)
-                self.assertEqual(
-                    (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino),
-                    (devnull_stat.st_dev, devnull_stat.st_ino),
-                )
-        self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
-
-    def test_next_id_next_last_id_last_and_bundle_composition(self):
-        ws = self.tmp / "ws_next_id"
-        orch = ws / "todo-flow"
-        child_md = ws / "todo-md"
-        child_rb = ws / "run-block"
-        for d in (orch, child_md, child_rb):
-            d.mkdir(parents=True)
-            self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
-        (orch / ".todo_projects").write_text("todo-flow\ntodo-md\nrun-block\n", encoding="utf-8")
-
-        self._run([str(SCRIPT), "--add", "F", "Child feature in todo-md", "--next"], cwd=str(child_md), check=True)
-        self._run([str(SCRIPT), "--add", "B", "Child bugfix in run-block", "--next"], cwd=str(child_rb), check=True)
-        self._run(
-            [str(SCRIPT), "--add", "F", "Orch wave", "--next", "--depends", "todo-md:F1, run-block:B1"],
-            cwd=str(orch),
-            check=True,
-        )
-
-        # In orchestrator, todo --next-id picks #1 ready task (run-block:B1), and --next prints its full card
-        r_orch_nid = self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True)
-        self.assertEqual(r_orch_nid.stdout.strip(), "run-block:B1")
-        r_orch_next = self._run([str(SCRIPT), "--next"], cwd=str(orch), check=True)
-        self.assertIn("Task: B1", r_orch_next.stdout)
-        self.assertIn("Child bugfix in run-block", r_orch_next.stdout)
-
-        # Project filter on --next-id and --next: `todo todo-md --next-id`
-        r_proj_nid = self._run([str(SCRIPT), "todo-md", "--next-id"], cwd=str(orch), check=True)
-        self.assertEqual(r_proj_nid.stdout.strip(), "todo-md:F1")
-        r_proj_next = self._run([str(SCRIPT), "todo-md", "--next"], cwd=str(orch), check=True)
-        self.assertIn("Task: F1", r_proj_next.stdout)
-        self.assertIn("Child feature in todo-md", r_proj_next.stdout)
-
-        # --prefix F in orchestrator selects todo-md:F1
-        r_orch_f = self._run([str(SCRIPT), "--next-id", "--prefix", "F"], cwd=str(orch), check=True)
-        self.assertEqual(r_orch_f.stdout.strip(), "todo-md:F1")
-
-        # Target queue scoping in orchestrator ranks ready tasks in F1's queue (run-block:B1 before todo-md:F1)
-        r_q_nid = self._run([str(SCRIPT), "--next-id", "F1"], cwd=str(orch), check=True)
-        self.assertEqual(r_q_nid.stdout.strip(), "run-block:B1")
-        r_q_nid_f = self._run([str(SCRIPT), "F1", "--prefix", "F", "--next-id"], cwd=str(orch), check=True)
-        self.assertEqual(r_q_nid_f.stdout.strip(), "todo-md:F1")
-
-        # Bundle emission works out of the box with $(todo --next-id) output or `todo --next -B`
-        r_bundle = self._run([str(SCRIPT), "-B", r_orch_nid.stdout.strip()], cwd=str(orch), check=True)
-        self.assertIn("Bundle-Protocol: 1", r_bundle.stdout)
-        self.assertIn("Task: B1", r_bundle.stdout)
-        self.assertIn(f"Bundle-Workdir: {child_rb.resolve()}", r_bundle.stdout)
-        self.assertIn(f"Dir: {child_rb.resolve()}", r_bundle.stdout)
-        self.assertNotIn("\nWorkdir:", r_bundle.stdout)
-
-        # First --done transitions child task to REVIEW -> stays at head of --next-id and blocks downstream until second --done archives it to DONE!
-        self._run([str(SCRIPT), "--done", "run-block:B1", "-m", "fixed"], cwd=str(orch), check=True)
-        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "run-block:B1")
-        self.assertEqual(self._run([str(SCRIPT), "REVIEW", "--next-id"], cwd=str(orch), check=True).stdout.strip(), "run-block:B1")
-        self.assertEqual(self._run([str(SCRIPT), "run-block", "REVIEW", "--last-id"], cwd=str(orch), check=True).stdout.strip(), "B1")
-        self._run([str(SCRIPT), "--done", "run-block:B1"], cwd=str(orch), check=True)
-        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "todo-md:F1")
-        self.assertEqual(self._run([str(SCRIPT), "run-block", "DONE", "--last-id"], cwd=str(orch), check=True).stdout.strip(), "B1")
-        self._run([str(SCRIPT), "--done", "todo-md:F1", "-m", "shipped"], cwd=str(orch), check=True)
-        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "todo-md:F1")
-        self._run([str(SCRIPT), "--done", "todo-md:F1"], cwd=str(orch), check=True)
-        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True).stdout.strip(), "F1")
-
-        # Configured .todo_projects spans projects automatically from orchestrator while -C <child> stays isolated
-        self._run([str(SCRIPT), "--add", "B", "Urgent workspace bug", "--status", "WIP"], cwd=str(child_md), check=True)
-        r_ws_nid = self._run([str(SCRIPT), "--next-id"], cwd=str(orch), check=True)
-        self.assertEqual(r_ws_nid.stdout.strip(), "todo-md:B1")
-        self.assertEqual(self._run([str(SCRIPT), "WIP", "--last-id"], cwd=str(orch), check=True).stdout.strip(), "todo-md:B1")
-        self.assertEqual(self._run([str(SCRIPT), "WIP", "--last-id"], cwd=str(child_md), check=True).stdout.strip(), "B1")
-
-        env_proj = {**os.environ, "TODO_MD_PROJECTS": "todo-flow,todo-md,run-block"}
-        r_c_child = self._run([str(SCRIPT), "-C", str(child_rb), "--next-id"], cwd=str(orch), env=env_proj)
-        self.assertNotEqual(r_c_child.returncode, 0, msg=r_c_child.stdout)
-        self.assertIn("no active WIP, REVIEW, or NEXT task", r_c_child.stderr)
 
     def test_option_values_and_titles_matching_flags_or_role_do_not_collide(self):
         proj = self.tmp / "flag_val_collision"
@@ -939,284 +440,59 @@ class TestCli(TodoMdTestCase):
         self.assertIn("added F7", r_single_dash.stdout)
         self.assertIn("# ⚪ [NEW] F7: -B", (proj / "TODO.md").read_text(encoding="utf-8"))
 
-    def test_project_alias_search_parity_across_card_bundle_last_list_and_overview(self):
-        ws = self.tmp / "ws_alias_search"
-        orch = ws / "orch"
-        ext_rb = ws / "external-run-block-checkout"
-        for d in (orch, ext_rb):
-            d.mkdir(parents=True)
-            self._run([str(SCRIPT), "-C", str(d), "--init"], check=True)
-        (orch / ".todo_projects").write_text("orch\nrb=../external-run-block-checkout\n", encoding="utf-8")
-
+    def test_retired_flag_aliases_rejected_and_canonical_long_flags_work(self):
+        self._run([str(SCRIPT), "--init"], check=True)
         self._run(
-            [str(SCRIPT), "-C", str(ext_rb), "--add", "F", "Aliased runner feature", "--next", "-b", "Alias target body."],
+            [str(SCRIPT), "--add", "F", "Canonical task", "--body", "- Initial line"],
             check=True,
         )
-
-        # 1. Single-card search with alias (`todo rb:F1 -s rb:F1` and `todo rb F1 -s rb:F1`)
-        for show_args in (["rb:F1", "-s", "rb:F1"], ["rb", "F1", "-s", "rb:F1"], ["--show", "rb:F1", "-s", "rb:F1"]):
-            with self.subTest(show_args=show_args):
-                r_show = self._run([str(SCRIPT), *show_args], cwd=str(orch), check=True)
-                self.assertIn("Task: F1", r_show.stdout)
-                self.assertIn("Aliased runner feature", r_show.stdout)
-
-        # 2. Bundle with alias search (`todo rb:F1 -s rb:F1 -B`, `todo rb -s rb:F1 -B`, `todo -s rb:F1 -B`)
-        for b_args in (["rb:F1", "-s", "rb:F1", "-B"], ["rb", "-s", "rb:F1", "-B"], ["-s", "rb:F1", "-B"]):
-            with self.subTest(b_args=b_args):
-                r_b = self._run([str(SCRIPT), *b_args], cwd=str(orch), check=True)
-                self.assertIn("Bundle-Protocol: 1", r_b.stdout)
-                self.assertIn("Task: F1", r_b.stdout)
-                self.assertIn(f"Bundle-Workdir: {ext_rb.resolve()}", r_b.stdout)
-                self.assertIn(f"Dir: {ext_rb.resolve()}", r_b.stdout)
-                self.assertNotIn("\nWorkdir:", r_b.stdout)
-
-        # 3. --last-id and --last with alias search
-        self.assertEqual(
-            self._run([str(SCRIPT), "rb:F1", "-s", "rb:F1", "--last-id"], cwd=str(orch), check=True).stdout.strip(),
-            "rb:F1",
+        self._run(
+            [str(SCRIPT), "--edit", "F1", "--title", "Canonical title", "--body", "- Updated line"],
+            check=True,
         )
-        self.assertEqual(
-            self._run([str(SCRIPT), "rb", "-s", "rb:F1", "--last-id"], cwd=str(orch), check=True).stdout.strip(),
-            "F1",
+        self._run(
+            [str(SCRIPT), "--append", "F1", "--body", "- Appended line"],
+            check=True,
         )
-        self.assertEqual(
-            self._run([str(SCRIPT), "-s", "rb:F1", "--last-id"], cwd=str(orch), check=True).stdout.strip(),
-            "rb:F1",
-        )
-        r_last = self._run([str(SCRIPT), "-s", "rb:F1", "--last"], cwd=str(orch), check=True)
-        self.assertIn("Task: F1", r_last.stdout)
+        todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# ⚪ [NEW] F1: Canonical title", todo_txt)
+        self.assertIn("- Updated line\n\n- Appended line", todo_txt)
 
-        # 4. Single-project -l and --overview with alias search (`todo rb -l -s rb:F1`, `todo rb --overview -s rb:F1`, `todo --full -s rb:F1`)
-        r_lst = self._run([str(SCRIPT), "rb", "-l", "-s", "rb:F1"], cwd=str(orch), check=True)
-        self.assertIn("F1", r_lst.stdout)
-        self.assertIn("Aliased runner feature", r_lst.stdout)
+        # --reopen preserves documented -s / --status
+        self._run([str(SCRIPT), "--add", "F", "Archive candidate"], check=True)
+        self._run([str(SCRIPT), "--cancel", "F2", "-m", "temp"], check=True)
+        self._run([str(SCRIPT), "--reopen", "F2", "-s", "NEXT"], check=True)
+        self.assertIn("# 🎯 [NEXT] F2: Archive candidate", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
 
-        r_ov = self._run([str(SCRIPT), "rb", "--overview", "-s", "rb:F1"], cwd=str(orch), check=True)
-        self.assertIn("F1: Aliased runner feature", r_ov.stdout)
-
-        r_full_s = self._run([str(SCRIPT), "--full", "-s", "rb:F1"], cwd=str(orch), check=True)
-        self.assertIn("Task: F1", r_full_s.stdout)
-
-        # 5. Removed dead helpers are absent from compiled module
-        for dead_sym in (
-            "QUEST_LOG_USAGE",
-            "_collect_task_refs",
-            "cmd_last_id",
-            "cmd_last",
-            "cmd_archive_view",
-            "LEGACY_REPO_MARKER",
-            "_remove_legacy_binary",
-            "LEGACY_BARE_COMMANDS",
-            "REMOVED_FLAGS",
-            "SYNTHETIC_STATUS_HINTS",
-        ):
-            with self.subTest(dead_sym=dead_sym):
-                self.assertFalse(hasattr(self.todo_md_mod, dead_sym))
-        install_txt = INSTALL_SH.read_text(encoding="utf-8")
-        self.assertIn("$CMD_NAME --init", install_txt)
-        self.assertNotIn("$CMD_NAME init'", install_txt)
-
-    def test_standalone_file_mode_resolution_views_cross_project_deps_and_errors(self):
-        mod = self.todo_md_mod
-        base = self.tmp / "file_pair_base"
-        base.mkdir()
-        existing_dir = base / "dir_target"
-        existing_dir.mkdir()
-
-        # 1. Canonical file-pair resolution rules
-        self.assertEqual(
-            mod.resolve_task_file_pair(base, None),
-            (base.resolve() / "TODO.md", base.resolve() / "TODO_ARCHIVE.md"),
-        )
-        self.assertEqual(
-            mod.resolve_task_file_pair(base, str(existing_dir)),
-            (existing_dir.resolve() / "TODO.md", existing_dir.resolve() / "TODO_ARCHIVE.md"),
-        )
-        self.assertEqual(
-            mod.resolve_task_file_pair(base, f"{base / 'new_trailing'}/"),
-            ((base / "new_trailing").resolve() / "TODO.md", (base / "new_trailing").resolve() / "TODO_ARCHIVE.md"),
-        )
-        self.assertEqual(
-            mod.resolve_task_file_pair(base, str(base / "TODO.md")),
-            (base.resolve() / "TODO.md", base.resolve() / "TODO_ARCHIVE.md"),
-        )
-        self.assertEqual(
-            mod.resolve_task_file_pair(base, str(base / "todo.md")),
-            (base.resolve() / "todo.md", base.resolve() / "TODO_ARCHIVE.md"),
-        )
-        self.assertEqual(
-            mod.resolve_task_file_pair(base, str(base / "shortlist.md")),
-            (base.resolve() / "shortlist.md", base.resolve() / "shortlist_ARCHIVE.md"),
-        )
-        self.assertEqual(
-            mod.resolve_task_file_pair(base, str(base / "backlog")),
-            (base.resolve() / "backlog", base.resolve() / "backlog_ARCHIVE.md"),
-        )
-
-        # 2. Positional .md arguments are rejected and missing -f/--file value fails explicitly
-        for bad_args in (
-            ["shortlist.md"],
-            ["TODO.md"],
-            ["-f"],
-            ["--file"],
-            ["-f", ""],
-            ["--file="],
-            ["-F"],
+        for bad_args, exp_err in (
+            (["--canceled", "F1"], "unknown option"),
+            (["--add", "F", "Bad note", "--note", "n"], "unknown option for --add: --note"),
+            (["--add", "F", "Bad reason", "--reason", "n"], "unknown option for --add: --reason"),
+            (["--add", "F", "Bad dep", "-d", "F1"], "unknown option for --add: -d"),
+            (["--add", "F", "Bad status", "-s", "WIP"], "unknown option for --add: -s"),
+            (["--add", "F", "-t", "Title flag"], "unknown option for --add: -t"),
+            (["--add", "F", "--title", "Title flag"], "unknown option for --add: --title"),
+            (["--add", "-t", "Title flag"], "unknown option for --add: -t"),
+            (["--add", "--title", "Title flag"], "unknown option for --add: --title"),
+            (["--edit", "F1", "--note", "n"], "unknown option for --edit: --note"),
+            (["--edit", "F1", "--reason", "n"], "unknown option for --edit: --reason"),
+            (["--edit", "F1", "-d", "F2"], "unknown option for --edit: -d"),
+            (["--edit", "F1", "-s", "WIP"], "unknown option for --edit: -s"),
+            (["--append", "F1", "-m", "body"], "unknown option for --append: -m"),
+            (["--append", "F1", "--note", "body"], "unknown option for --append: --note"),
+            (["--promote", "F1", "--note", "n"], "unknown option for --promote: --note"),
+            (["--done", "F1", "--note", "n"], "unknown option for --done: --note"),
+            (["--cancel", "F1", "--reason", "n"], "unknown option for --cancel: --reason"),
+            (["--reopen", "F1", "--note", "n"], "unknown option for --reopen: --note"),
+            (["--status", "F1", "WIP", "--note", "n"], ""),
         ):
             with self.subTest(bad_args=bad_args):
-                proc = self._run([str(SCRIPT), *bad_args], cwd=str(base))
+                proc = self._run([str(SCRIPT), *bad_args])
                 self.assertNotEqual(proc.returncode, 0, msg=proc.stdout)
-
-        # 3. Standalone file mode combined with -C <dir> and TODO_MD_PROJECTS for cross-project <project>:<ID>
-        ws = self.tmp / "ws_file_mode"
-        orch = ws / "orch"
-        proj_a = ws / "proj_a"
-        for d in (orch, proj_a):
-            d.mkdir(parents=True)
-            self._run([str(SCRIPT), "-C", str(d), "--init"], check=True)
-        (orch / ".todo_projects").write_text("orch\nproj_a\n", encoding="utf-8")
-        self._run([str(SCRIPT), "-C", str(proj_a), "--add", "B", "Prerequisite in proj_a", "--next"], check=True)
-
-        shortlist = self.tmp / "nested_shortlists" / "sprint.md"
-        shortlist_arch = self.tmp / "nested_shortlists" / "sprint_ARCHIVE.md"
-        self._run(
-            [str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--add", "F", "Shortlist wave", "--next", "--depends", "proj_a:B1"],
-            check=True,
-        )
-        self.assertTrue(shortlist.is_file())
-        self.assertTrue(shortlist_arch.is_file())
-
-        # Check, Quest-Log, -F focused view, --list, --overview, --next-id, --last-id, --show, and -B bundle on -f shortlist
-        self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--check"], check=True)
-        r_ql = self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist)], check=True)
-        self.assertIn("Chain 1 -> F1: Shortlist wave", r_ql.stdout)
-        self.assertIn("proj_a:B1", r_ql.stdout)
-        self.assertIn("🔒 blocked by: proj_a:B1", r_ql.stdout)
-
-        r_focus = self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "F1", "-F"], check=True)
-        self.assertIn("Next actionable: proj_a:B1", r_focus.stdout)
-
-        r_nid = self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True)
-        self.assertEqual(r_nid.stdout.strip(), "proj_a:B1")
-
-        # Also works via TODO_MD_PROJECTS without -C
-        env_projs = {**os.environ, "TODO_MD_PROJECTS": str(orch / ".todo_projects")}
-        self._run([str(SCRIPT), "--file", str(shortlist), "--check"], env=env_projs, check=True)
-        r_b = self._run([str(SCRIPT), f"--file={shortlist}", "F1", "-B"], env=env_projs, check=True)
-        self.assertIn("Bundle-Protocol: 1", r_b.stdout)
-        self.assertIn("# sprint.md:1", r_b.stdout)
-        self.assertIn('"name": "sprint.md:F1"', r_b.stdout)
-
-        # 4. Same-directory standalone -f <stem>.md placed inside a configured .todo_projects project directory
-        # resolves explicit <project>:<ID> references against the project's canonical (TODO.md, TODO_ARCHIVE.md)
-        self._run([str(SCRIPT), "-C", str(orch), "--add", "F", "Canonical orch task 1", "--next"], check=True)
-        self._run(
-            [str(SCRIPT), "-C", str(orch), "--add", "F", "Canonical orch task 2", "--next", "--depends", "F1"],
-            check=True,
-        )
-        same_dir_shortlist = orch / "shortlist.md"
-        self._run(
-            [
-                str(SCRIPT),
-                "-C",
-                str(orch),
-                "-f",
-                "shortlist.md",
-                "--add",
-                "F",
-                "Same-dir shortlist wave",
-                "--next",
-                "--depends",
-                "orch:F1 -> orch:F2",
-            ],
-            check=True,
-        )
-        self.assertTrue(same_dir_shortlist.is_file())
-        self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--check"], check=True)
-
-        r_same_ql = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md"], check=True)
-        self.assertIn("Chain 1 -> F1: Same-dir shortlist wave", r_same_ql.stdout)
-        self.assertIn("🔒 blocked by: orch:F1, orch:F2", self._flat_text(r_same_ql.stdout))
-
-        r_same_focus = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "F1", "-F"], check=True)
-        self.assertIn("orch:F1", r_same_focus.stdout)
-        self.assertIn("orch:F2", r_same_focus.stdout)
-        self.assertIn("Next actionable: orch:F1", r_same_focus.stdout)
-
-        self.assertEqual(
-            self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--next-id"], check=True).stdout.strip(),
-            "orch:F1",
-        )
-        r_show_local = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "F1"], check=True)
-        self.assertIn("Title: Same-dir shortlist wave", r_show_local.stdout)
-        r_show_proj = self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "orch:F1"], check=True)
-        self.assertIn("Title: Canonical orch task 1", r_show_proj.stdout)
-
-        # Multi-task bundle headers use directory Dir (not .../orch/TODO.md) and distinguish local F1 from orch:F1
-        r_bundle_proj = self._run(
-            [str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "orch:F1", "orch:F2", "-B"],
-            check=True,
-        )
-        self.assertIn("Task: F1,F2", r_bundle_proj.stdout)
-        self.assertIn(f"Bundle-Workdir: {orch.resolve()}", r_bundle_proj.stdout)
-        self.assertIn(f"Dir: {orch.resolve()}", r_bundle_proj.stdout)
-        self.assertNotIn(f"Dir: {orch.resolve() / 'TODO.md'}", r_bundle_proj.stdout)
-        self.assertNotIn("\nWorkdir:", r_bundle_proj.stdout)
-
-        r_bundle_mixed = self._run(
-            [str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "F1", "orch:F1", "-B"],
-            check=True,
-        )
-        self.assertIn("Task: F1,orch:F1", r_bundle_mixed.stdout)
-        self.assertIn(f"Bundle-Workdir: {orch.resolve()}", r_bundle_mixed.stdout)
-        self.assertIn(f"Dir: {orch.resolve()}", r_bundle_mixed.stdout)
-        self.assertNotIn("\nWorkdir:", r_bundle_mixed.stdout)
-
-        # Positional project on --add from -f shortlist.md adds to canonical orch/TODO.md, and in-place --status update works
-        self._run(
-            [str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--add", "orch", "F", "Canonical orch task 3"],
-            check=True,
-        )
-        self.assertIn("Canonical orch task 3", (orch / "TODO.md").read_text(encoding="utf-8"))
-        self.assertNotIn("Canonical orch task 3", same_dir_shortlist.read_text(encoding="utf-8"))
-        self._run(
-            [str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--status", "orch:F3", "NEW", "-m", "in-place note"],
-            check=True,
-        )
-        self.assertIn("in-place note", (orch / "TODO.md").read_text(encoding="utf-8"))
-
-        # Completing orch:F1 from -f shortlist.md reports Unblocked: orch:F2, and completing orch:F2 reports Unblocked: F1
-        r_done_o1 = self._run(
-            [str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--done", "--archive", "orch:F1"],
-            check=True,
-        )
-        self.assertIn("Unblocked: orch:F2", r_done_o1.stdout)
-        r_done_o2 = self._run(
-            [str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--done", "--archive", "orch:F2"],
-            check=True,
-        )
-        self.assertIn("Unblocked: F1", r_done_o2.stdout)
-        self.assertNotIn("Unblocked: orch:F1", r_done_o2.stdout)
-        self.assertEqual(
-            self._run([str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "--next-id"], check=True).stdout.strip(),
-            "F1",
-        )
-
-        # First --done transitions proj_a:B1 to REVIEW (keeping sprint.md F1 blocked and selecting proj_a:B1); second --done archives to DONE and unblocks F1
-        self._run([str(SCRIPT), "-C", str(proj_a), "--done", "B1"], check=True)
-        self.assertEqual(
-            self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True).stdout.strip(),
-            "proj_a:B1",
-        )
-        self._run([str(SCRIPT), "-C", str(proj_a), "--done", "B1"], check=True)
-        self.assertEqual(
-            self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True).stdout.strip(),
-            "F1",
-        )
+                if exp_err:
+                    self.assertIn(exp_err, proc.stderr)
 
     def test_dead_symbols_removed_and_helper_signatures(self):
-        import inspect
-
         mod = self.todo_md_mod
         for removed_name in (
             "HELP_COMMANDS",
@@ -1237,6 +513,78 @@ class TestCli(TodoMdTestCase):
         role, rem = mod._extract_session_role(["F1", "role=plan"])
         self.assertEqual(role, "plan")
         self.assertEqual(rem, ["F1"])
+
+    def test_modular_layout_annotations_and_build_check(self):
+        spec = importlib.util.spec_from_file_location("todo_build", ROOT / "build.py")
+        self.assertIsNotNone(spec)
+        build_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build_mod)
+
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            rc = build_mod.main(["--check"])
+        self.assertEqual(rc, 0, msg=err_buf.getvalue())
+
+        src_files = sorted(p.name for p in (ROOT / "src").glob("*.py"))
+        self.assertEqual(src_files, sorted(build_mod.MODULE_ORDER))
+
+        expected_tests = sorted(f"test_{m}" for m in build_mod.MODULE_ORDER if m != "header.py")
+        actual_tests = sorted(p.name for p in (ROOT / "tests").glob("test_*.py"))
+        self.assertEqual(actual_tests, expected_tests)
+
+        def uses_postponed_syntax(tree):
+            ann_nodes = []
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if node.returns is not None:
+                        ann_nodes.append(node.returns)
+                    for arg in (
+                        node.args.posonlyargs
+                        + node.args.args
+                        + node.args.kwonlyargs
+                        + ([node.args.vararg] if node.args.vararg else [])
+                        + ([node.args.kwarg] if node.args.kwarg else [])
+                    ):
+                        if arg.annotation is not None:
+                            ann_nodes.append(arg.annotation)
+                elif isinstance(node, ast.AnnAssign) and node.annotation is not None:
+                    ann_nodes.append(node.annotation)
+            for ann in ann_nodes:
+                for sub in ast.walk(ann):
+                    if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                        return True
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                        return True
+            return False
+
+        py_files = [
+            ROOT / "build.py",
+            *sorted((ROOT / "src").glob("*.py")),
+            *sorted((ROOT / "tests").glob("*.py")),
+        ]
+        ticket_id_re = re.compile(r"(?:^|_)[bfdl]\d+(?:_|$)")
+        for py_path in py_files:
+            with self.subTest(path=py_path.relative_to(ROOT).as_posix()):
+                src_txt = py_path.read_text(encoding="utf-8")
+                lines = src_txt.splitlines()
+                limit = 1000 if py_path.parent.name == "src" else 1100
+                self.assertLessEqual(len(lines), limit)
+                tree = ast.parse(src_txt, filename=str(py_path))
+                has_future = any(
+                    isinstance(n, ast.ImportFrom)
+                    and n.module == "__future__"
+                    and any(a.name == "annotations" for a in n.names)
+                    for n in tree.body
+                )
+                self.assertEqual(has_future, uses_postponed_syntax(tree))
+                if py_path.parent.name == "tests" and py_path.name.startswith("test_"):
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                            self.assertIsNone(ticket_id_re.search(node.name), node.name)
+
+        built_lines = SCRIPT.read_text(encoding="utf-8").splitlines()
+        future_lines = [i for i, ln in enumerate(built_lines, 1) if ln.strip() == "from __future__ import annotations"]
+        self.assertEqual(future_lines, [4])
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 @_discovery_scoped
 def cmd_chain(
     base_dir: Path,

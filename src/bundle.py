@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 BUNDLE_PROTOCOL_VERSION = "1"
 BUNDLE_NAME = "vitalio/todo-md"
 BUNDLE_FLAGS = ("-B", "--bundle", "--plain")
