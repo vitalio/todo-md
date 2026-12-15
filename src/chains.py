@@ -482,7 +482,7 @@ def build_chain_milestone_tree(
                 tree["children"] = [*cur_children, *extra_children]
         return tree
 
-    # Fallback when root itself was filtered out (e.g. --role filter or --limit truncation)
+    # Fallback when root itself was filtered out (e.g. status/prefix filter or --limit truncation)
     fallback_children: list[dict[str, object]] = []
     out_deg_in_disp: dict[tuple[Path, str], int] = {u: 0 for u in display_nodes}
     for u in display_nodes:
@@ -533,25 +533,13 @@ def build_chain_milestone_tree(
         "children": fallback_children,
     }
 
-def flatten_chain_tree_ordered_nodes(tree: dict[str, object]) -> list[tuple[Path, str]]:
-    ordered: list[tuple[Path, str]] = []
-    for child in tree.get("children", []):  # type: ignore[union-attr]
-        if not isinstance(child, dict):
-            continue
-        if child.get("kind") == "subchain":
-            ordered.extend(flatten_chain_tree_ordered_nodes(child))
-        elif child.get("kind") == "task":
-            u = child.get("node")
-            if isinstance(u, tuple):
-                ordered.append(u)
-    return ordered
-
 def plan_execution_chains(
     dag: dict[str, object],
     include_hold: bool = False,
     ready_only: bool = False,
     limit: int | None = None,
     include_done: bool = False,
+    build_trees: bool = False,
 ) -> dict[str, object]:
     nodes: dict[tuple[Path, str], dict[str, object]] = dag["nodes"]  # type: ignore[assignment]
     prereqs: dict[tuple[Path, str], list[tuple[Path, str]]] = dag["prereqs"]  # type: ignore[assignment]
@@ -672,15 +660,19 @@ def plan_execution_chains(
             base_display_nodes = [*ordered_done, *comp_open]
         else:
             base_display_nodes = list(comp_open)
-        chain_tree = build_chain_milestone_tree(
-            root=root,
-            display_nodes=base_display_nodes,
-            nodes=nodes,
-            prereqs=prereqs,
-            done_nodes=done_nodes,
-            direct_done_deps=direct_done_deps,
-            done_graph_prereqs=done_graph_prereqs,
-            include_done=show_done,
+        chain_tree: dict[str, object] | None = (
+            build_chain_milestone_tree(
+                root=root,
+                display_nodes=base_display_nodes,
+                nodes=nodes,
+                prereqs=prereqs,
+                done_nodes=done_nodes,
+                direct_done_deps=direct_done_deps,
+                done_graph_prereqs=done_graph_prereqs,
+                include_done=show_done,
+            )
+            if (build_trees and not ready_only)
+            else None
         )
         display_nodes = list(base_display_nodes)
 
@@ -933,7 +925,7 @@ def plan_execution_chains(
                 break
             take = comp[:rem]
             limited_chains.append(take)
-            limited_stats.append({**entry, "nodes": take})
+            limited_stats.append({**entry, "nodes": take, "tree": entry["tree"] if take == comp else None})
             rem -= len(take)
         limited_standalone = standalone[:rem] if rem > 0 else []
         chains = limited_chains

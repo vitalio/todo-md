@@ -1086,7 +1086,6 @@ MUTATING_COMMAND_FLAGS = frozenset({
     "--promote",
     "--done",
     "--cancel",
-    "--canceled",
     "--reopen",
     "--init",
     "--check",
@@ -1102,12 +1101,8 @@ ALWAYS_VALUE_OPTIONS = frozenset({
     "-f",
     "--file",
     "-m",
-    "--note",
-    "--reason",
     "-b",
     "--body",
-    "--title",
-    "-d",
     "--depends",
     "-s",
     "--search",
@@ -1117,8 +1112,6 @@ ALWAYS_VALUE_OPTIONS = frozenset({
 
 STATUS_MODIFIER_FLAGS = frozenset({
     "-m",
-    "--note",
-    "--reason",
     "--reopen",
     "-c",
     "--commit",
@@ -1133,16 +1126,10 @@ ADD_KNOWN_OPTIONS = frozenset({
     "-p",
     "--prefix",
     "--status",
-    "-s",
     "-m",
-    "--note",
-    "--reason",
     "-b",
     "--body",
     "--depends",
-    "-d",
-    "-t",
-    "--title",
 })
 
 
@@ -1196,7 +1183,7 @@ def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
 
         takes_val = (
             a in ALWAYS_VALUE_OPTIONS
-            or (a == "-t" and (has_edit or has_add))
+            or (a in ("-t", "--title") and has_edit)
             or (a == "-n" and not (has_add or has_edit))
             or (
                 a == "--status"
@@ -1209,8 +1196,6 @@ def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
         )
         if takes_val:
             tokens.append((a, False))
-            if a in ("-t", "--title") and has_add:
-                add_has_title = True
             if i + 1 < len(args):
                 tokens.append((args[i + 1], True))
                 i += 2
@@ -1235,7 +1220,7 @@ def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
             # Token starts with '-': if preceded by <PREFIX> (e.g. `todo --add F "-B"`),
             # or if it is the sole remaining argument (e.g. `todo --add "-B"`), treat as <TITLE>.
             next_is_known_opt = (i + 1 >= len(args)) or (args[i + 1] in ADD_KNOWN_OPTIONS)
-            if add_seen_prefix or (next_is_known_opt and a not in ("-h", "--help", "-V", "--version")):
+            if next_is_known_opt and (add_seen_prefix or a not in ("-h", "--help", "-V", "--version")):
                 add_has_title = True
                 tokens.append((a, True))
                 i += 1
@@ -1280,7 +1265,7 @@ def _is_mutating_status_invocation(
         a, is_val = tokens[i]
         if not is_val and a == "--status":
             i += 1
-        elif not is_val and a in ("-m", "--note", "--reason"):
+        elif not is_val and a == "-m":
             i += 2
         elif not is_val and a == "--reopen":
             i += 1
@@ -1302,7 +1287,6 @@ def _is_mutating_status_invocation(
 
 
 def _extract_session_role(
-    prog: str,
     args: list[str],
     classified: list[tuple[str, bool]] | None = None,
 ) -> tuple[str | None, list[str]]:
@@ -1484,7 +1468,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
         base_dir = context_dir
 
     with task_file_override(file_pair, context_dir=context_dir):
-        bundle.role, args = _extract_session_role(prog, [a for a, _ in rem_tokens], classified=rem_tokens)
+        bundle.role, args = _extract_session_role([a for a, _ in rem_tokens], classified=rem_tokens)
         tokens = _classify_cli_tokens(args)
         flag_tokens = [a for a, is_val in tokens if not is_val]
 
@@ -1625,8 +1609,8 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 explicit_dir=explicit_dir,
             )
 
-        if "--cancel" in flag_tokens or "--canceled" in flag_tokens:
-            rest = _strip_all_flags(tokens, {"--cancel", "--canceled"})
+        if "--cancel" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--cancel"})
             pos, note = _parse_note_arg(rest)
             bad_flags = [p for p in pos if p.startswith("-")]
             if bad_flags:

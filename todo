@@ -152,15 +152,15 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
 
 HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--add [<PROJ>] [<P>] <TITLE>",
-     "Add a task with an auto-assigned ID; body comes from -b (repeatable, joined with "
-     "\\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet, --next, "
-     "--status STATUS, -m NOTE, -b BODY|-, --depends SPEC"),
+     "Add a task with an auto-assigned ID; body comes from -b/--body (repeatable, joined "
+     "with \\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet, --next, "
+     "--status STATUS, -m NOTE, -b/--body BODY|-, --depends SPEC"),
     ("--edit <ID>... [opts]",
-     "Update task(s) <ID>.... Options: --next, --status STATUS, -t TITLE, -m NOTE, "
-     "-b BODY|- (repeatable), --depends SPEC. A new body keeps existing '- Depends on:' "
-     "lines it omits; --depends '' clears dependencies"),
+     "Update task(s) <ID>.... Options: --next, --status STATUS, -t/--title TITLE, -m NOTE, "
+     "-b/--body BODY|- (repeatable), --depends SPEC. A new body keeps existing "
+     "'- Depends on:' lines it omits; --depends '' clears dependencies"),
     ("--append <ID>... [-b TEXT|-]",
-     "Append text to the body of task(s) <ID>... (from repeatable -b TEXT|- or stdin)"),
+     "Append text to the body of task(s) <ID>... (from repeatable -b/--body TEXT|- or stdin)"),
     ("--rename <OLD> <NEW|P>...",
      "Rename task ID(s) (<OLD> <NEW|P> or <OLD>=<NEW|P>...) across TODO*.md and rewrite "
      "'- Depends on:' references (explicit ID or single-letter prefix A-Z)"),
@@ -191,12 +191,6 @@ HELP_SYSTEM_COMMANDS: tuple[tuple[str, str], ...] = (
      "makes a network call"),
     ("--uninstall",
      "Remove the installed {prog} binary"),
-)
-
-HELP_COMMANDS: tuple[tuple[str, str], ...] = (
-    *HELP_VIEW_COMMANDS,
-    *HELP_LIFECYCLE_COMMANDS,
-    *HELP_SYSTEM_COMMANDS,
 )
 
 HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -294,6 +288,10 @@ HELP_ENV: tuple[tuple[str, str], ...] = (
     ("TODO_MD_PLAIN",
      "Set to 1 to disable bundle mode unless -B/--bundle is set (same as --plain)"),
     ("TODO_MD_UPDATE_URL", "Override raw script URL for --update"),
+    ("TODO_MD_NAME",
+     "Override installed command name for install.sh and --uninstall (default: todo)"),
+    ("TODO_MD_INSTALL_DIR",
+     "Override target bin directory for install.sh and --uninstall (default: ~/.local/bin)"),
 )
 
 def help_display_width(text: str) -> int:
@@ -2060,63 +2058,8 @@ def _missing_project_name(ndir: Path) -> str | None:
         return "/".join(parts[idx + 1 :]) or None
     return None
 
-def resolve_dependency_statuses(
-    base_dir: Path,
-    deps: list[str],
-    explicit_dir: str | None = None,
-) -> list[tuple[str, str, str]]:
-    results: list[tuple[str, str, str]] = []
-    ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir)
+def _make_task_map_loader():
     shared = _ACTIVE_DISCOVERY
-    task_cache: dict[Path, dict[str, dict[str, object]]] = (
-        shared.task_maps if shared is not None else {}
-    )
-
-    def _task_map(proj_dir: Path) -> dict[str, dict[str, object]]:
-        p_res = proj_dir.resolve()
-        if p_res not in task_cache:
-            mapping: dict[str, dict[str, object]] = {}
-            for t in collect_all_tasks(p_res):
-                mapping[str(t["id"]).upper()] = t
-            task_cache[p_res] = mapping
-        return task_cache[p_res]
-
-    for ref in deps:
-        pm = PROJECT_TASK_RE.match(ref)
-        if pm:
-            proj_name, tid = pm.group(1).strip().replace("\\", "/").strip("/"), pm.group(2).upper()
-            ext_dir = (
-                lookup_external_alias(base_dir, ws_root, proj_name)
-                if has_todo_projects_config(base_dir, explicit_dir=explicit_dir)
-                else None
-            )
-            if ext_dir is None or not is_todo_project(ext_dir):
-                results.append((ref, "MISSING", ""))
-                continue
-            target_dir = ext_dir
-        else:
-            target_dir = base_dir
-            tid = ref.upper()
-        t = _task_map(target_dir).get(tid)
-        if t is None:
-            results.append((ref, "MISSING", ""))
-        else:
-            st = str(t["status"])
-            results.append((ref, st, VALID_STATUSES.get(st, "")))
-    return results
-
-def build_dependency_dag(
-    base_dir: Path,
-    target_dir: Path,
-    task_id: str,
-    explicit_dir: str | None = None,
-    stop_at_done: bool = False,
-) -> dict[str, object]:
-    ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir)
-    ws_resolved = ws_root.resolve()
-    disp_resolved = base_dir.resolve()
-    shared = _ACTIVE_DISCOVERY
-    disp_is_proj = is_todo_project(disp_resolved)
     task_cache: dict[Path, dict[str, dict[str, object]]] = (
         shared.task_maps if shared is not None else {}
     )
@@ -2131,8 +2074,17 @@ def build_dependency_dag(
             task_cache[p_res] = mapping
         return task_cache[p_res]
 
+    return _task_map
+
+def _make_ref_resolver(
+    base_resolved: Path,
+    ws_resolved: Path,
+    explicit_dir: str | None = None,
+    alias_lookup: dict[str, Path] | None = None,
+    project_lookup: dict[str, Path] | None = None,
+    base_has_cfg: bool = False,
+):
     ref_dir_cache: dict[tuple[Path, str], Path] = {}
-    fmt_ref_cache: dict[tuple[Path, str], str] = {}
 
     def _resolve_ref(cur_dir: Path, ref: str) -> tuple[Path, str]:
         pm = PROJECT_TASK_RE.match(ref)
@@ -2143,19 +2095,35 @@ def build_dependency_dag(
             r_key = (c_res, proj_name)
             cand = ref_dir_cache.get(r_key)
             if cand is None:
-                c_explicit = explicit_dir if c_res == disp_resolved else str(c_res)
-                alias = (
-                    lookup_external_alias(c_res, ws_resolved, proj_name)
-                    if has_todo_projects_config(c_res, explicit_dir=c_explicit)
-                    else None
-                )
-                if alias is not None and is_todo_project(alias):
-                    cand = alias
+                c_explicit = explicit_dir if c_res == base_resolved else str(c_res)
+                c_has_cfg = has_todo_projects_config(c_res, explicit_dir=c_explicit)
+                if alias_lookup is not None and c_res == base_resolved and proj_name in alias_lookup:
+                    cand = alias_lookup[proj_name]
                 else:
-                    cand = c_res / "__missing_project__" / proj_name
+                    ext_alias = (
+                        lookup_external_alias(c_res, ws_resolved, proj_name)
+                        if c_has_cfg
+                        else None
+                    )
+                    if ext_alias is not None and is_todo_project(ext_alias):
+                        cand = ext_alias
+                    elif project_lookup is not None and c_has_cfg and base_has_cfg and proj_name in project_lookup:
+                        cand = project_lookup[proj_name]
+                    else:
+                        cand = c_res / "__missing_project__" / proj_name
                 ref_dir_cache[r_key] = cand
             return cand, tid
         return cur_dir.resolve(), ref.upper()
+
+    return _resolve_ref
+
+def _make_ref_formatter(
+    base_resolved: Path,
+    ws_resolved: Path,
+    disp_resolved: Path,
+    disp_is_proj: bool,
+):
+    fmt_ref_cache: dict[tuple[Path, str], str] = {}
 
     def _format_ref(node_key: tuple[Path, str]) -> str:
         cached = fmt_ref_cache.get(node_key)
@@ -2168,9 +2136,86 @@ def build_dependency_dag(
         elif disp_is_proj and ndir == disp_resolved:
             res = ntid
         else:
-            res = f"{project_display_name(ndir, ws_resolved, disp_resolved)}:{ntid}"
+            res = f"{project_display_name(ndir, ws_resolved, base_resolved)}:{ntid}"
         fmt_ref_cache[node_key] = res
         return res
+
+    return _format_ref
+
+def _find_dag_cycle(
+    in_degree: dict[tuple[Path, str], int],
+    prereqs: dict[tuple[Path, str], list[tuple[Path, str]]],
+    nodes: dict[tuple[Path, str], dict[str, object]],
+    order_idx: dict[tuple[Path, str], int],
+) -> list[str]:
+    cyclic_nodes = {u for u, deg in in_degree.items() if deg > 0}
+    if not cyclic_nodes:
+        return []
+    state: dict[tuple[Path, str], int] = {}
+    stack: list[tuple[Path, str]] = []
+
+    def _find_cycle(u: tuple[Path, str]) -> list[tuple[Path, str]] | None:
+        state[u] = 1
+        stack.append(u)
+        for nxt in prereqs[u]:
+            if nxt not in cyclic_nodes:
+                continue
+            st_nxt = state.get(nxt, 0)
+            if st_nxt == 1:
+                idx_start = stack.index(nxt)
+                return list(reversed(stack[idx_start:] + [nxt]))
+            if st_nxt == 0:
+                res = _find_cycle(nxt)
+                if res:
+                    return res
+        stack.pop()
+        state[u] = 2
+        return None
+
+    ordered_cyclic = sorted(
+        cyclic_nodes,
+        key=lambda k: (order_idx.get(k, 0), str(nodes[k]["ref"]), k[0].as_posix(), k[1]),
+    )
+    for start_node in ordered_cyclic:
+        if state.get(start_node, 0) == 0:
+            found_cyc = _find_cycle(start_node)
+            if found_cyc:
+                return [str(nodes[k]["ref"]) for k in found_cyc]
+    return []
+
+def resolve_dependency_statuses(
+    base_dir: Path,
+    deps: list[str],
+    explicit_dir: str | None = None,
+) -> list[tuple[str, str, str]]:
+    results: list[tuple[str, str, str]] = []
+    b_res = base_dir.resolve()
+    ws_resolved = _workspace_root_cached(base_dir, explicit_dir=explicit_dir).resolve()
+    _task_map = _make_task_map_loader()
+    _resolve_ref = _make_ref_resolver(b_res, ws_resolved, explicit_dir=explicit_dir)
+    for ref in deps:
+        target_dir, tid = _resolve_ref(b_res, ref)
+        t = None if _missing_project_name(target_dir) is not None else _task_map(target_dir).get(tid)
+        if t is None:
+            results.append((ref, "MISSING", ""))
+        else:
+            st = str(t["status"])
+            results.append((ref, st, VALID_STATUSES.get(st, "")))
+    return results
+
+def build_dependency_dag(
+    base_dir: Path,
+    target_dir: Path,
+    task_id: str,
+    explicit_dir: str | None = None,
+    stop_at_done: bool = False,
+) -> dict[str, object]:
+    ws_resolved = _workspace_root_cached(base_dir, explicit_dir=explicit_dir).resolve()
+    disp_resolved = base_dir.resolve()
+    disp_is_proj = is_todo_project(disp_resolved)
+    _task_map = _make_task_map_loader()
+    _resolve_ref = _make_ref_resolver(disp_resolved, ws_resolved, explicit_dir=explicit_dir)
+    _format_ref = _make_ref_formatter(disp_resolved, ws_resolved, disp_resolved, disp_is_proj)
 
     root = (target_dir.resolve(), task_id.strip().upper())
     nodes: dict[tuple[Path, str], dict[str, object]] = {}
@@ -2277,37 +2322,7 @@ def build_dependency_dag(
             if in_degree[v] == 0:
                 heapq.heappush(avail, (order_idx.get(v, 0), str(nodes[v]["ref"]), v))
 
-    cycle: list[str] = []
-    if len(topo_order) < len(nodes):
-        cyclic_nodes = {u for u, deg in in_degree.items() if deg > 0}
-        state: dict[tuple[Path, str], int] = {}
-        stack: list[tuple[Path, str]] = []
-
-        def _find_cycle(u: tuple[Path, str]) -> list[tuple[Path, str]] | None:
-            state[u] = 1
-            stack.append(u)
-            for nxt in prereqs[u]:
-                if nxt not in cyclic_nodes:
-                    continue
-                st_nxt = state.get(nxt, 0)
-                if st_nxt == 1:
-                    idx_start = stack.index(nxt)
-                    return list(reversed(stack[idx_start:] + [nxt]))
-                if st_nxt == 0:
-                    res = _find_cycle(nxt)
-                    if res:
-                        return res
-            stack.pop()
-            state[u] = 2
-            return None
-
-        ordered_cyclic = sorted(cyclic_nodes, key=lambda k: order_idx.get(k, 0))
-        for start_node in ordered_cyclic:
-            if state.get(start_node, 0) == 0:
-                found_cyc = _find_cycle(start_node)
-                if found_cyc:
-                    cycle = [str(nodes[k]["ref"]) for k in found_cyc]
-                    break
+    cycle = _find_dag_cycle(in_degree, prereqs, nodes, order_idx) if len(topo_order) < len(nodes) else []
 
     return {
         "root": root,
@@ -2519,67 +2534,16 @@ def build_execution_chain_dag(
     else:
         _add_seed_dir(b_res)
 
-    shared = _ACTIVE_DISCOVERY
-    task_cache: dict[Path, dict[str, dict[str, object]]] = (
-        shared.task_maps if shared is not None else {}
+    _task_map = _make_task_map_loader()
+    _resolve_ref = _make_ref_resolver(
+        b_res,
+        ws_resolved,
+        explicit_dir=explicit_dir,
+        alias_lookup=alias_lookup,
+        project_lookup=project_lookup,
+        base_has_cfg=has_cfg,
     )
-
-    def _task_map(proj_dir: Path) -> dict[str, dict[str, object]]:
-        p_res = proj_dir.resolve()
-        if p_res not in task_cache:
-            mapping: dict[str, dict[str, object]] = {}
-            if is_todo_project(p_res):
-                for t in collect_all_tasks(p_res):
-                    mapping[str(t["id"]).upper()] = t
-            task_cache[p_res] = mapping
-        return task_cache[p_res]
-
-    ref_dir_cache: dict[tuple[Path, str], Path] = {}
-    fmt_ref_cache: dict[tuple[Path, str], str] = {}
-
-    def _resolve_ref(cur_dir: Path, ref: str) -> tuple[Path, str]:
-        pm = PROJECT_TASK_RE.match(ref)
-        if pm:
-            c_res = cur_dir.resolve()
-            proj_name = pm.group(1).strip().replace("\\", "/").strip("/")
-            tid = pm.group(2).upper()
-            r_key = (c_res, proj_name)
-            cand = ref_dir_cache.get(r_key)
-            if cand is None:
-                c_explicit = explicit_dir if c_res == b_res else str(c_res)
-                c_has_cfg = has_todo_projects_config(c_res, explicit_dir=c_explicit)
-                if c_res == b_res and proj_name in alias_lookup:
-                    cand = alias_lookup[proj_name]
-                else:
-                    ext_alias = (
-                        lookup_external_alias(c_res, ws_resolved, proj_name)
-                        if c_has_cfg
-                        else None
-                    )
-                    if ext_alias is not None and is_todo_project(ext_alias):
-                        cand = ext_alias
-                    elif c_has_cfg and has_cfg and proj_name in project_lookup:
-                        cand = project_lookup[proj_name]
-                    else:
-                        cand = c_res / "__missing_project__" / proj_name
-                ref_dir_cache[r_key] = cand
-            return cand, tid
-        return cur_dir.resolve(), ref.upper()
-
-    def _format_ref(node_key: tuple[Path, str]) -> str:
-        cached = fmt_ref_cache.get(node_key)
-        if cached is not None:
-            return cached
-        ndir, ntid = node_key
-        missing_proj = _missing_project_name(ndir)
-        if missing_proj is not None:
-            res = f"{missing_proj}:{ntid}"
-        elif disp_is_proj and ndir == disp_resolved:
-            res = ntid
-        else:
-            res = f"{project_display_name(ndir, ws_resolved, b_res)}:{ntid}"
-        fmt_ref_cache[node_key] = res
-        return res
+    _format_ref = _make_ref_formatter(b_res, ws_resolved, disp_resolved, disp_is_proj)
 
     seeds: list[tuple[Path, str]] = []
     for p_res in seed_dirs:
@@ -2818,37 +2782,7 @@ def build_execution_chain_dag(
         for p in prereqs.get(u, []):
             done_nodes[u] |= done_nodes.get(p, set())
 
-    cycle: list[str] = []
-    if len(topo_order) < len(open_nodes):
-        cyclic_nodes = {u for u, deg in in_degree.items() if deg > 0}
-        state: dict[tuple[Path, str], int] = {}
-        stack: list[tuple[Path, str]] = []
-
-        def _find_cycle(u: tuple[Path, str]) -> list[tuple[Path, str]] | None:
-            state[u] = 1
-            stack.append(u)
-            for nxt in prereqs[u]:
-                if nxt not in cyclic_nodes:
-                    continue
-                st_nxt = state.get(nxt, 0)
-                if st_nxt == 1:
-                    idx_start = stack.index(nxt)
-                    return list(reversed(stack[idx_start:] + [nxt]))
-                if st_nxt == 0:
-                    res = _find_cycle(nxt)
-                    if res:
-                        return res
-            stack.pop()
-            state[u] = 2
-            return None
-
-        ordered_cyclic = sorted(cyclic_nodes, key=lambda k: (order_idx.get(k, 0), _canon_ref_key(k)))
-        for start_node in ordered_cyclic:
-            if state.get(start_node, 0) == 0:
-                found_cyc = _find_cycle(start_node)
-                if found_cyc:
-                    cycle = [str(nodes[k]["ref"]) for k in found_cyc]
-                    break
+    cycle = _find_dag_cycle(in_degree, prereqs, nodes, order_idx) if len(topo_order) < len(open_nodes) else []
 
     target_project = None if is_orch else b_res
     scope_dirs = [target_project] if target_project is not None else list(seed_dirs)
@@ -3690,7 +3624,7 @@ def build_chain_milestone_tree(
                 tree["children"] = [*cur_children, *extra_children]
         return tree
 
-    # Fallback when root itself was filtered out (e.g. --role filter or --limit truncation)
+    # Fallback when root itself was filtered out (e.g. status/prefix filter or --limit truncation)
     fallback_children: list[dict[str, object]] = []
     out_deg_in_disp: dict[tuple[Path, str], int] = {u: 0 for u in display_nodes}
     for u in display_nodes:
@@ -3741,25 +3675,13 @@ def build_chain_milestone_tree(
         "children": fallback_children,
     }
 
-def flatten_chain_tree_ordered_nodes(tree: dict[str, object]) -> list[tuple[Path, str]]:
-    ordered: list[tuple[Path, str]] = []
-    for child in tree.get("children", []):  # type: ignore[union-attr]
-        if not isinstance(child, dict):
-            continue
-        if child.get("kind") == "subchain":
-            ordered.extend(flatten_chain_tree_ordered_nodes(child))
-        elif child.get("kind") == "task":
-            u = child.get("node")
-            if isinstance(u, tuple):
-                ordered.append(u)
-    return ordered
-
 def plan_execution_chains(
     dag: dict[str, object],
     include_hold: bool = False,
     ready_only: bool = False,
     limit: int | None = None,
     include_done: bool = False,
+    build_trees: bool = False,
 ) -> dict[str, object]:
     nodes: dict[tuple[Path, str], dict[str, object]] = dag["nodes"]  # type: ignore[assignment]
     prereqs: dict[tuple[Path, str], list[tuple[Path, str]]] = dag["prereqs"]  # type: ignore[assignment]
@@ -3880,15 +3802,19 @@ def plan_execution_chains(
             base_display_nodes = [*ordered_done, *comp_open]
         else:
             base_display_nodes = list(comp_open)
-        chain_tree = build_chain_milestone_tree(
-            root=root,
-            display_nodes=base_display_nodes,
-            nodes=nodes,
-            prereqs=prereqs,
-            done_nodes=done_nodes,
-            direct_done_deps=direct_done_deps,
-            done_graph_prereqs=done_graph_prereqs,
-            include_done=show_done,
+        chain_tree: dict[str, object] | None = (
+            build_chain_milestone_tree(
+                root=root,
+                display_nodes=base_display_nodes,
+                nodes=nodes,
+                prereqs=prereqs,
+                done_nodes=done_nodes,
+                direct_done_deps=direct_done_deps,
+                done_graph_prereqs=done_graph_prereqs,
+                include_done=show_done,
+            )
+            if (build_trees and not ready_only)
+            else None
         )
         display_nodes = list(base_display_nodes)
 
@@ -4141,7 +4067,7 @@ def plan_execution_chains(
                 break
             take = comp[:rem]
             limited_chains.append(take)
-            limited_stats.append({**entry, "nodes": take})
+            limited_stats.append({**entry, "nodes": take, "tree": entry["tree"] if take == comp else None})
             rem -= len(take)
         limited_standalone = standalone[:rem] if rem > 0 else []
         chains = limited_chains
@@ -6141,6 +6067,7 @@ def cmd_chain(
         ready_only=ready,
         limit=(None if (has_active_filter or target_project is not None) else limit),
         include_done=include_done,
+        build_trees=tree,
     )
     active_nodes: list[tuple[Path, str]] = plan["active_nodes"]  # type: ignore[assignment]
     active_unblocks: dict[tuple[Path, str], int] = plan["active_unblocks"]  # type: ignore[assignment]
@@ -6626,6 +6553,9 @@ def cmd_chain(
                 comp_nodes: list[tuple[Path, str]],
                 st_info: dict[str, object],
             ) -> dict[str, object]:
+                prebuilt = st_info.get("tree")
+                if isinstance(prebuilt, dict) and comp_nodes == st_info.get("nodes"):
+                    return prebuilt
                 r_key = st_info.get("root")
                 t_root: tuple[Path, str] = (
                     r_key
@@ -6702,12 +6632,18 @@ def cmd_chain(
                         out_nodes.append(ch_item["node"])  # type: ignore[arg-type]
                 return out_nodes
 
-            chain_trees = [_build_chain_tree(c_nodes, c_info) for c_nodes, c_info in chains_with_stats]
-            sim_seen_done_count: set[tuple[Path, str]] = set()
-            total_rows = len(standalone) + sum(
-                _count_tree_rows(ct, sim_seen_done_count) if tree else len(c_nodes)
-                for (c_nodes, _), ct in zip(chains_with_stats, chain_trees)
+            chain_trees: list[dict[str, object]] = (
+                [_build_chain_tree(c_nodes, c_info) for c_nodes, c_info in chains_with_stats]
+                if tree
+                else []
             )
+            if tree:
+                sim_seen_done_count: set[tuple[Path, str]] = set()
+                total_rows = len(standalone) + sum(
+                    _count_tree_rows(ct, sim_seen_done_count) for ct in chain_trees
+                )
+            else:
+                total_rows = len(standalone) + sum(len(c_nodes) for c_nodes, _ in chains_with_stats)
             rendered_done_milestones: set[tuple[Path, str]] = set()
             num_w_box[0] = len(str(max(1, total_rows)))
             if tree:
@@ -6790,133 +6726,132 @@ def cmd_chain(
                 if search_pat is not None and not chain_dimmed:
                     styled_hdr = _highlight_search_matches(styled_hdr, search_pat, use_color=use_color)
                 sys.stdout.write(styled_hdr)
-                chain_tree = chain_trees[chain_idx - 1]
-
-                sim_seen_lead = set(rendered_done_milestones)
-
-                def _max_lead_width(
-                    t_node: dict[str, object],
-                    active_bars: list[bool],
-                    sim_idx: int,
-                ) -> tuple[int, int]:
-                    max_w = 0
-                    ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
-                    for c_i, ch_item in enumerate(ch_list):
-                        is_last_c = c_i == len(ch_list) - 1
-                        if ch_item.get("kind") == "subchain":
-                            m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
-                            if _should_collapse_done_subchain(ch_item, sim_seen_lead):
-                                sim_seen_lead.add(m_node)
-                                continue
-                            if _is_done_subchain(ch_item):
-                                sim_seen_lead.add(m_node)
-                            sub_w, sim_idx = _max_lead_width(
-                                ch_item,
-                                [*active_bars, not is_last_c],
-                                sim_idx,
-                            )
-                            if sub_w > max_w:
-                                max_w = sub_w
-                        else:
-                            u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
-                            bars = "".join("│   " if b else "    " for b in active_bars)
-                            is_closing = bool(ch_item.get("is_closing")) and is_last_c
-                            conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
-                            cell = _lead_cell(f"{bars}{conn}", sim_idx, str(nodes[u_node]["ref"]))
-                            cw = _display_width(cell)
-                            if cw > max_w:
-                                max_w = cw
-                            sim_idx += 1
-                    return max_w, sim_idx
-
-                chain_lead_w, _ = _max_lead_width(chain_tree, [], row_idx)
-
-                def _render_chain_tree_children(
-                    t_node: dict[str, object],
-                    active_bars: list[bool],
-                    cur_idx: int,
-                ) -> int:
-                    ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
-                    for c_i, ch_item in enumerate(ch_list):
-                        is_last_c = c_i == len(ch_list) - 1
-                        bars = "".join("│   " if b else "    " for b in active_bars)
-                        if ch_item.get("kind") == "subchain":
-                            m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
-                            m_ref = str(ch_item.get("milestone_ref") or nodes[m_node]["ref"])
-                            m_title = str(ch_item.get("milestone_title") or nodes[m_node]["title"])
-                            m_pct = int(ch_item.get("progress_pct", 0))
-                            m_done = int(ch_item.get("done_count", 0))
-                            m_open = int(ch_item.get("open_count", 0))
-                            sub_nodes: set[tuple[Path, str]] = ch_item.get("subtree_nodes", {m_node})  # type: ignore[assignment]
-                            sub_hl = any(_is_highlighted_node(su) for su in sub_nodes)
-                            sub_dim = bool(
-                                focused and has_active_filter and not any(_node_matches_filter(su) for su in sub_nodes)
-                            )
-                            collapsed_done = _should_collapse_done_subchain(ch_item, rendered_done_milestones)
-                            if _is_done_subchain(ch_item):
-                                rendered_done_milestones.add(m_node)
-                            sub_conn = "└── " if is_last_c else "├── "
-                            sub_prefix = f"  {bars}{sub_conn}"
-                            sub_cont_bars = "".join(
-                                "│   " if b else "    " for b in [*active_bars, not is_last_c]
-                            )
-                            sub_cont_prefix = f"  {sub_cont_bars}" if sub_cont_bars.strip() else "    "
-                            m_total = m_done + m_open
-                            sub_stat_tag = f"{m_pct}% · {m_done}/{m_total} ·"
-                            if collapsed_done:
-                                sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title} (✅ DONE — see above)"
-                            else:
-                                sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title}:"
-                            sub_hdr = (
-                                _wrap_table_row(
-                                    sub_prefix,
-                                    sub_desc,
-                                    term_width,
-                                    cont_prefix=sub_cont_prefix,
-                                )
-                                + "\n"
-                            )
-                            styled_sub = _style_chain_header_line(
-                                sub_hdr,
-                                is_external=sub_dim,
-                                is_done=(str(nodes[m_node]["status"]) == "DONE"),
-                                is_highlighted=sub_hl,
-                                use_color=use_color,
-                            )
-                            if search_pat is not None and not sub_dim:
-                                styled_sub = _highlight_search_matches(styled_sub, search_pat, use_color=use_color)
-                            sys.stdout.write(styled_sub)
-                            if not collapsed_done:
-                                cur_idx = _render_chain_tree_children(
-                                    ch_item,
-                                    [*active_bars, not is_last_c],
-                                    cur_idx,
-                                )
-                        else:
-                            u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
-                            is_closing = bool(ch_item.get("is_closing")) and is_last_c
-                            conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
-                            t_pref = f"{bars}{conn}"
-                            row_bars = [*active_bars, not is_last_c]
-                            cont_bars_str = "".join("│   " if b else "    " for b in row_bars)
-                            c_pref = f"  {cont_bars_str}" if any(row_bars) else None
-                            sys.stdout.write(
-                                _format_row(
-                                    cur_idx,
-                                    u_node,
-                                    also_in_refs=also_in_map.get(u_node),
-                                    tree_prefix=t_pref,
-                                    cont_prefix=c_pref,
-                                    lead_col_width=chain_lead_w,
-                                    badge_col_width=unified_badge_w,
-                                    left_indent="  ",
-                                    wrap_lead=False,
-                                )
-                            )
-                            cur_idx += 1
-                    return cur_idx
 
                 if tree:
+                    chain_tree = chain_trees[chain_idx - 1]
+                    sim_seen_lead = set(rendered_done_milestones)
+
+                    def _max_lead_width(
+                        t_node: dict[str, object],
+                        active_bars: list[bool],
+                        sim_idx: int,
+                    ) -> tuple[int, int]:
+                        max_w = 0
+                        ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
+                        for c_i, ch_item in enumerate(ch_list):
+                            is_last_c = c_i == len(ch_list) - 1
+                            if ch_item.get("kind") == "subchain":
+                                m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
+                                if _should_collapse_done_subchain(ch_item, sim_seen_lead):
+                                    sim_seen_lead.add(m_node)
+                                    continue
+                                if _is_done_subchain(ch_item):
+                                    sim_seen_lead.add(m_node)
+                                sub_w, sim_idx = _max_lead_width(
+                                    ch_item,
+                                    [*active_bars, not is_last_c],
+                                    sim_idx,
+                                )
+                                if sub_w > max_w:
+                                    max_w = sub_w
+                            else:
+                                u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
+                                bars = "".join("│   " if b else "    " for b in active_bars)
+                                is_closing = bool(ch_item.get("is_closing")) and is_last_c
+                                conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
+                                cell = _lead_cell(f"{bars}{conn}", sim_idx, str(nodes[u_node]["ref"]))
+                                cw = _display_width(cell)
+                                if cw > max_w:
+                                    max_w = cw
+                                sim_idx += 1
+                        return max_w, sim_idx
+
+                    chain_lead_w, _ = _max_lead_width(chain_tree, [], row_idx)
+
+                    def _render_chain_tree_children(
+                        t_node: dict[str, object],
+                        active_bars: list[bool],
+                        cur_idx: int,
+                    ) -> int:
+                        ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
+                        for c_i, ch_item in enumerate(ch_list):
+                            is_last_c = c_i == len(ch_list) - 1
+                            bars = "".join("│   " if b else "    " for b in active_bars)
+                            if ch_item.get("kind") == "subchain":
+                                m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
+                                m_ref = str(ch_item.get("milestone_ref") or nodes[m_node]["ref"])
+                                m_title = str(ch_item.get("milestone_title") or nodes[m_node]["title"])
+                                m_pct = int(ch_item.get("progress_pct", 0))
+                                m_done = int(ch_item.get("done_count", 0))
+                                m_open = int(ch_item.get("open_count", 0))
+                                sub_nodes: set[tuple[Path, str]] = ch_item.get("subtree_nodes", {m_node})  # type: ignore[assignment]
+                                sub_hl = any(_is_highlighted_node(su) for su in sub_nodes)
+                                sub_dim = bool(
+                                    focused and has_active_filter and not any(_node_matches_filter(su) for su in sub_nodes)
+                                )
+                                collapsed_done = _should_collapse_done_subchain(ch_item, rendered_done_milestones)
+                                if _is_done_subchain(ch_item):
+                                    rendered_done_milestones.add(m_node)
+                                sub_conn = "└── " if is_last_c else "├── "
+                                sub_prefix = f"  {bars}{sub_conn}"
+                                sub_cont_bars = "".join(
+                                    "│   " if b else "    " for b in [*active_bars, not is_last_c]
+                                )
+                                sub_cont_prefix = f"  {sub_cont_bars}" if sub_cont_bars.strip() else "    "
+                                m_total = m_done + m_open
+                                sub_stat_tag = f"{m_pct}% · {m_done}/{m_total} ·"
+                                if collapsed_done:
+                                    sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title} (✅ DONE — see above)"
+                                else:
+                                    sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title}:"
+                                sub_hdr = (
+                                    _wrap_table_row(
+                                        sub_prefix,
+                                        sub_desc,
+                                        term_width,
+                                        cont_prefix=sub_cont_prefix,
+                                    )
+                                    + "\n"
+                                )
+                                styled_sub = _style_chain_header_line(
+                                    sub_hdr,
+                                    is_external=sub_dim,
+                                    is_done=(str(nodes[m_node]["status"]) == "DONE"),
+                                    is_highlighted=sub_hl,
+                                    use_color=use_color,
+                                )
+                                if search_pat is not None and not sub_dim:
+                                    styled_sub = _highlight_search_matches(styled_sub, search_pat, use_color=use_color)
+                                sys.stdout.write(styled_sub)
+                                if not collapsed_done:
+                                    cur_idx = _render_chain_tree_children(
+                                        ch_item,
+                                        [*active_bars, not is_last_c],
+                                        cur_idx,
+                                    )
+                            else:
+                                u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
+                                is_closing = bool(ch_item.get("is_closing")) and is_last_c
+                                conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
+                                t_pref = f"{bars}{conn}"
+                                row_bars = [*active_bars, not is_last_c]
+                                cont_bars_str = "".join("│   " if b else "    " for b in row_bars)
+                                c_pref = f"  {cont_bars_str}" if any(row_bars) else None
+                                sys.stdout.write(
+                                    _format_row(
+                                        cur_idx,
+                                        u_node,
+                                        also_in_refs=also_in_map.get(u_node),
+                                        tree_prefix=t_pref,
+                                        cont_prefix=c_pref,
+                                        lead_col_width=chain_lead_w,
+                                        badge_col_width=unified_badge_w,
+                                        left_indent="  ",
+                                        wrap_lead=False,
+                                    )
+                                )
+                                cur_idx += 1
+                        return cur_idx
                     row_idx = _render_chain_tree_children(chain_tree, [], row_idx)
                 else:
                     for fu in comp:
@@ -7017,12 +6952,6 @@ def _write_task_file(path: Path, content: str) -> None:
     with os.fdopen(fd, "w", encoding="utf-8", closefd=True) as f:
         f.write(content)
 
-def _default_todo_header(base_dir: Path) -> str:
-    return ""
-
-def _default_archive_header(base_dir: Path) -> str:
-    return ""
-
 def _commit_enabled(commit: bool) -> bool:
     env_commit = os.environ.get("TODO_MD_COMMIT", "").strip().lower() in ("1", "true", "yes")
     env_no_commit = os.environ.get("TODO_MD_NO_COMMIT", "").strip().lower() in ("1", "true", "yes")
@@ -7099,15 +7028,8 @@ def _sync_upstream(base_dir: Path) -> None:
 def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> None:
     if not _git_hooks_allowed(base_dir):
         return
-    git_dir = _project_dir_path(base_dir)
     try:
-        r_wt = subprocess.run(
-            ["git", "-C", str(git_dir), "rev-parse", "--is-inside-work-tree"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=False,
-        )
+        r_wt = _git_run(base_dir, "rev-parse", "--is-inside-work-tree")
     except OSError:
         return
     if r_wt.returncode != 0 or r_wt.stdout.strip() != "true":
@@ -7116,42 +7038,16 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
     existing = [p.name for p in pair if p.is_file()]
     if not existing:
         return
-    r_add = subprocess.run(
-        ["git", "-C", str(git_dir), "add", "--", *existing],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if r_add.returncode != 0:
+    if _git_run(base_dir, "add", "--", *existing).returncode != 0:
         return
-    r_st = subprocess.run(
-        ["git", "-C", str(git_dir), "status", "--porcelain", "--", *existing],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    )
+    r_st = _git_run(base_dir, "status", "--porcelain", "--", *existing)
     if r_st.returncode != 0 or not r_st.stdout.strip():
         return
     st_lines = r_st.stdout.splitlines()
     changed = [f for f in existing if any(line.endswith(f) for line in st_lines)] or existing
-    r_cm = subprocess.run(
-        ["git", "-C", str(git_dir), "commit", "--only", "-m", commit_msg, "--", *existing],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if r_cm.returncode != 0:
+    if _git_run(base_dir, "commit", "--only", "-m", commit_msg, "--", *existing).returncode != 0:
         return
-    r_sha = subprocess.run(
-        ["git", "-C", str(git_dir), "rev-parse", "--short", "HEAD"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    )
+    r_sha = _git_run(base_dir, "rev-parse", "--short", "HEAD")
     sha = f" ({r_sha.stdout.strip()})" if r_sha.returncode == 0 and r_sha.stdout.strip() else ""
     if not quiet:
         sys.stdout.write(f"{prog_name()}: committed {', '.join(changed)}{sha}: {commit_msg}\n")
@@ -7285,7 +7181,7 @@ def _format_heading(status: str, tid: str, title: str, note: str | None = None) 
         return f"# {emoji} [{status}] {tid}: {base_title} — *{final_note}*"
     return f"# {emoji} [{status}] {tid}: {base_title}"
 
-def _insert_task_section(file_path: Path, section_lines: list[str], default_header: str = "", prepend: bool = False) -> None:
+def _insert_task_section(file_path: Path, section_lines: list[str], prepend: bool = False) -> None:
     if not file_path.is_file() or not file_path.read_text(encoding="utf-8").strip():
         _write_task_file(file_path, "\n".join(section_lines) + "\n")
         return
@@ -7322,7 +7218,7 @@ def _parse_note_arg(rest: list[str]) -> tuple[list[str], str | None]:
     note: str | None = None
     i = 0
     while i < len(rest):
-        if rest[i] in ("-m", "--note", "--reason"):
+        if rest[i] == "-m":
             if i + 1 >= len(rest):
                 raise SystemExit(f"{prog_name()}: {rest[i]} requires an argument")
             note = rest[i + 1]
@@ -7480,14 +7376,9 @@ def cmd_transition(
         return rc
 
     _write_task_file(act_p.parent / source_file, updated_source_text)
-    default_hdrs = {
-        act_fname: _default_todo_header(base_dir),
-        arch_fname: _default_archive_header(base_dir),
-    }
     _insert_task_section(
         act_p.parent / dest_file,
         sec_lines,
-        default_hdrs.get(dest_file, ""),
         prepend=(dest_file == arch_fname or (promote_top and dest_file == act_fname)),
     )
     if dest_file == source_file:
@@ -7645,7 +7536,7 @@ def cmd_reopen(
         elif a.startswith("--status="):
             target_status = a.split("=", 1)[1].upper()
             i += 1
-        elif a in ("-m", "--note", "--reason"):
+        elif a == "-m":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             note = argv[i + 1]
@@ -7834,14 +7725,14 @@ def cmd_add(
             if not re.fullmatch(r"[A-Z]", prefix):
                 raise SystemExit(f"{prog}: invalid ID prefix {argv[i + 1]!r}; expected a single letter A-Z")
             i += 2
-        elif a in ("--status", "-s"):
+        elif a == "--status":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             status = argv[i + 1].upper()
             if status in ("WIP", "NEXT"):
                 prepend = True
             i += 2
-        elif a in ("-m", "--note", "--reason"):
+        elif a == "-m":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             note = argv[i + 1]
@@ -7851,25 +7742,21 @@ def cmd_add(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             body_parts.append(argv[i + 1])
             i += 2
-        elif a in ("--depends", "-d"):
+        elif a == "--depends":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             depends_raw.append(argv[i + 1])
             i += 2
-        elif a in ("-t", "--title"):
-            if i + 1 >= len(argv):
-                raise SystemExit(f"{prog}: {a} requires an argument")
-            pos.append(argv[i + 1])
-            i += 2
         elif a.startswith("-"):
-            can_be_dash_title = (
-                (len(pos) == 1 and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())))
+            next_is_known_or_end = i + 1 >= len(argv) or argv[i + 1] in ADD_KNOWN_OPTIONS
+            can_be_dash_title = next_is_known_or_end and (
+                len(pos) == 0
+                or (len(pos) == 1 and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())))
                 or (
                     len(pos) == 2
                     and not re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())
                     and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[1].strip()))
                 )
-                or (len(pos) == 0 and (i + 1 >= len(argv) or argv[i + 1] in ADD_KNOWN_OPTIONS))
             )
             if can_be_dash_title:
                 pos.append(a)
@@ -7913,7 +7800,7 @@ def cmd_add(
             raise SystemExit(f"{prog}: invalid ID prefix {first!r}; expected a single letter A-Z (e.g. F, B, P)")
     else:
         raise SystemExit(
-            f"{prog}: usage: {prog} --add [<PREFIX>] <TITLE> [-p PREFIX] [-q|--quiet] [--next] [--status STATUS] [-m NOTE] [-b BODY] [--depends SPEC]"
+            f"{prog}: usage: {prog} --add [<PREFIX>] <TITLE> [-p PREFIX] [-q|--quiet] [--next] [--status STATUS] [-m NOTE] [-b|--body BODY] [--depends SPEC]"
         )
 
     if not title:
@@ -7936,7 +7823,7 @@ def cmd_add(
 
     if not arch_p.exists():
         _write_task_file(arch_p, "")
-    _insert_task_section(act_p, sec_lines, _default_todo_header(base_dir), prepend=prepend)
+    _insert_task_section(act_p, sec_lines, prepend=prepend)
     if quiet:
         sys.stdout.write(f"{tid}\n")
     else:
@@ -7975,7 +7862,7 @@ def cmd_edit(
             new_status = "NEXT"
             promote_top = True
             i += 1
-        elif a in ("--status", "-s"):
+        elif a == "--status":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             new_status = argv[i + 1].strip().upper()
@@ -7990,7 +7877,7 @@ def cmd_edit(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             new_title = argv[i + 1]
             i += 2
-        elif a in ("-m", "--note", "--reason"):
+        elif a == "-m":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             note = argv[i + 1]
@@ -8002,7 +7889,7 @@ def cmd_edit(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             body_parts.append(argv[i + 1])
             i += 2
-        elif a in ("--depends", "-d"):
+        elif a == "--depends":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             if depends_raw is None:
@@ -8027,13 +7914,13 @@ def cmd_edit(
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
         raise SystemExit(
-            f"{prog}: usage: {prog} --edit <ID>... [--next] [--status STATUS] [-t TITLE] [-m NOTE] [-b BODY] [--depends SPEC]"
+            f"{prog}: usage: {prog} --edit <ID>... [--next] [--status STATUS] [-t|--title TITLE] [-m NOTE] [-b|--body BODY] [--depends SPEC]"
         )
     body = _resolve_body_arg(body_parts or None)
     depends_clauses = _normalize_depends_clauses(depends_raw) if depends_raw is not None else None
     if new_status is None and new_title is None and note is None and body is None and depends_clauses is None:
         raise SystemExit(
-            f"{prog}: --edit requires at least one of --next, --status STATUS, -t TITLE, -m NOTE, -b BODY, --depends, or stdin"
+            f"{prog}: --edit requires at least one of --next, --status STATUS, -t/--title TITLE, -m NOTE, -b/--body BODY, --depends, or stdin"
         )
     targets = _dedup_targets(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
@@ -8164,7 +8051,7 @@ def cmd_append(
         if a in ("--commit", "-c"):
             commit = True
             i += 1
-        elif a in ("-b", "--body", "-m", "--note"):
+        elif a in ("-b", "--body"):
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             body_parts.append(argv[i + 1])
@@ -8177,10 +8064,10 @@ def cmd_append(
 
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
-        raise SystemExit(f"{prog}: usage: {prog} --append <ID>... [-b TEXT]")
+        raise SystemExit(f"{prog}: usage: {prog} --append <ID>... [-b|--body TEXT]")
     body = _resolve_body_arg(body_parts or None)
     if not body or not body.strip():
-        raise SystemExit(f"{prog}: --append requires non-empty text via -b TEXT or stdin")
+        raise SystemExit(f"{prog}: --append requires non-empty text via -b/--body TEXT or stdin")
     targets = _dedup_targets(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     )
@@ -9833,7 +9720,6 @@ MUTATING_COMMAND_FLAGS = frozenset({
     "--promote",
     "--done",
     "--cancel",
-    "--canceled",
     "--reopen",
     "--init",
     "--check",
@@ -9849,12 +9735,8 @@ ALWAYS_VALUE_OPTIONS = frozenset({
     "-f",
     "--file",
     "-m",
-    "--note",
-    "--reason",
     "-b",
     "--body",
-    "--title",
-    "-d",
     "--depends",
     "-s",
     "--search",
@@ -9864,8 +9746,6 @@ ALWAYS_VALUE_OPTIONS = frozenset({
 
 STATUS_MODIFIER_FLAGS = frozenset({
     "-m",
-    "--note",
-    "--reason",
     "--reopen",
     "-c",
     "--commit",
@@ -9880,16 +9760,10 @@ ADD_KNOWN_OPTIONS = frozenset({
     "-p",
     "--prefix",
     "--status",
-    "-s",
     "-m",
-    "--note",
-    "--reason",
     "-b",
     "--body",
     "--depends",
-    "-d",
-    "-t",
-    "--title",
 })
 
 
@@ -9943,7 +9817,7 @@ def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
 
         takes_val = (
             a in ALWAYS_VALUE_OPTIONS
-            or (a == "-t" and (has_edit or has_add))
+            or (a in ("-t", "--title") and has_edit)
             or (a == "-n" and not (has_add or has_edit))
             or (
                 a == "--status"
@@ -9956,8 +9830,6 @@ def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
         )
         if takes_val:
             tokens.append((a, False))
-            if a in ("-t", "--title") and has_add:
-                add_has_title = True
             if i + 1 < len(args):
                 tokens.append((args[i + 1], True))
                 i += 2
@@ -9982,7 +9854,7 @@ def _classify_cli_tokens(args: list[str]) -> list[tuple[str, bool]]:
             # Token starts with '-': if preceded by <PREFIX> (e.g. `todo --add F "-B"`),
             # or if it is the sole remaining argument (e.g. `todo --add "-B"`), treat as <TITLE>.
             next_is_known_opt = (i + 1 >= len(args)) or (args[i + 1] in ADD_KNOWN_OPTIONS)
-            if add_seen_prefix or (next_is_known_opt and a not in ("-h", "--help", "-V", "--version")):
+            if next_is_known_opt and (add_seen_prefix or a not in ("-h", "--help", "-V", "--version")):
                 add_has_title = True
                 tokens.append((a, True))
                 i += 1
@@ -10027,7 +9899,7 @@ def _is_mutating_status_invocation(
         a, is_val = tokens[i]
         if not is_val and a == "--status":
             i += 1
-        elif not is_val and a in ("-m", "--note", "--reason"):
+        elif not is_val and a == "-m":
             i += 2
         elif not is_val and a == "--reopen":
             i += 1
@@ -10049,7 +9921,6 @@ def _is_mutating_status_invocation(
 
 
 def _extract_session_role(
-    prog: str,
     args: list[str],
     classified: list[tuple[str, bool]] | None = None,
 ) -> tuple[str | None, list[str]]:
@@ -10231,7 +10102,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
         base_dir = context_dir
 
     with task_file_override(file_pair, context_dir=context_dir):
-        bundle.role, args = _extract_session_role(prog, [a for a, _ in rem_tokens], classified=rem_tokens)
+        bundle.role, args = _extract_session_role([a for a, _ in rem_tokens], classified=rem_tokens)
         tokens = _classify_cli_tokens(args)
         flag_tokens = [a for a, is_val in tokens if not is_val]
 
@@ -10372,8 +10243,8 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 explicit_dir=explicit_dir,
             )
 
-        if "--cancel" in flag_tokens or "--canceled" in flag_tokens:
-            rest = _strip_all_flags(tokens, {"--cancel", "--canceled"})
+        if "--cancel" in flag_tokens:
+            rest = _strip_all_flags(tokens, {"--cancel"})
             pos, note = _parse_note_arg(rest)
             bad_flags = [p for p in pos if p.startswith("-")]
             if bad_flags:

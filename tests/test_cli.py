@@ -88,6 +88,9 @@ class TestCli(TodoMdTestCase):
         self.assertIn("--rename <OLD> <NEW|P>...", rh.stdout)
         self.assertIn("--edit <ID>... [opts]", rh.stdout)
         self.assertIn("--append <ID>... [-b TEXT|-]", rh.stdout)
+        for doc_frag in ("-b/--body", "-t/--title TITLE", "TODO_MD_NAME", "TODO_MD_INSTALL_DIR"):
+            with self.subTest(doc_frag=doc_frag):
+                self.assertIn(doc_frag, flat)
         self.assertNotIn("files [<ID>...]", rh.stdout)
         self.assertNotIn("check-update", rh.stdout)
         self.assertNotIn("--highlight", rh.stdout)
@@ -229,8 +232,12 @@ class TestCli(TodoMdTestCase):
             "TODO_MD_BUNDLE",
             "TODO_MD_PLAIN",
             "TODO_MD_UPDATE_URL",
+            "TODO_MD_NAME",
+            "TODO_MD_INSTALL_DIR",
         ):
             self.assertIn(f"`{env_var}`", readme)
+        self.assertIn("`-b`/`--body`", readme)
+        self.assertIn("`-t`/`--title TITLE`", readme)
 
     def test_help_structured_sections_and_alignment(self):
         rh = self._run_subprocess([str(SCRIPT), "--help"], check=True)
@@ -596,7 +603,7 @@ class TestCli(TodoMdTestCase):
         self.assertNotEqual(r_miss.returncode, 0)
         self.assertIn("Task: F1", r_miss.stdout)
 
-        # Contextual focus (-f / --focused): renders full Quest-Log with matched tasks normal and non-matching dimmed,
+        # Contextual focus (-F / --focused): renders full Quest-Log with matched tasks normal and non-matching dimmed,
         # plus Next actionable for a single ID
         env_color = {**os.environ, "FORCE_COLOR": "1"}
         env_color.pop("NO_COLOR", None)
@@ -641,7 +648,7 @@ class TestCli(TodoMdTestCase):
         self._run([str(SCRIPT), "--add", "Docs polish", "--next", "--depends", "F1"], cwd=str(proj), check=True)
         self._run([str(SCRIPT), "--add", "Unrelated cleanup", "--next"], cwd=str(proj), check=True)
 
-        # Body match without -f shows only matching tasks
+        # Body match without -F shows only matching tasks
         out = self._run([str(SCRIPT), "--search", "tokenizer"], cwd=str(proj), check=True).stdout
         self.assertIn("Parser rewrite", out)
         self.assertEqual(self._row_refs(out), ["F1"])
@@ -663,7 +670,7 @@ class TestCli(TodoMdTestCase):
         self.assertIn("Mentions \033[1;93mtokenizer\033[0m details.", out_card_s)
         self.assertNotEqual(self._run([str(SCRIPT), "F1", "-s", "nonexistent"], cwd=str(proj)).returncode, 0)
 
-        # Combining -s with -f: non-matching rows dim to gray while matched rows stay white with bold-yellow spans
+        # Combining -s with -F: non-matching rows dim to gray while matched rows stay white with bold-yellow spans
         out_sf = self._run([str(SCRIPT), "-s", "rewrite", "-F"], cwd=str(proj), env=env_color, check=True).stdout
         sf_f1 = [ln for ln in out_sf.splitlines() if "Parser" in ln][0]
         sf_f3 = [ln for ln in out_sf.splitlines() if "Unrelated cleanup" in ln][0]
@@ -909,10 +916,14 @@ class TestCli(TodoMdTestCase):
         self._run([str(SCRIPT), "--done", "F1", "-m", "--done"], cwd=str(proj), check=True)
         self.assertIn("# 🔎 [REVIEW] F1: Flag tokens in body — *--done*", (proj / "TODO.md").read_text(encoding="utf-8"))
 
-        # `-t <TITLE>` placed before `--edit` when <TITLE> is "--add"
+        # `-t/--title <TITLE>` placed before `--edit` when <TITLE> is "--add"
         self.assertEqual(
             self.todo_md_mod._classify_cli_tokens(["-t", "--add", "--edit", "F1"]),
             [("-t", False), ("--add", True), ("--edit", False), ("F1", False)],
+        )
+        self.assertEqual(
+            self.todo_md_mod._classify_cli_tokens(["--title", "--add", "--edit", "F1"]),
+            [("--title", False), ("--add", True), ("--edit", False), ("F1", False)],
         )
         self._run([str(SCRIPT), "-t", "--add", "--edit", "F1"], cwd=str(proj), check=True)
         self.assertIn("F1: --add — *--done*", (proj / "TODO.md").read_text(encoding="utf-8"))
@@ -1202,6 +1213,30 @@ class TestCli(TodoMdTestCase):
             self._run([str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--next-id"], check=True).stdout.strip(),
             "F1",
         )
+
+    def test_dead_symbols_removed_and_helper_signatures(self):
+        import inspect
+
+        mod = self.todo_md_mod
+        for removed_name in (
+            "HELP_COMMANDS",
+            "flatten_chain_tree_ordered_nodes",
+            "_default_todo_header",
+            "_default_archive_header",
+        ):
+            with self.subTest(removed_name=removed_name):
+                self.assertFalse(hasattr(mod, removed_name))
+        self.assertEqual(
+            tuple(inspect.signature(mod._insert_task_section).parameters),
+            ("file_path", "section_lines", "prepend"),
+        )
+        self.assertEqual(
+            tuple(inspect.signature(mod._extract_session_role).parameters),
+            ("args", "classified"),
+        )
+        role, rem = mod._extract_session_role(["F1", "role=plan"])
+        self.assertEqual(role, "plan")
+        self.assertEqual(rem, ["F1"])
 
 
 if __name__ == "__main__":

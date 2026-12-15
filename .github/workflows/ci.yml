@@ -24,6 +24,7 @@ jobs:
           bash -n install.sh
           python3 build.py --check
           python3 -m unittest discover -s tests
+          ./todo --check
       - name: Verify release tag matches VERSION
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

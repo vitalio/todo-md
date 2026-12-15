@@ -19,12 +19,6 @@ def _write_task_file(path: Path, content: str) -> None:
     with os.fdopen(fd, "w", encoding="utf-8", closefd=True) as f:
         f.write(content)
 
-def _default_todo_header(base_dir: Path) -> str:
-    return ""
-
-def _default_archive_header(base_dir: Path) -> str:
-    return ""
-
 def _commit_enabled(commit: bool) -> bool:
     env_commit = os.environ.get("TODO_MD_COMMIT", "").strip().lower() in ("1", "true", "yes")
     env_no_commit = os.environ.get("TODO_MD_NO_COMMIT", "").strip().lower() in ("1", "true", "yes")
@@ -101,15 +95,8 @@ def _sync_upstream(base_dir: Path) -> None:
 def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> None:
     if not _git_hooks_allowed(base_dir):
         return
-    git_dir = _project_dir_path(base_dir)
     try:
-        r_wt = subprocess.run(
-            ["git", "-C", str(git_dir), "rev-parse", "--is-inside-work-tree"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=False,
-        )
+        r_wt = _git_run(base_dir, "rev-parse", "--is-inside-work-tree")
     except OSError:
         return
     if r_wt.returncode != 0 or r_wt.stdout.strip() != "true":
@@ -118,42 +105,16 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
     existing = [p.name for p in pair if p.is_file()]
     if not existing:
         return
-    r_add = subprocess.run(
-        ["git", "-C", str(git_dir), "add", "--", *existing],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if r_add.returncode != 0:
+    if _git_run(base_dir, "add", "--", *existing).returncode != 0:
         return
-    r_st = subprocess.run(
-        ["git", "-C", str(git_dir), "status", "--porcelain", "--", *existing],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    )
+    r_st = _git_run(base_dir, "status", "--porcelain", "--", *existing)
     if r_st.returncode != 0 or not r_st.stdout.strip():
         return
     st_lines = r_st.stdout.splitlines()
     changed = [f for f in existing if any(line.endswith(f) for line in st_lines)] or existing
-    r_cm = subprocess.run(
-        ["git", "-C", str(git_dir), "commit", "--only", "-m", commit_msg, "--", *existing],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if r_cm.returncode != 0:
+    if _git_run(base_dir, "commit", "--only", "-m", commit_msg, "--", *existing).returncode != 0:
         return
-    r_sha = subprocess.run(
-        ["git", "-C", str(git_dir), "rev-parse", "--short", "HEAD"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    )
+    r_sha = _git_run(base_dir, "rev-parse", "--short", "HEAD")
     sha = f" ({r_sha.stdout.strip()})" if r_sha.returncode == 0 and r_sha.stdout.strip() else ""
     if not quiet:
         sys.stdout.write(f"{prog_name()}: committed {', '.join(changed)}{sha}: {commit_msg}\n")
@@ -287,7 +248,7 @@ def _format_heading(status: str, tid: str, title: str, note: str | None = None) 
         return f"# {emoji} [{status}] {tid}: {base_title} — *{final_note}*"
     return f"# {emoji} [{status}] {tid}: {base_title}"
 
-def _insert_task_section(file_path: Path, section_lines: list[str], default_header: str = "", prepend: bool = False) -> None:
+def _insert_task_section(file_path: Path, section_lines: list[str], prepend: bool = False) -> None:
     if not file_path.is_file() or not file_path.read_text(encoding="utf-8").strip():
         _write_task_file(file_path, "\n".join(section_lines) + "\n")
         return
@@ -324,7 +285,7 @@ def _parse_note_arg(rest: list[str]) -> tuple[list[str], str | None]:
     note: str | None = None
     i = 0
     while i < len(rest):
-        if rest[i] in ("-m", "--note", "--reason"):
+        if rest[i] == "-m":
             if i + 1 >= len(rest):
                 raise SystemExit(f"{prog_name()}: {rest[i]} requires an argument")
             note = rest[i + 1]
@@ -482,14 +443,9 @@ def cmd_transition(
         return rc
 
     _write_task_file(act_p.parent / source_file, updated_source_text)
-    default_hdrs = {
-        act_fname: _default_todo_header(base_dir),
-        arch_fname: _default_archive_header(base_dir),
-    }
     _insert_task_section(
         act_p.parent / dest_file,
         sec_lines,
-        default_hdrs.get(dest_file, ""),
         prepend=(dest_file == arch_fname or (promote_top and dest_file == act_fname)),
     )
     if dest_file == source_file:
@@ -647,7 +603,7 @@ def cmd_reopen(
         elif a.startswith("--status="):
             target_status = a.split("=", 1)[1].upper()
             i += 1
-        elif a in ("-m", "--note", "--reason"):
+        elif a == "-m":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             note = argv[i + 1]
@@ -836,14 +792,14 @@ def cmd_add(
             if not re.fullmatch(r"[A-Z]", prefix):
                 raise SystemExit(f"{prog}: invalid ID prefix {argv[i + 1]!r}; expected a single letter A-Z")
             i += 2
-        elif a in ("--status", "-s"):
+        elif a == "--status":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             status = argv[i + 1].upper()
             if status in ("WIP", "NEXT"):
                 prepend = True
             i += 2
-        elif a in ("-m", "--note", "--reason"):
+        elif a == "-m":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             note = argv[i + 1]
@@ -853,25 +809,21 @@ def cmd_add(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             body_parts.append(argv[i + 1])
             i += 2
-        elif a in ("--depends", "-d"):
+        elif a == "--depends":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             depends_raw.append(argv[i + 1])
             i += 2
-        elif a in ("-t", "--title"):
-            if i + 1 >= len(argv):
-                raise SystemExit(f"{prog}: {a} requires an argument")
-            pos.append(argv[i + 1])
-            i += 2
         elif a.startswith("-"):
-            can_be_dash_title = (
-                (len(pos) == 1 and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())))
+            next_is_known_or_end = i + 1 >= len(argv) or argv[i + 1] in ADD_KNOWN_OPTIONS
+            can_be_dash_title = next_is_known_or_end and (
+                len(pos) == 0
+                or (len(pos) == 1 and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())))
                 or (
                     len(pos) == 2
                     and not re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip())
                     and bool(re.fullmatch(r"[A-Za-z](?:\d+)?", pos[1].strip()))
                 )
-                or (len(pos) == 0 and (i + 1 >= len(argv) or argv[i + 1] in ADD_KNOWN_OPTIONS))
             )
             if can_be_dash_title:
                 pos.append(a)
@@ -915,7 +867,7 @@ def cmd_add(
             raise SystemExit(f"{prog}: invalid ID prefix {first!r}; expected a single letter A-Z (e.g. F, B, P)")
     else:
         raise SystemExit(
-            f"{prog}: usage: {prog} --add [<PREFIX>] <TITLE> [-p PREFIX] [-q|--quiet] [--next] [--status STATUS] [-m NOTE] [-b BODY] [--depends SPEC]"
+            f"{prog}: usage: {prog} --add [<PREFIX>] <TITLE> [-p PREFIX] [-q|--quiet] [--next] [--status STATUS] [-m NOTE] [-b|--body BODY] [--depends SPEC]"
         )
 
     if not title:
@@ -938,7 +890,7 @@ def cmd_add(
 
     if not arch_p.exists():
         _write_task_file(arch_p, "")
-    _insert_task_section(act_p, sec_lines, _default_todo_header(base_dir), prepend=prepend)
+    _insert_task_section(act_p, sec_lines, prepend=prepend)
     if quiet:
         sys.stdout.write(f"{tid}\n")
     else:
@@ -977,7 +929,7 @@ def cmd_edit(
             new_status = "NEXT"
             promote_top = True
             i += 1
-        elif a in ("--status", "-s"):
+        elif a == "--status":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             new_status = argv[i + 1].strip().upper()
@@ -992,7 +944,7 @@ def cmd_edit(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             new_title = argv[i + 1]
             i += 2
-        elif a in ("-m", "--note", "--reason"):
+        elif a == "-m":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             note = argv[i + 1]
@@ -1004,7 +956,7 @@ def cmd_edit(
                 raise SystemExit(f"{prog}: {a} requires an argument")
             body_parts.append(argv[i + 1])
             i += 2
-        elif a in ("--depends", "-d"):
+        elif a == "--depends":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             if depends_raw is None:
@@ -1029,13 +981,13 @@ def cmd_edit(
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
         raise SystemExit(
-            f"{prog}: usage: {prog} --edit <ID>... [--next] [--status STATUS] [-t TITLE] [-m NOTE] [-b BODY] [--depends SPEC]"
+            f"{prog}: usage: {prog} --edit <ID>... [--next] [--status STATUS] [-t|--title TITLE] [-m NOTE] [-b|--body BODY] [--depends SPEC]"
         )
     body = _resolve_body_arg(body_parts or None)
     depends_clauses = _normalize_depends_clauses(depends_raw) if depends_raw is not None else None
     if new_status is None and new_title is None and note is None and body is None and depends_clauses is None:
         raise SystemExit(
-            f"{prog}: --edit requires at least one of --next, --status STATUS, -t TITLE, -m NOTE, -b BODY, --depends, or stdin"
+            f"{prog}: --edit requires at least one of --next, --status STATUS, -t/--title TITLE, -m NOTE, -b/--body BODY, --depends, or stdin"
         )
     targets = _dedup_targets(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
@@ -1166,7 +1118,7 @@ def cmd_append(
         if a in ("--commit", "-c"):
             commit = True
             i += 1
-        elif a in ("-b", "--body", "-m", "--note"):
+        elif a in ("-b", "--body"):
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
             body_parts.append(argv[i + 1])
@@ -1179,10 +1131,10 @@ def cmd_append(
 
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
-        raise SystemExit(f"{prog}: usage: {prog} --append <ID>... [-b TEXT]")
+        raise SystemExit(f"{prog}: usage: {prog} --append <ID>... [-b|--body TEXT]")
     body = _resolve_body_arg(body_parts or None)
     if not body or not body.strip():
-        raise SystemExit(f"{prog}: --append requires non-empty text via -b TEXT or stdin")
+        raise SystemExit(f"{prog}: --append requires non-empty text via -b/--body TEXT or stdin")
     targets = _dedup_targets(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     )

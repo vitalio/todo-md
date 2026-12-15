@@ -192,7 +192,7 @@ class TestChain(TodoMdTestCase):
         self.assertTrue(ready_rows["4."].endswith("Solo B"), msg=ready_rows["4."])
         self.assertNotIn("unblocks", ready_rows["4."])
 
-    def test_ready_short_flag_multi_chain_role_ease_and_stat_counters(self):
+    def test_ready_short_flag_multi_chain_and_stat_counters(self):
         proj = self.tmp / "ready_multi"
         proj.mkdir()
         self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
@@ -331,7 +331,7 @@ class TestChain(TodoMdTestCase):
         self.assertNotIn("D1", r_l.stdout)
         self.assertNotIn("B1", r_l.stdout)
 
-        # 4. --prefix with --ready, -w (workspace), and --limit
+        # 4. --prefix with --ready, workspace orchestrator, and --limit
         (ws / ".todo_projects").write_text("proj_a\n", encoding="utf-8")
         r_ws_b_ready = self._run(
             [str(SCRIPT), "--numbered=right", "--prefix", "B", "--ready"],
@@ -459,7 +459,7 @@ class TestChain(TodoMdTestCase):
         self.assertIn("B1", hold_rows["1."])
         self.assertIn("🟢 ready: +1 · 🔓 unblocks: 1", hold_rows["1."])
 
-        # Workspace -w --ready includes cross-project downstream unblock stats (B1 chain ranks 1st as bug chain)
+        # Workspace orchestrator --ready includes cross-project downstream unblock stats (B1 chain ranks 1st as bug chain)
         (proj_b / ".todo_projects").write_text("proj_a\nproj_b\n", encoding="utf-8")
         (ws / ".todo_projects").write_text("proj_a\nproj_b\n", encoding="utf-8")
         r_ws = self._run(
@@ -505,8 +505,8 @@ class TestChain(TodoMdTestCase):
             check=True,
         )
 
-        # Non-work leaf with DONE prerequisite (NEW defaults to plan role): F7 (depends on D1)
-        # Must NOT appear in Chain finales:; placed in numbered Chain 1..N while keeping [ready | after: D1]
+        # NEW leaf with DONE prerequisite: F7 (depends on D1)
+        # Not a ready WIP/REVIEW/NEXT finale; placed after top finales in numbered Chain 1..N
         self._run(
             [str(SCRIPT), "--add", "F", "Plan after done", "--depends", "D1"],
             cwd=str(proj_a),
@@ -517,8 +517,8 @@ class TestChain(TodoMdTestCase):
         self._run([str(SCRIPT), "--add", "F", "New chain root", "--next"], cwd=str(proj_a), check=True)
         self._run([str(SCRIPT), "--add", "F", "New chain leaf", "--next", "--depends", "F8"], cwd=str(proj_a), check=True)
 
-        # Two work finales in NEW tier to verify done_count ranking (longer completed chain ranks above 2-task chain):
-        # F10 depends on D1 (1 done), F11 depends on D1, F1, F2 (3 done) -> F11 ranks before F10 in Chain finales:
+        # Two NEXT finales to verify done_count ranking (longer completed chain ranks above 2-task chain):
+        # F10 depends on D1 (1 done), F11 depends on D1, F1, F2 (3 done) -> F11 ranks before F10:
         self._run(
             [str(SCRIPT), "--add", "F", "Short work finale", "--next", "--depends", "D1"],
             cwd=str(proj_a),
@@ -817,7 +817,7 @@ class TestChain(TodoMdTestCase):
         self.assertIn("33% · 1/3 · Chain 1 -> F12: Followup after B2:", r_after.stdout)
         self.assertLess(r_after.stdout.index("1 B2"), r_after.stdout.index("3 B1"), msg=r_after.stdout)
 
-        # Verify role-weighted velocity & effort ranking between chains with identical role_ease and status:
+        # Verify velocity & effort ranking between chains with identical status:
         # Compare two work-only NEW chains with 1 done prerequisite (proj_b:D1):
         # - Fast 2-open work chain (F13 -> F14, remaining_effort = 2, velocity = 1/3)
         # - Long 3-open work chain (F15 -> F16 -> F17, remaining_effort = 3, velocity = 1/4)
@@ -955,8 +955,8 @@ class TestChain(TodoMdTestCase):
         base_env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "TODO_MD_PROJECTS")}
         base_env["COLUMNS"] = "160"
 
-        # 1. Running `todo-md chain` inside orchestrator todo_flow automatically builds chains across
-        # todo_flow, run-block, and todo-md without requiring -w, and formats todo_flow tasks without prefix
+        # 1. Running `todo` inside orchestrator todo_flow automatically builds chains across
+        # todo_flow, run-block, and todo-md, and formats todo_flow tasks without prefix
         r_orch = self._run([str(SCRIPT), "--numbered=right"], cwd=str(todo_flow), env=base_env, check=True)
         out_orch = r_orch.stdout
         self.assertIn("D1", out_orch)
@@ -969,10 +969,10 @@ class TestChain(TodoMdTestCase):
         self.assertIn("todo-md:F3", out_orch)
         self.assertNotIn("unlisted_proj", out_orch)
 
-        # 3. Running `todo-md chain` directly inside child project `run-block` is 100% self-contained:
+        # 3. Running `todo` directly inside child project `run-block` is 100% self-contained:
         # - never scans parent/sibling directories or discovers enclosing orchestrator `todo_flow`
         # - omits `run-block:` prefix for local tasks (F1, F2, F3)
-        # - `-w`, `-p todo_flow`, and `todo_flow:F1` fail explicitly requiring `.todo_projects`
+        # - `-p todo_flow` and `todo_flow:F1` fail explicitly requiring `.todo_projects`
         r_child_direct = self._run([str(SCRIPT), "--numbered=right"], cwd=str(child_rb), env=base_env, check=True)
         out_direct = r_child_direct.stdout
         self.assertNotIn("Chain finales:", out_direct)
@@ -993,7 +993,7 @@ class TestChain(TodoMdTestCase):
                 self.assertNotEqual(r_rej.returncode, 0, msg=r_rej.stdout)
                 self.assertIn(".todo_projects", r_rej.stderr)
 
-        # 4. Positional project filter without -f (`todo run-block`) shows only run-block tasks,
+        # 4. Positional project filter without -F (`todo run-block`) shows only run-block tasks,
         # while `-C run-block` targets standalone run-block relative to cwd
         for from_cwd, target_flag in ((ws, ["-C", "run-block"]), (todo_flow, ["run-block"]), (todo_flow, ["-p", "run-block"]), (todo_flow, ["-C", "../run-block"])):
             with self.subTest(from_cwd=from_cwd.name, target_flag=target_flag):
@@ -1037,7 +1037,7 @@ class TestChain(TodoMdTestCase):
         def_dim_lines = [ln for ln in r_color_def.stdout.splitlines() if ln.startswith("\033[2;3m")]
         self.assertEqual(def_dim_lines, [], msg=r_color_def.stdout)
 
-        # - With `todo run-block -f`: full Quest-Log is rendered with run-block tasks in normal styling
+        # - With `todo run-block -F`: full Quest-Log is rendered with run-block tasks in normal styling
         #   and all other projects dimmed in gray ([2;3m)!
         r_color = self._run(
             [str(SCRIPT), "run-block", "-F", "--numbered=right"],
@@ -1239,7 +1239,7 @@ class TestChain(TodoMdTestCase):
         )
         self.assertEqual(mod._strip_ansi(r_all_color.stdout), out_all_plain)
 
-        # - focused DONE (`todo --numbered=right --all todo_flow:D1 -f`) dims other tasks while keeping todo_flow:D1
+        # - focused DONE (`todo --numbered=right --all todo_flow:D1 -F`) dims other tasks while keeping todo_flow:D1
         r_all_hl_ext = self._run(
             [str(SCRIPT), "--numbered=right", "--all", "todo_flow:D1", "-F"],
             cwd=str(child_rb),
@@ -1254,7 +1254,7 @@ class TestChain(TodoMdTestCase):
             msg=r_all_hl_ext.stdout,
         )
 
-        # 2. Verify monotonic Quest Momentum across `todo-md status ... WIP` and `todo-md done ...`:
+        # 2. Verify monotonic Quest Momentum across `todo --status ... WIP` and `todo --done ...`:
         # Switch F2 in Goal A (F3 chain) to WIP -> F3 chain becomes active quest (tier 0) and ranks #1!
         self._run([str(SCRIPT), "--status", "F2", "WIP"], cwd=str(child_rb), check=True)
         old_cwd = Path.cwd()
@@ -1269,7 +1269,7 @@ class TestChain(TodoMdTestCase):
         self.assertEqual(f3_wip_entry["best_status"], 0)
         rank_key_before_done = f3_wip_entry["rank_key"]
 
-        # Now complete F1 and then F2 via `todo-md done` (leaving F3 in NEW status, not yet switched to WIP!):
+        # Now complete F1 and then F2 via `todo --done` (leaving F3 in NEXT status, not yet switched to WIP!):
         # Because F2 is now the most recently completed DONE task at the top of TODO_ARCHIVE.md,
         # Goal A retains `is_active_quest=True` (tier 0), its rank_key is monotonically non-increasing,
         # and it stays at Chain 1 above F7 (all NEXT)!
@@ -1305,7 +1305,7 @@ class TestChain(TodoMdTestCase):
         self.assertLessEqual(f8_after["rank_key"][:-1], rank_key_before_done[:-1])
         self.assertEqual([e["root_ref"] for e in plan_after_f2_done["chain_stats"]], ["F4", "F8", "F7"])
 
-        # Also verify local DONE task styling under `--all` and `-f`:
+        # Also verify local DONE task styling under `--all` and `-F`:
         r_all_local_done = self._run([str(SCRIPT), "--numbered=right", "--all"], cwd=str(child_rb), env=color_env, check=True)
         self.assertTrue(
             any(ln.startswith("\033[2;90m") and "\033[32m✅ DONE\033[0m" in ln and " F1 " in ln for ln in r_all_local_done.stdout.splitlines()),
@@ -1454,7 +1454,7 @@ class TestChain(TodoMdTestCase):
             check=True,
         )
 
-        # 3. Default `todo-md chain` (without --all) renders nested Sub-chain headers, ├── / │   / └─► connectors
+        # 3. Tree view `todo --tree` (without --all) renders nested Sub-chain headers, ├── / │   / └─► connectors
         r_wide = self._run([str(SCRIPT), "--tree", "--numbered=right"], cwd=str(child_rb), env=wide_env, check=True)
         out_wide = r_wide.stdout
         self.assertIn(
@@ -1503,7 +1503,7 @@ class TestChain(TodoMdTestCase):
         self.assertIn("  └─► 7 F4", out_all_wide)
 
         # 5. Multi-line wrapping at COLUMNS=82 preserves active vertical bars (`│   `) on wrapped continuation lines
-        # without `...` truncation, and composes cleanly with `-f` ANSI styling
+        # without `...` truncation, and composes cleanly with `-F` ANSI styling
         r_wrap_plain = self._run(
             [str(SCRIPT), "--tree", "--numbered=right", "--all", "-F", "run-block:F2", "todo_flow:D1"],
             cwd=str(child_rb),
@@ -1534,7 +1534,7 @@ class TestChain(TodoMdTestCase):
             if ln.startswith("  "):
                 self.assertLessEqual(mod._display_width(ln), 82, msg=f"overflowed 82 cols: {ln!r}")
 
-        # Verify composable ANSI styling across wrapped lines and tree connectors under `-f`:
+        # Verify composable ANSI styling across wrapped lines and tree connectors under `-F`:
         # - DONE task `todo_flow:D1` -> [2;90m with green [32m✅ DONE[0m badge
         d1_idx = next(i for i, ln in enumerate(color_lines) if "1 todo_flow:D1" in ln)
         self.assertTrue(color_lines[d1_idx].startswith("\033[2;90m  │   │   │   ├── 1 todo_flow:D1"), msg=color_lines[d1_idx])
@@ -1691,8 +1691,8 @@ class TestChain(TodoMdTestCase):
         base_env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "TODO_MD_PROJECTS")}
         color_env = {**base_env, "FORCE_COLOR": "1", "COLUMNS": "140"}
 
-        # 1. Positional project filter without -f (`todo run-block`) shows only run-block tasks;
-        #    with -f (`todo run-block -f`), shows full Quest-Log with run-block in white and other projects in gray
+        # 1. Positional project filter without -F (`todo run-block`) shows only run-block tasks;
+        #    with -F (`todo run-block -F`), shows full Quest-Log with run-block in white and other projects in gray
         r_rb_only = self._run([str(SCRIPT), "run-block"], cwd=str(todo_flow), env=color_env, check=True)
         self.assertIn("run-block:F1", r_rb_only.stdout)
         self.assertNotIn("todo-md:F1", r_rb_only.stdout)
@@ -1703,7 +1703,7 @@ class TestChain(TodoMdTestCase):
         self.assertFalse(rb_line.startswith("\033[2"), msg=rb_line)
         self.assertTrue(md_line.startswith("\033[2;3m"), msg=md_line)
 
-        # 2. Project-qualified task focus `todo todo-md:F1 -f` shows todo-md:F1 in white and all other tasks in gray,
+        # 2. Project-qualified task focus `todo todo-md:F1 -F` shows todo-md:F1 in white and all other tasks in gray,
         #    plus Next actionable: todo-md:F1
         r_qual_f = self._run([str(SCRIPT), "todo-md:F1", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         plain_qual_f = self.todo_md_mod._strip_ansi(r_qual_f.stdout)
@@ -1717,8 +1717,8 @@ class TestChain(TodoMdTestCase):
         self.assertTrue(q_rb_line.startswith("\033[2"), msg=q_rb_line)
         self.assertTrue(q_fl_line.startswith("\033[2"), msg=q_fl_line)
 
-        # 3. Search (-s / --search): without -f shows only matching tasks with bold-yellow match spans;
-        #    with -f dims non-matching tasks while matched rows stay white with bold-yellow match spans
+        # 3. Search (-s / --search): without -F shows only matching tasks with bold-yellow match spans;
+        #    with -F dims non-matching tasks while matched rows stay white with bold-yellow match spans
         r_s_only = self._run([str(SCRIPT), "-s", "Runner"], cwd=str(todo_flow), env=color_env, check=True)
         self.assertIn("\033[1;93mRunner\033[0m isolation", r_s_only.stdout)
         self.assertNotIn("Nested todo_projects", r_s_only.stdout)
@@ -1730,7 +1730,7 @@ class TestChain(TodoMdTestCase):
         self.assertFalse(sf_rb.startswith("\033[2"), msg=sf_rb)
         self.assertTrue(sf_md.startswith("\033[2"), msg=sf_md)
 
-        # 4. --all unifies active and archived (DONE/CANCELED) tasks across Quest-Log, -s, and -f
+        # 4. --all unifies active and archived (DONE/CANCELED) tasks across Quest-Log, -s, and -F
         r_all_s_done = self._run(
             [str(SCRIPT), "--all", "-s", "Archived completed leaf"], cwd=str(todo_flow), check=True
         )
@@ -2290,6 +2290,57 @@ class TestChain(TodoMdTestCase):
         )
         self.assertEqual(self.todo_md_mod._strip_ansi(r_color.stdout), r_plain_80.stdout)
         self.assertIn("\033[1;93mOutlier\033[0m", r_color.stdout)
+
+    def test_flat_quest_log_skips_milestone_trees_and_tree_view_reuses_prebuilt(self):
+        from unittest import mock
+
+        proj = self.tmp / "tree_skip_reuse"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Chain A base", "--next"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Chain A mid", "--next", "--depends", "F1"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Chain A root", "--next", "--depends", "F2"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "B", "Chain B bug", "--next"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Chain B root", "--next", "--depends", "B1"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "D", "Standalone design"], cwd=str(proj), check=True)
+
+        mod = self.todo_md_mod
+        old_cwd = Path.cwd()
+        try:
+            os.chdir(proj)
+            dag = mod.build_execution_chain_dag(proj)
+            with mock.patch.object(mod, "build_chain_milestone_tree", wraps=mod.build_chain_milestone_tree) as spy_plan_flat:
+                plan_flat = mod.plan_execution_chains(dag)
+                self.assertEqual(spy_plan_flat.call_count, 0)
+                for st in plan_flat["chain_stats"]:
+                    self.assertIsNone(st["tree"])
+
+            with mock.patch.object(mod, "build_chain_milestone_tree", wraps=mod.build_chain_milestone_tree) as spy_flat_cli:
+                r_flat = self._run([str(SCRIPT)], cwd=str(proj), check=True)
+                self.assertEqual(spy_flat_cli.call_count, 0)
+                self.assertIn("Chain 1 -> F4: Chain B root:", r_flat.stdout)
+                self.assertIn("Chain 2 -> F3: Chain A root:", r_flat.stdout)
+
+            with mock.patch.object(mod, "build_chain_milestone_tree", wraps=mod.build_chain_milestone_tree) as spy_tree_cli:
+                r_tree = self._run([str(SCRIPT), "-t"], cwd=str(proj), check=True)
+                # Exactly 2 chains -> built once in plan_execution_chains(build_trees=True) and reused in cmd_chain
+                self.assertEqual(spy_tree_cli.call_count, 2)
+                self.assertIn("└─►", r_tree.stdout)
+
+            with mock.patch.object(mod, "build_chain_milestone_tree", wraps=mod.build_chain_milestone_tree) as spy_tree_lim:
+                r_tree_lim = self._run([str(SCRIPT), "-t", "-n", "1"], cwd=str(proj), check=True)
+                # Chain 1 truncated from 2 nodes to 1 -> prebuilt tree invalidated and rebuilt for 1-node slice
+                self.assertEqual(spy_tree_lim.call_count, 3)
+                self.assertIn("B1", r_tree_lim.stdout)
+                self.assertNotIn("  └─► F4", r_tree_lim.stdout)
+
+            with mock.patch.object(mod, "build_chain_milestone_tree", wraps=mod.build_chain_milestone_tree) as spy_tree_filt:
+                r_tree_filt = self._run([str(SCRIPT), "-t", "--prefix", "B"], cwd=str(proj), check=True)
+                # Chain 1 filtered to B1 only -> rebuilt once on top of prebuilt trees
+                self.assertEqual(spy_tree_filt.call_count, 3)
+                self.assertIn("B1", r_tree_filt.stdout)
+        finally:
+            os.chdir(old_cwd)
 
 if __name__ == "__main__":
     unittest.main()

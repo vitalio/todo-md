@@ -437,7 +437,7 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("Body U2", r_show_last.stdout)
         self.assertNotIn("IDs in use:", r_show_last.stdout)
 
-        # list and list -w display active tasks in exact TODO.md file order (top to bottom) without IDs-in-use footer
+        # --list displays active tasks in exact TODO.md file order (top to bottom) without IDs-in-use footer
         r_list_new = self._run([str(SCRIPT), "--list", "NEW"], check=True)
         self.assertLess(r_list_new.stdout.index("F7"), r_list_new.stdout.index("F8"))
         self.assertNotIn("IDs in use:", r_list_new.stdout)
@@ -694,7 +694,7 @@ class TestCommands(TodoMdTestCase):
         r_none = self._run([str(SCRIPT), "--list", "--prefix", "Z"], cwd=str(proj_a), check=True)
         self.assertIn("No matching tasks (active, prefix=Z)", r_none.stdout)
 
-        # list -s / --search (ID, <project>:<ID>, title, body), -f / --focused, and -n N
+        # --list -s / --search (ID, <project>:<ID>, title, body), -F / --focused, and -n N
         r_s_body = self._run([str(SCRIPT), "--list", "-s", "law body"], cwd=str(proj_a), check=True)
         self.assertIn("L1", r_s_body.stdout)
         self.assertNotIn("F1", r_s_body.stdout)
@@ -986,9 +986,9 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("# 🎯 [NEXT] F4: Third new", todo_txt)
         self.assertLess(todo_txt.index("F4:"), todo_txt.index("F3:"))
 
-        # --status / -s with active statuses (WIP, NEXT, QUESTION, NEW, HOLD)
+        # --status with active statuses (WIP, NEXT, QUESTION, NEW, HOLD)
         self._run([str(SCRIPT), "--edit", "F2", "--status", "WIP"], check=True)
-        self._run([str(SCRIPT), "--edit", "F1", "-s", "WIP", "-m", "now wip"], check=True)
+        self._run([str(SCRIPT), "--edit", "F1", "--status", "WIP", "-m", "now wip"], check=True)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
         self.assertIn("# 🔵 [WIP] F1: First new — *now wip*", todo_txt)
         self.assertIn("# 🔵 [WIP] F2: Existing next", todo_txt)
@@ -1007,7 +1007,8 @@ class TestCommands(TodoMdTestCase):
         # Reject archive statuses (DONE, CANCELED) and unknown statuses
         for bad_args, exp_err in (
             (["--edit", "F1", "--status", "DONE"], "use 'todo --done' or 'todo --cancel'"),
-            (["--edit", "F1", "-s", "CANCELED"], "use 'todo --done' or 'todo --cancel'"),
+            (["--edit", "F1", "--status", "CANCELED"], "use 'todo --done' or 'todo --cancel'"),
+            (["--edit", "F1", "-s", "WIP"], "unknown option for --edit: -s"),
             (["--edit", "F1", "--status=DONE"], "active status"),
             (["--edit", "F1", "--status", "INVALID"], "edit status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW"),
             (["--edit", "F1", "--status"], "requires an argument"),
@@ -1080,7 +1081,7 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("- Depends on: F1\n- Edited line A\n- Edited line B", todo_txt)
         self.assertNotIn("- Initial body", todo_txt)
 
-        # Repeated -b / --body / -m flags on append join in order with '\n'
+        # Repeated -b / --body flags on append join in order with '\n'
         self._run(
             [
                 str(SCRIPT),
@@ -1570,6 +1571,58 @@ class TestCommands(TodoMdTestCase):
         outlier_idx = next(i for i, ln in enumerate(ws_lines) if "Outlier project task" in ln)
         self.assertIn(":F1", "".join(ws_lines[outlier_idx:]))
         self.assertLessEqual(disp_w(ws_lines[outlier_idx + 1]), id_col_w, msg=ws_lines)
+
+    def test_retired_flag_aliases_rejected_and_canonical_long_flags_work(self):
+        self._run([str(SCRIPT), "--init"], check=True)
+        self._run(
+            [str(SCRIPT), "--add", "F", "Canonical task", "--body", "- Initial line"],
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--edit", "F1", "--title", "Canonical title", "--body", "- Updated line"],
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--append", "F1", "--body", "- Appended line"],
+            check=True,
+        )
+        todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# ⚪ [NEW] F1: Canonical title", todo_txt)
+        self.assertIn("- Updated line\n\n- Appended line", todo_txt)
+
+        # --reopen preserves documented -s / --status
+        self._run([str(SCRIPT), "--add", "F", "Archive candidate"], check=True)
+        self._run([str(SCRIPT), "--cancel", "F2", "-m", "temp"], check=True)
+        self._run([str(SCRIPT), "--reopen", "F2", "-s", "NEXT"], check=True)
+        self.assertIn("# 🎯 [NEXT] F2: Archive candidate", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
+
+        for bad_args, exp_err in (
+            (["--canceled", "F1"], "unknown option"),
+            (["--add", "F", "Bad note", "--note", "n"], "unknown option for --add: --note"),
+            (["--add", "F", "Bad reason", "--reason", "n"], "unknown option for --add: --reason"),
+            (["--add", "F", "Bad dep", "-d", "F1"], "unknown option for --add: -d"),
+            (["--add", "F", "Bad status", "-s", "WIP"], "unknown option for --add: -s"),
+            (["--add", "F", "-t", "Title flag"], "unknown option for --add: -t"),
+            (["--add", "F", "--title", "Title flag"], "unknown option for --add: --title"),
+            (["--add", "-t", "Title flag"], "unknown option for --add: -t"),
+            (["--add", "--title", "Title flag"], "unknown option for --add: --title"),
+            (["--edit", "F1", "--note", "n"], "unknown option for --edit: --note"),
+            (["--edit", "F1", "--reason", "n"], "unknown option for --edit: --reason"),
+            (["--edit", "F1", "-d", "F2"], "unknown option for --edit: -d"),
+            (["--edit", "F1", "-s", "WIP"], "unknown option for --edit: -s"),
+            (["--append", "F1", "-m", "body"], "unknown option for --append: -m"),
+            (["--append", "F1", "--note", "body"], "unknown option for --append: --note"),
+            (["--promote", "F1", "--note", "n"], "unknown option for --promote: --note"),
+            (["--done", "F1", "--note", "n"], "unknown option for --done: --note"),
+            (["--cancel", "F1", "--reason", "n"], "unknown option for --cancel: --reason"),
+            (["--reopen", "F1", "--note", "n"], "unknown option for --reopen: --note"),
+            (["--status", "F1", "WIP", "--note", "n"], ""),
+        ):
+            with self.subTest(bad_args=bad_args):
+                proc = self._run([str(SCRIPT), *bad_args])
+                self.assertNotEqual(proc.returncode, 0, msg=proc.stdout)
+                if exp_err:
+                    self.assertIn(exp_err, proc.stderr)
 
 if __name__ == "__main__":
     unittest.main()

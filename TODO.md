@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B19: Remove dead code, legacy CLI aliases, redundant tree rebuilds, and doc/CI drift
+# 🔎 [REVIEW] B19: Remove dead code, legacy CLI aliases, redundant tree rebuilds, and doc/CI drift — *remove dead code and legacy aliases, deduplicate git/DAG helpers, skip flat trees, sync docs and CI*
 
 - Depends on: B18
 - Bump: `PATCH`

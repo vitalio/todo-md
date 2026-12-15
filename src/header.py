@@ -152,15 +152,15 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
 
 HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--add [<PROJ>] [<P>] <TITLE>",
-     "Add a task with an auto-assigned ID; body comes from -b (repeatable, joined with "
-     "\\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet, --next, "
-     "--status STATUS, -m NOTE, -b BODY|-, --depends SPEC"),
+     "Add a task with an auto-assigned ID; body comes from -b/--body (repeatable, joined "
+     "with \\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet, --next, "
+     "--status STATUS, -m NOTE, -b/--body BODY|-, --depends SPEC"),
     ("--edit <ID>... [opts]",
-     "Update task(s) <ID>.... Options: --next, --status STATUS, -t TITLE, -m NOTE, "
-     "-b BODY|- (repeatable), --depends SPEC. A new body keeps existing '- Depends on:' "
-     "lines it omits; --depends '' clears dependencies"),
+     "Update task(s) <ID>.... Options: --next, --status STATUS, -t/--title TITLE, -m NOTE, "
+     "-b/--body BODY|- (repeatable), --depends SPEC. A new body keeps existing "
+     "'- Depends on:' lines it omits; --depends '' clears dependencies"),
     ("--append <ID>... [-b TEXT|-]",
-     "Append text to the body of task(s) <ID>... (from repeatable -b TEXT|- or stdin)"),
+     "Append text to the body of task(s) <ID>... (from repeatable -b/--body TEXT|- or stdin)"),
     ("--rename <OLD> <NEW|P>...",
      "Rename task ID(s) (<OLD> <NEW|P> or <OLD>=<NEW|P>...) across TODO*.md and rewrite "
      "'- Depends on:' references (explicit ID or single-letter prefix A-Z)"),
@@ -191,12 +191,6 @@ HELP_SYSTEM_COMMANDS: tuple[tuple[str, str], ...] = (
      "makes a network call"),
     ("--uninstall",
      "Remove the installed {prog} binary"),
-)
-
-HELP_COMMANDS: tuple[tuple[str, str], ...] = (
-    *HELP_VIEW_COMMANDS,
-    *HELP_LIFECYCLE_COMMANDS,
-    *HELP_SYSTEM_COMMANDS,
 )
 
 HELP_GLOBAL_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -294,6 +288,10 @@ HELP_ENV: tuple[tuple[str, str], ...] = (
     ("TODO_MD_PLAIN",
      "Set to 1 to disable bundle mode unless -B/--bundle is set (same as --plain)"),
     ("TODO_MD_UPDATE_URL", "Override raw script URL for --update"),
+    ("TODO_MD_NAME",
+     "Override installed command name for install.sh and --uninstall (default: todo)"),
+    ("TODO_MD_INSTALL_DIR",
+     "Override target bin directory for install.sh and --uninstall (default: ~/.local/bin)"),
 )
 
 def help_display_width(text: str) -> int:

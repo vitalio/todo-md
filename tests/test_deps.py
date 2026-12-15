@@ -34,7 +34,7 @@ class TestDeps(TodoMdTestCase):
         self._run([str(SCRIPT), "--add", "Base parent task"], cwd=str(proj_b), check=True)
 
         # Standalone project without .todo_projects lists only itself (1 project(s))
-        # and rejects -w, -p <project>, and <project>:<ID>
+        # and rejects -p <project> and <project>:<ID>
         r_standalone_projs = self._run([str(SCRIPT), "--projects"], cwd=str(proj_b), check=True)
         self.assertIn("(1 project(s))", r_standalone_projs.stdout)
         self.assertIn("parent_proj", r_standalone_projs.stdout)
@@ -315,7 +315,7 @@ class TestDeps(TodoMdTestCase):
                 r_bad = self._run([str(SCRIPT), "--add", "Bad dep", "--depends", bad_dep], cwd=str(proj_a))
                 self.assertNotEqual(r_bad.returncode, 0, msg=r_bad.stderr)
 
-        # Transitive cycle detection in todo --check, -f, and --next-id
+        # Transitive cycle detection in todo --check, -F, and --next-id
         cyc_dir = ws / "cyc"
         cyc_dir.mkdir()
         self._run([str(SCRIPT), "--init"], cwd=str(cyc_dir), check=True)

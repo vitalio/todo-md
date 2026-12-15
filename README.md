@@ -87,9 +87,9 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `todo [FILTER...] --last` | Show full task card for the task matching `--last-id` |
 | `todo --projects` | List configured `.todo_projects` orchestrator projects (or the current standalone repository), open task counts, and resolved physical directory paths |
 | `todo --ids` | Print highest task IDs in use and next available ID per prefix, followed by the prefix legend |
-| `todo --add [<PROJ>] [<PREFIX>] <TITLE> [opts]` | Add a task with an auto-assigned ID; body comes from `-b` (repeatable, joined with `\n`; use single quotes `-b '...'` or `-b - <<'EOF'` when body contains backticks or `$`) or `stdin` (`-p PREFIX` default `F`, `-q`/`--quiet`, `--next`, `--status STATUS`, `-m NOTE`, `-b 'BODY'\|-`, `--depends SPEC`) |
-| `todo --edit <ID>... [opts]` | Update status, title, note, body, or dependencies (`--next`, `--status STATUS`, `-t TITLE`, `-m NOTE`, `-b 'BODY'\|-` repeatable, `--depends SPEC`; a new body keeps existing `- Depends on:` lines it omits, and `--depends ""` clears dependencies) |
-| `todo --append <ID>... [-b 'TEXT'\|-]` | Append text to the body of task(s) `<ID>...` (from repeatable `-b 'TEXT'\|-` or `stdin`) |
+| `todo --add [<PROJ>] [<PREFIX>] <TITLE> [opts]` | Add a task with an auto-assigned ID; body comes from `-b`/`--body` (repeatable, joined with `\n`; use single quotes `-b '...'` or `-b - <<'EOF'` when body contains backticks or `$`) or `stdin` (`-p PREFIX` default `F`, `-q`/`--quiet`, `--next`, `--status STATUS`, `-m NOTE`, `-b`/`--body 'BODY'\|-`, `--depends SPEC`) |
+| `todo --edit <ID>... [opts]` | Update status, title, note, body, or dependencies (`--next`, `--status STATUS`, `-t`/`--title TITLE`, `-m NOTE`, `-b`/`--body 'BODY'\|-` repeatable, `--depends SPEC`; a new body keeps existing `- Depends on:` lines it omits, and `--depends ""` clears dependencies) |
+| `todo --append <ID>... [-b\|--body 'TEXT'\|-]` | Append text to the body of task(s) `<ID>...` (from repeatable `-b`/`--body 'TEXT'\|-` or `stdin`) |
 | `todo --rename <OLD> <NEW\|P> \| <OLD>=<NEW\|P>...` | Atomically rename task ID(s) across `TODO*.md` (explicit `<NEW_ID>`, allowing swaps/cycles, or single-letter prefix `A-Z` for next free ID) and rewrite `- Depends on:` references |
 | `todo --status <ID>... <STATUS> [-m NOTE] [--reopen]` | Set task status (`WIP`, `NEXT`, `QUESTION`, `NEW`, `HOLD`, `REVIEW`, `DONE`, `CANCELED`; `--reopen` if archived) |
 | `todo --promote <ID>... [-m NOTE] [--reopen]` | Promote task(s) `<ID>...` to `🎯 [NEXT]` at the top of `TODO.md` (`--reopen` if archived) |
@@ -149,6 +149,8 @@ expansions, and status-order `TODO.md`.
 | `TODO_MD_BUNDLE` | Set to `1` to emit bundle streams (same as `-B` / `--bundle`) |
 | `TODO_MD_PLAIN` | Set to `1` to disable bundle mode unless `-B` / `--bundle` is set (same as `--plain`) |
 | `TODO_MD_UPDATE_URL` | Override raw script URL for `--update` |
+| `TODO_MD_NAME` | Override installed command name for `install.sh` and `--uninstall` (default: `todo`) |
+| `TODO_MD_INSTALL_DIR` | Override target bin directory for `install.sh` and `--uninstall` (default: `~/.local/bin`) |
 
 ## Task ID Prefixes
 

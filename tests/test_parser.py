@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for todo parser, overview, headers, files budget, check validation, and table rendering."""
+"""Tests for todo parser, overview, headers, check validation, and table rendering."""
 
 from datetime import date
 import os
@@ -402,9 +402,9 @@ class TestParser(TodoMdTestCase):
         ws_cont = [l for l in ws_lines if l.startswith("    ")]
         self.assertTrue(ws_cont)
         for cl in ws_cont:
-            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 24, msg=f"unexpected list -w indent: {cl!r}")
+            self.assertEqual(len(cl) - len(cl.lstrip(" ")), 24, msg=f"unexpected workspace --list indent: {cl!r}")
         for l in ws_lines:
-            self.assertLessEqual(disp_w(l), 56, msg=f"list -w overflowed 56 cols: {l!r}")
+            self.assertLessEqual(disp_w(l), 56, msg=f"workspace --list overflowed 56 cols: {l!r}")
 
         # 4. Wrapped columns in flat Quest-Log (id_w=2, badge_w=11 -> prefix_w=17; COLUMNS=41 -> avail=24 >= 20)
         r_ch = self._run(
@@ -548,7 +548,7 @@ class TestParser(TodoMdTestCase):
         self.assertTrue(canc_local.startswith("\033[2;31m"), msg=canc_local)
         self.assertIn("\033[31m❌ CANCELED\033[0m\033[2;31m", canc_local)
 
-        # Focused dimming (-f) and bold-yellow substring search highlighting (-s)
+        # Focused dimming (-F) and bold-yellow substring search highlighting (-s)
         ws = self.tmp / "ws_style"
         todo_flow = ws / "todo_flow"
         child_rb = ws / "run-block"
@@ -580,7 +580,7 @@ class TestParser(TodoMdTestCase):
             if "run-block:F1" in ln or "run-block:F2" in ln or "Flow prereq" in ln:
                 self.assertFalse(ln.startswith("\033[2"), msg=ln)
 
-        # 2. `todo run_block -f` renders run_block tasks in normal styling and other projects dimmed in gray ([2;3m)
+        # 2. `todo run-block -F` renders run_block tasks in normal styling and other projects dimmed in gray ([2;3m)
         r_proj_f = self._run([str(SCRIPT), "run-block", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         for ln in r_proj_f.stdout.splitlines():
             if "RB finale task" in ln and "Chain " not in ln:
@@ -588,7 +588,7 @@ class TestParser(TodoMdTestCase):
             elif "Flow prereq" in ln:
                 self.assertTrue(ln.startswith("\033[2;3m"), msg=ln)
 
-        # 3. `todo run-block:F1 -f` shows run-block:F1 in white and all other tasks in gray, plus Next actionable
+        # 3. `todo run-block:F1 -F` shows run-block:F1 in white and all other tasks in gray, plus Next actionable
         r_task_f = self._run([str(SCRIPT), "run-block:F1", "-F"], cwd=str(todo_flow), env=color_env, check=True)
         self.assertIn("Next actionable: run-block:F1", mod._strip_ansi(r_task_f.stdout))
         for ln in r_task_f.stdout.splitlines():

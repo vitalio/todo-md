@@ -98,6 +98,7 @@ def cmd_chain(
         ready_only=ready,
         limit=(None if (has_active_filter or target_project is not None) else limit),
         include_done=include_done,
+        build_trees=tree,
     )
     active_nodes: list[tuple[Path, str]] = plan["active_nodes"]  # type: ignore[assignment]
     active_unblocks: dict[tuple[Path, str], int] = plan["active_unblocks"]  # type: ignore[assignment]
@@ -583,6 +584,9 @@ def cmd_chain(
                 comp_nodes: list[tuple[Path, str]],
                 st_info: dict[str, object],
             ) -> dict[str, object]:
+                prebuilt = st_info.get("tree")
+                if isinstance(prebuilt, dict) and comp_nodes == st_info.get("nodes"):
+                    return prebuilt
                 r_key = st_info.get("root")
                 t_root: tuple[Path, str] = (
                     r_key
@@ -659,12 +663,18 @@ def cmd_chain(
                         out_nodes.append(ch_item["node"])  # type: ignore[arg-type]
                 return out_nodes
 
-            chain_trees = [_build_chain_tree(c_nodes, c_info) for c_nodes, c_info in chains_with_stats]
-            sim_seen_done_count: set[tuple[Path, str]] = set()
-            total_rows = len(standalone) + sum(
-                _count_tree_rows(ct, sim_seen_done_count) if tree else len(c_nodes)
-                for (c_nodes, _), ct in zip(chains_with_stats, chain_trees)
+            chain_trees: list[dict[str, object]] = (
+                [_build_chain_tree(c_nodes, c_info) for c_nodes, c_info in chains_with_stats]
+                if tree
+                else []
             )
+            if tree:
+                sim_seen_done_count: set[tuple[Path, str]] = set()
+                total_rows = len(standalone) + sum(
+                    _count_tree_rows(ct, sim_seen_done_count) for ct in chain_trees
+                )
+            else:
+                total_rows = len(standalone) + sum(len(c_nodes) for c_nodes, _ in chains_with_stats)
             rendered_done_milestones: set[tuple[Path, str]] = set()
             num_w_box[0] = len(str(max(1, total_rows)))
             if tree:
@@ -747,133 +757,132 @@ def cmd_chain(
                 if search_pat is not None and not chain_dimmed:
                     styled_hdr = _highlight_search_matches(styled_hdr, search_pat, use_color=use_color)
                 sys.stdout.write(styled_hdr)
-                chain_tree = chain_trees[chain_idx - 1]
-
-                sim_seen_lead = set(rendered_done_milestones)
-
-                def _max_lead_width(
-                    t_node: dict[str, object],
-                    active_bars: list[bool],
-                    sim_idx: int,
-                ) -> tuple[int, int]:
-                    max_w = 0
-                    ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
-                    for c_i, ch_item in enumerate(ch_list):
-                        is_last_c = c_i == len(ch_list) - 1
-                        if ch_item.get("kind") == "subchain":
-                            m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
-                            if _should_collapse_done_subchain(ch_item, sim_seen_lead):
-                                sim_seen_lead.add(m_node)
-                                continue
-                            if _is_done_subchain(ch_item):
-                                sim_seen_lead.add(m_node)
-                            sub_w, sim_idx = _max_lead_width(
-                                ch_item,
-                                [*active_bars, not is_last_c],
-                                sim_idx,
-                            )
-                            if sub_w > max_w:
-                                max_w = sub_w
-                        else:
-                            u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
-                            bars = "".join("│   " if b else "    " for b in active_bars)
-                            is_closing = bool(ch_item.get("is_closing")) and is_last_c
-                            conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
-                            cell = _lead_cell(f"{bars}{conn}", sim_idx, str(nodes[u_node]["ref"]))
-                            cw = _display_width(cell)
-                            if cw > max_w:
-                                max_w = cw
-                            sim_idx += 1
-                    return max_w, sim_idx
-
-                chain_lead_w, _ = _max_lead_width(chain_tree, [], row_idx)
-
-                def _render_chain_tree_children(
-                    t_node: dict[str, object],
-                    active_bars: list[bool],
-                    cur_idx: int,
-                ) -> int:
-                    ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
-                    for c_i, ch_item in enumerate(ch_list):
-                        is_last_c = c_i == len(ch_list) - 1
-                        bars = "".join("│   " if b else "    " for b in active_bars)
-                        if ch_item.get("kind") == "subchain":
-                            m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
-                            m_ref = str(ch_item.get("milestone_ref") or nodes[m_node]["ref"])
-                            m_title = str(ch_item.get("milestone_title") or nodes[m_node]["title"])
-                            m_pct = int(ch_item.get("progress_pct", 0))
-                            m_done = int(ch_item.get("done_count", 0))
-                            m_open = int(ch_item.get("open_count", 0))
-                            sub_nodes: set[tuple[Path, str]] = ch_item.get("subtree_nodes", {m_node})  # type: ignore[assignment]
-                            sub_hl = any(_is_highlighted_node(su) for su in sub_nodes)
-                            sub_dim = bool(
-                                focused and has_active_filter and not any(_node_matches_filter(su) for su in sub_nodes)
-                            )
-                            collapsed_done = _should_collapse_done_subchain(ch_item, rendered_done_milestones)
-                            if _is_done_subchain(ch_item):
-                                rendered_done_milestones.add(m_node)
-                            sub_conn = "└── " if is_last_c else "├── "
-                            sub_prefix = f"  {bars}{sub_conn}"
-                            sub_cont_bars = "".join(
-                                "│   " if b else "    " for b in [*active_bars, not is_last_c]
-                            )
-                            sub_cont_prefix = f"  {sub_cont_bars}" if sub_cont_bars.strip() else "    "
-                            m_total = m_done + m_open
-                            sub_stat_tag = f"{m_pct}% · {m_done}/{m_total} ·"
-                            if collapsed_done:
-                                sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title} (✅ DONE — see above)"
-                            else:
-                                sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title}:"
-                            sub_hdr = (
-                                _wrap_table_row(
-                                    sub_prefix,
-                                    sub_desc,
-                                    term_width,
-                                    cont_prefix=sub_cont_prefix,
-                                )
-                                + "\n"
-                            )
-                            styled_sub = _style_chain_header_line(
-                                sub_hdr,
-                                is_external=sub_dim,
-                                is_done=(str(nodes[m_node]["status"]) == "DONE"),
-                                is_highlighted=sub_hl,
-                                use_color=use_color,
-                            )
-                            if search_pat is not None and not sub_dim:
-                                styled_sub = _highlight_search_matches(styled_sub, search_pat, use_color=use_color)
-                            sys.stdout.write(styled_sub)
-                            if not collapsed_done:
-                                cur_idx = _render_chain_tree_children(
-                                    ch_item,
-                                    [*active_bars, not is_last_c],
-                                    cur_idx,
-                                )
-                        else:
-                            u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
-                            is_closing = bool(ch_item.get("is_closing")) and is_last_c
-                            conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
-                            t_pref = f"{bars}{conn}"
-                            row_bars = [*active_bars, not is_last_c]
-                            cont_bars_str = "".join("│   " if b else "    " for b in row_bars)
-                            c_pref = f"  {cont_bars_str}" if any(row_bars) else None
-                            sys.stdout.write(
-                                _format_row(
-                                    cur_idx,
-                                    u_node,
-                                    also_in_refs=also_in_map.get(u_node),
-                                    tree_prefix=t_pref,
-                                    cont_prefix=c_pref,
-                                    lead_col_width=chain_lead_w,
-                                    badge_col_width=unified_badge_w,
-                                    left_indent="  ",
-                                    wrap_lead=False,
-                                )
-                            )
-                            cur_idx += 1
-                    return cur_idx
 
                 if tree:
+                    chain_tree = chain_trees[chain_idx - 1]
+                    sim_seen_lead = set(rendered_done_milestones)
+
+                    def _max_lead_width(
+                        t_node: dict[str, object],
+                        active_bars: list[bool],
+                        sim_idx: int,
+                    ) -> tuple[int, int]:
+                        max_w = 0
+                        ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
+                        for c_i, ch_item in enumerate(ch_list):
+                            is_last_c = c_i == len(ch_list) - 1
+                            if ch_item.get("kind") == "subchain":
+                                m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
+                                if _should_collapse_done_subchain(ch_item, sim_seen_lead):
+                                    sim_seen_lead.add(m_node)
+                                    continue
+                                if _is_done_subchain(ch_item):
+                                    sim_seen_lead.add(m_node)
+                                sub_w, sim_idx = _max_lead_width(
+                                    ch_item,
+                                    [*active_bars, not is_last_c],
+                                    sim_idx,
+                                )
+                                if sub_w > max_w:
+                                    max_w = sub_w
+                            else:
+                                u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
+                                bars = "".join("│   " if b else "    " for b in active_bars)
+                                is_closing = bool(ch_item.get("is_closing")) and is_last_c
+                                conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
+                                cell = _lead_cell(f"{bars}{conn}", sim_idx, str(nodes[u_node]["ref"]))
+                                cw = _display_width(cell)
+                                if cw > max_w:
+                                    max_w = cw
+                                sim_idx += 1
+                        return max_w, sim_idx
+
+                    chain_lead_w, _ = _max_lead_width(chain_tree, [], row_idx)
+
+                    def _render_chain_tree_children(
+                        t_node: dict[str, object],
+                        active_bars: list[bool],
+                        cur_idx: int,
+                    ) -> int:
+                        ch_list: list[dict[str, object]] = t_node.get("children", [])  # type: ignore[assignment]
+                        for c_i, ch_item in enumerate(ch_list):
+                            is_last_c = c_i == len(ch_list) - 1
+                            bars = "".join("│   " if b else "    " for b in active_bars)
+                            if ch_item.get("kind") == "subchain":
+                                m_node: tuple[Path, str] = ch_item["milestone"]  # type: ignore[assignment]
+                                m_ref = str(ch_item.get("milestone_ref") or nodes[m_node]["ref"])
+                                m_title = str(ch_item.get("milestone_title") or nodes[m_node]["title"])
+                                m_pct = int(ch_item.get("progress_pct", 0))
+                                m_done = int(ch_item.get("done_count", 0))
+                                m_open = int(ch_item.get("open_count", 0))
+                                sub_nodes: set[tuple[Path, str]] = ch_item.get("subtree_nodes", {m_node})  # type: ignore[assignment]
+                                sub_hl = any(_is_highlighted_node(su) for su in sub_nodes)
+                                sub_dim = bool(
+                                    focused and has_active_filter and not any(_node_matches_filter(su) for su in sub_nodes)
+                                )
+                                collapsed_done = _should_collapse_done_subchain(ch_item, rendered_done_milestones)
+                                if _is_done_subchain(ch_item):
+                                    rendered_done_milestones.add(m_node)
+                                sub_conn = "└── " if is_last_c else "├── "
+                                sub_prefix = f"  {bars}{sub_conn}"
+                                sub_cont_bars = "".join(
+                                    "│   " if b else "    " for b in [*active_bars, not is_last_c]
+                                )
+                                sub_cont_prefix = f"  {sub_cont_bars}" if sub_cont_bars.strip() else "    "
+                                m_total = m_done + m_open
+                                sub_stat_tag = f"{m_pct}% · {m_done}/{m_total} ·"
+                                if collapsed_done:
+                                    sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title} (✅ DONE — see above)"
+                                else:
+                                    sub_desc = f"{sub_stat_tag} Sub-chain -> {m_ref}: {m_title}:"
+                                sub_hdr = (
+                                    _wrap_table_row(
+                                        sub_prefix,
+                                        sub_desc,
+                                        term_width,
+                                        cont_prefix=sub_cont_prefix,
+                                    )
+                                    + "\n"
+                                )
+                                styled_sub = _style_chain_header_line(
+                                    sub_hdr,
+                                    is_external=sub_dim,
+                                    is_done=(str(nodes[m_node]["status"]) == "DONE"),
+                                    is_highlighted=sub_hl,
+                                    use_color=use_color,
+                                )
+                                if search_pat is not None and not sub_dim:
+                                    styled_sub = _highlight_search_matches(styled_sub, search_pat, use_color=use_color)
+                                sys.stdout.write(styled_sub)
+                                if not collapsed_done:
+                                    cur_idx = _render_chain_tree_children(
+                                        ch_item,
+                                        [*active_bars, not is_last_c],
+                                        cur_idx,
+                                    )
+                            else:
+                                u_node: tuple[Path, str] = ch_item["node"]  # type: ignore[assignment]
+                                is_closing = bool(ch_item.get("is_closing")) and is_last_c
+                                conn = "└─► " if is_closing else ("└── " if is_last_c else "├── ")
+                                t_pref = f"{bars}{conn}"
+                                row_bars = [*active_bars, not is_last_c]
+                                cont_bars_str = "".join("│   " if b else "    " for b in row_bars)
+                                c_pref = f"  {cont_bars_str}" if any(row_bars) else None
+                                sys.stdout.write(
+                                    _format_row(
+                                        cur_idx,
+                                        u_node,
+                                        also_in_refs=also_in_map.get(u_node),
+                                        tree_prefix=t_pref,
+                                        cont_prefix=c_pref,
+                                        lead_col_width=chain_lead_w,
+                                        badge_col_width=unified_badge_w,
+                                        left_indent="  ",
+                                        wrap_lead=False,
+                                    )
+                                )
+                                cur_idx += 1
+                        return cur_idx
                     row_idx = _render_chain_tree_children(chain_tree, [], row_idx)
                 else:
                     for fu in comp:

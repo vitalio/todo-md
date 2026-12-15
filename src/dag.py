@@ -5,63 +5,8 @@ def _missing_project_name(ndir: Path) -> str | None:
         return "/".join(parts[idx + 1 :]) or None
     return None
 
-def resolve_dependency_statuses(
-    base_dir: Path,
-    deps: list[str],
-    explicit_dir: str | None = None,
-) -> list[tuple[str, str, str]]:
-    results: list[tuple[str, str, str]] = []
-    ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir)
+def _make_task_map_loader():
     shared = _ACTIVE_DISCOVERY
-    task_cache: dict[Path, dict[str, dict[str, object]]] = (
-        shared.task_maps if shared is not None else {}
-    )
-
-    def _task_map(proj_dir: Path) -> dict[str, dict[str, object]]:
-        p_res = proj_dir.resolve()
-        if p_res not in task_cache:
-            mapping: dict[str, dict[str, object]] = {}
-            for t in collect_all_tasks(p_res):
-                mapping[str(t["id"]).upper()] = t
-            task_cache[p_res] = mapping
-        return task_cache[p_res]
-
-    for ref in deps:
-        pm = PROJECT_TASK_RE.match(ref)
-        if pm:
-            proj_name, tid = pm.group(1).strip().replace("\\", "/").strip("/"), pm.group(2).upper()
-            ext_dir = (
-                lookup_external_alias(base_dir, ws_root, proj_name)
-                if has_todo_projects_config(base_dir, explicit_dir=explicit_dir)
-                else None
-            )
-            if ext_dir is None or not is_todo_project(ext_dir):
-                results.append((ref, "MISSING", ""))
-                continue
-            target_dir = ext_dir
-        else:
-            target_dir = base_dir
-            tid = ref.upper()
-        t = _task_map(target_dir).get(tid)
-        if t is None:
-            results.append((ref, "MISSING", ""))
-        else:
-            st = str(t["status"])
-            results.append((ref, st, VALID_STATUSES.get(st, "")))
-    return results
-
-def build_dependency_dag(
-    base_dir: Path,
-    target_dir: Path,
-    task_id: str,
-    explicit_dir: str | None = None,
-    stop_at_done: bool = False,
-) -> dict[str, object]:
-    ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir)
-    ws_resolved = ws_root.resolve()
-    disp_resolved = base_dir.resolve()
-    shared = _ACTIVE_DISCOVERY
-    disp_is_proj = is_todo_project(disp_resolved)
     task_cache: dict[Path, dict[str, dict[str, object]]] = (
         shared.task_maps if shared is not None else {}
     )
@@ -76,8 +21,17 @@ def build_dependency_dag(
             task_cache[p_res] = mapping
         return task_cache[p_res]
 
+    return _task_map
+
+def _make_ref_resolver(
+    base_resolved: Path,
+    ws_resolved: Path,
+    explicit_dir: str | None = None,
+    alias_lookup: dict[str, Path] | None = None,
+    project_lookup: dict[str, Path] | None = None,
+    base_has_cfg: bool = False,
+):
     ref_dir_cache: dict[tuple[Path, str], Path] = {}
-    fmt_ref_cache: dict[tuple[Path, str], str] = {}
 
     def _resolve_ref(cur_dir: Path, ref: str) -> tuple[Path, str]:
         pm = PROJECT_TASK_RE.match(ref)
@@ -88,19 +42,35 @@ def build_dependency_dag(
             r_key = (c_res, proj_name)
             cand = ref_dir_cache.get(r_key)
             if cand is None:
-                c_explicit = explicit_dir if c_res == disp_resolved else str(c_res)
-                alias = (
-                    lookup_external_alias(c_res, ws_resolved, proj_name)
-                    if has_todo_projects_config(c_res, explicit_dir=c_explicit)
-                    else None
-                )
-                if alias is not None and is_todo_project(alias):
-                    cand = alias
+                c_explicit = explicit_dir if c_res == base_resolved else str(c_res)
+                c_has_cfg = has_todo_projects_config(c_res, explicit_dir=c_explicit)
+                if alias_lookup is not None and c_res == base_resolved and proj_name in alias_lookup:
+                    cand = alias_lookup[proj_name]
                 else:
-                    cand = c_res / "__missing_project__" / proj_name
+                    ext_alias = (
+                        lookup_external_alias(c_res, ws_resolved, proj_name)
+                        if c_has_cfg
+                        else None
+                    )
+                    if ext_alias is not None and is_todo_project(ext_alias):
+                        cand = ext_alias
+                    elif project_lookup is not None and c_has_cfg and base_has_cfg and proj_name in project_lookup:
+                        cand = project_lookup[proj_name]
+                    else:
+                        cand = c_res / "__missing_project__" / proj_name
                 ref_dir_cache[r_key] = cand
             return cand, tid
         return cur_dir.resolve(), ref.upper()
+
+    return _resolve_ref
+
+def _make_ref_formatter(
+    base_resolved: Path,
+    ws_resolved: Path,
+    disp_resolved: Path,
+    disp_is_proj: bool,
+):
+    fmt_ref_cache: dict[tuple[Path, str], str] = {}
 
     def _format_ref(node_key: tuple[Path, str]) -> str:
         cached = fmt_ref_cache.get(node_key)
@@ -113,9 +83,86 @@ def build_dependency_dag(
         elif disp_is_proj and ndir == disp_resolved:
             res = ntid
         else:
-            res = f"{project_display_name(ndir, ws_resolved, disp_resolved)}:{ntid}"
+            res = f"{project_display_name(ndir, ws_resolved, base_resolved)}:{ntid}"
         fmt_ref_cache[node_key] = res
         return res
+
+    return _format_ref
+
+def _find_dag_cycle(
+    in_degree: dict[tuple[Path, str], int],
+    prereqs: dict[tuple[Path, str], list[tuple[Path, str]]],
+    nodes: dict[tuple[Path, str], dict[str, object]],
+    order_idx: dict[tuple[Path, str], int],
+) -> list[str]:
+    cyclic_nodes = {u for u, deg in in_degree.items() if deg > 0}
+    if not cyclic_nodes:
+        return []
+    state: dict[tuple[Path, str], int] = {}
+    stack: list[tuple[Path, str]] = []
+
+    def _find_cycle(u: tuple[Path, str]) -> list[tuple[Path, str]] | None:
+        state[u] = 1
+        stack.append(u)
+        for nxt in prereqs[u]:
+            if nxt not in cyclic_nodes:
+                continue
+            st_nxt = state.get(nxt, 0)
+            if st_nxt == 1:
+                idx_start = stack.index(nxt)
+                return list(reversed(stack[idx_start:] + [nxt]))
+            if st_nxt == 0:
+                res = _find_cycle(nxt)
+                if res:
+                    return res
+        stack.pop()
+        state[u] = 2
+        return None
+
+    ordered_cyclic = sorted(
+        cyclic_nodes,
+        key=lambda k: (order_idx.get(k, 0), str(nodes[k]["ref"]), k[0].as_posix(), k[1]),
+    )
+    for start_node in ordered_cyclic:
+        if state.get(start_node, 0) == 0:
+            found_cyc = _find_cycle(start_node)
+            if found_cyc:
+                return [str(nodes[k]["ref"]) for k in found_cyc]
+    return []
+
+def resolve_dependency_statuses(
+    base_dir: Path,
+    deps: list[str],
+    explicit_dir: str | None = None,
+) -> list[tuple[str, str, str]]:
+    results: list[tuple[str, str, str]] = []
+    b_res = base_dir.resolve()
+    ws_resolved = _workspace_root_cached(base_dir, explicit_dir=explicit_dir).resolve()
+    _task_map = _make_task_map_loader()
+    _resolve_ref = _make_ref_resolver(b_res, ws_resolved, explicit_dir=explicit_dir)
+    for ref in deps:
+        target_dir, tid = _resolve_ref(b_res, ref)
+        t = None if _missing_project_name(target_dir) is not None else _task_map(target_dir).get(tid)
+        if t is None:
+            results.append((ref, "MISSING", ""))
+        else:
+            st = str(t["status"])
+            results.append((ref, st, VALID_STATUSES.get(st, "")))
+    return results
+
+def build_dependency_dag(
+    base_dir: Path,
+    target_dir: Path,
+    task_id: str,
+    explicit_dir: str | None = None,
+    stop_at_done: bool = False,
+) -> dict[str, object]:
+    ws_resolved = _workspace_root_cached(base_dir, explicit_dir=explicit_dir).resolve()
+    disp_resolved = base_dir.resolve()
+    disp_is_proj = is_todo_project(disp_resolved)
+    _task_map = _make_task_map_loader()
+    _resolve_ref = _make_ref_resolver(disp_resolved, ws_resolved, explicit_dir=explicit_dir)
+    _format_ref = _make_ref_formatter(disp_resolved, ws_resolved, disp_resolved, disp_is_proj)
 
     root = (target_dir.resolve(), task_id.strip().upper())
     nodes: dict[tuple[Path, str], dict[str, object]] = {}
@@ -222,37 +269,7 @@ def build_dependency_dag(
             if in_degree[v] == 0:
                 heapq.heappush(avail, (order_idx.get(v, 0), str(nodes[v]["ref"]), v))
 
-    cycle: list[str] = []
-    if len(topo_order) < len(nodes):
-        cyclic_nodes = {u for u, deg in in_degree.items() if deg > 0}
-        state: dict[tuple[Path, str], int] = {}
-        stack: list[tuple[Path, str]] = []
-
-        def _find_cycle(u: tuple[Path, str]) -> list[tuple[Path, str]] | None:
-            state[u] = 1
-            stack.append(u)
-            for nxt in prereqs[u]:
-                if nxt not in cyclic_nodes:
-                    continue
-                st_nxt = state.get(nxt, 0)
-                if st_nxt == 1:
-                    idx_start = stack.index(nxt)
-                    return list(reversed(stack[idx_start:] + [nxt]))
-                if st_nxt == 0:
-                    res = _find_cycle(nxt)
-                    if res:
-                        return res
-            stack.pop()
-            state[u] = 2
-            return None
-
-        ordered_cyclic = sorted(cyclic_nodes, key=lambda k: order_idx.get(k, 0))
-        for start_node in ordered_cyclic:
-            if state.get(start_node, 0) == 0:
-                found_cyc = _find_cycle(start_node)
-                if found_cyc:
-                    cycle = [str(nodes[k]["ref"]) for k in found_cyc]
-                    break
+    cycle = _find_dag_cycle(in_degree, prereqs, nodes, order_idx) if len(topo_order) < len(nodes) else []
 
     return {
         "root": root,
@@ -464,67 +481,16 @@ def build_execution_chain_dag(
     else:
         _add_seed_dir(b_res)
 
-    shared = _ACTIVE_DISCOVERY
-    task_cache: dict[Path, dict[str, dict[str, object]]] = (
-        shared.task_maps if shared is not None else {}
+    _task_map = _make_task_map_loader()
+    _resolve_ref = _make_ref_resolver(
+        b_res,
+        ws_resolved,
+        explicit_dir=explicit_dir,
+        alias_lookup=alias_lookup,
+        project_lookup=project_lookup,
+        base_has_cfg=has_cfg,
     )
-
-    def _task_map(proj_dir: Path) -> dict[str, dict[str, object]]:
-        p_res = proj_dir.resolve()
-        if p_res not in task_cache:
-            mapping: dict[str, dict[str, object]] = {}
-            if is_todo_project(p_res):
-                for t in collect_all_tasks(p_res):
-                    mapping[str(t["id"]).upper()] = t
-            task_cache[p_res] = mapping
-        return task_cache[p_res]
-
-    ref_dir_cache: dict[tuple[Path, str], Path] = {}
-    fmt_ref_cache: dict[tuple[Path, str], str] = {}
-
-    def _resolve_ref(cur_dir: Path, ref: str) -> tuple[Path, str]:
-        pm = PROJECT_TASK_RE.match(ref)
-        if pm:
-            c_res = cur_dir.resolve()
-            proj_name = pm.group(1).strip().replace("\\", "/").strip("/")
-            tid = pm.group(2).upper()
-            r_key = (c_res, proj_name)
-            cand = ref_dir_cache.get(r_key)
-            if cand is None:
-                c_explicit = explicit_dir if c_res == b_res else str(c_res)
-                c_has_cfg = has_todo_projects_config(c_res, explicit_dir=c_explicit)
-                if c_res == b_res and proj_name in alias_lookup:
-                    cand = alias_lookup[proj_name]
-                else:
-                    ext_alias = (
-                        lookup_external_alias(c_res, ws_resolved, proj_name)
-                        if c_has_cfg
-                        else None
-                    )
-                    if ext_alias is not None and is_todo_project(ext_alias):
-                        cand = ext_alias
-                    elif c_has_cfg and has_cfg and proj_name in project_lookup:
-                        cand = project_lookup[proj_name]
-                    else:
-                        cand = c_res / "__missing_project__" / proj_name
-                ref_dir_cache[r_key] = cand
-            return cand, tid
-        return cur_dir.resolve(), ref.upper()
-
-    def _format_ref(node_key: tuple[Path, str]) -> str:
-        cached = fmt_ref_cache.get(node_key)
-        if cached is not None:
-            return cached
-        ndir, ntid = node_key
-        missing_proj = _missing_project_name(ndir)
-        if missing_proj is not None:
-            res = f"{missing_proj}:{ntid}"
-        elif disp_is_proj and ndir == disp_resolved:
-            res = ntid
-        else:
-            res = f"{project_display_name(ndir, ws_resolved, b_res)}:{ntid}"
-        fmt_ref_cache[node_key] = res
-        return res
+    _format_ref = _make_ref_formatter(b_res, ws_resolved, disp_resolved, disp_is_proj)
 
     seeds: list[tuple[Path, str]] = []
     for p_res in seed_dirs:
@@ -763,37 +729,7 @@ def build_execution_chain_dag(
         for p in prereqs.get(u, []):
             done_nodes[u] |= done_nodes.get(p, set())
 
-    cycle: list[str] = []
-    if len(topo_order) < len(open_nodes):
-        cyclic_nodes = {u for u, deg in in_degree.items() if deg > 0}
-        state: dict[tuple[Path, str], int] = {}
-        stack: list[tuple[Path, str]] = []
-
-        def _find_cycle(u: tuple[Path, str]) -> list[tuple[Path, str]] | None:
-            state[u] = 1
-            stack.append(u)
-            for nxt in prereqs[u]:
-                if nxt not in cyclic_nodes:
-                    continue
-                st_nxt = state.get(nxt, 0)
-                if st_nxt == 1:
-                    idx_start = stack.index(nxt)
-                    return list(reversed(stack[idx_start:] + [nxt]))
-                if st_nxt == 0:
-                    res = _find_cycle(nxt)
-                    if res:
-                        return res
-            stack.pop()
-            state[u] = 2
-            return None
-
-        ordered_cyclic = sorted(cyclic_nodes, key=lambda k: (order_idx.get(k, 0), _canon_ref_key(k)))
-        for start_node in ordered_cyclic:
-            if state.get(start_node, 0) == 0:
-                found_cyc = _find_cycle(start_node)
-                if found_cyc:
-                    cycle = [str(nodes[k]["ref"]) for k in found_cyc]
-                    break
+    cycle = _find_dag_cycle(in_degree, prereqs, nodes, order_idx) if len(topo_order) < len(open_nodes) else []
 
     target_project = None if is_orch else b_res
     scope_dirs = [target_project] if target_project is not None else list(seed_dirs)
