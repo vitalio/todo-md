@@ -1,3 +1,15 @@
+# 🎯 [NEXT] B17: Restore Bundle-Workdir in -B/--bundle preamble while keeping unprefixed Workdir omitted
+
+- Depends on: F99
+- Bump: `PATCH`
+- Restore `Bundle-Workdir: <resolved_task_dir>` in `-B` / `--bundle` stream preambles (`src/bundle.py`) so downstream pipeline consumers resolve the target project directory when `todo <project>:<ID> -B` is invoked from an orchestrator directory, while keeping unprefixed `Workdir:` omitted from `-B` output:
+  - **Emit `Bundle-Workdir: <workdir>` in `_write_stream()` (`src/bundle.py`)**:
+    - Include `f"Bundle-Workdir: {workdir}"` in the `-B` / `--bundle` preamble immediately after `Bundle-Boundary: {nonce}` whenever `workdir` is non-empty, sanitized via `_sanitize_header_line()`.
+    - Keep `Dir: <resolved_task_dir>`, `Cmd: <prog_name>`, `Task:`, `Prefix:`, `Status:`, `Title:`, and optional `Role:` as single-line sanitized Tier 3 context headers, and keep unprefixed `Workdir:` omitted from `-B` / `--bundle` output (while preserving `Workdir: <resolved_task_dir>` in human/plain card views via `format_task_card()`).
+  - **Documentation & tests (`AGENTS.md`, `README.md`, `tests/test_bundle.py`)**:
+    - Update `AGENTS.md` and `README.md` to document that `-B` / `--bundle` emits `Bundle-Workdir` alongside the Tier 1 transport headers (`Bundle-Protocol`, `Bundle-Name`, `Bundle-Command`, `Bundle-Boundary`) and Tier 3 context headers (`Dir`, `Cmd`, `Task`, `Prefix`, `Status`, `Title`) without unprefixed `Workdir`.
+    - Update and add unit tests in `tests/test_bundle.py` verifying that `-B` output includes `Bundle-Workdir: <resolved_task_dir>` and `Dir: <resolved_task_dir>` while omitting unprefixed `Workdir:`.
+
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 
 - Depends on: F62 -> F71 -> F72, F78
