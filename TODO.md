@@ -1,27 +1,3 @@
-# 🔎 [REVIEW] B19: Remove dead code, legacy CLI aliases, redundant tree rebuilds, and doc/CI drift — *remove dead code and legacy aliases, deduplicate git/DAG helpers, skip flat trees, sync docs and CI*
-
-- Depends on: B18
-- Bump: `PATCH`
-- Remove unused symbols, deduplicate Git and DAG helpers, eliminate redundant tree work in flat Quest-Log views, and resolve CLI/doc/CI drift:
-  - **Dead code & unused parameter removal (`src/header.py`, `src/chains.py`, `src/commands.py`, `src/cli.py`)**:
-    - Remove unreferenced `HELP_COMMANDS` (`src/header.py`), `flatten_chain_tree_ordered_nodes()` (`src/chains.py`), `_default_todo_header()` and `_default_archive_header()` (`src/commands.py`), unused `default_header` parameter in `_insert_task_section()` (`src/commands.py`), and unused `prog` parameter in `_extract_session_role()` (`src/cli.py`).
-  - **Helper deduplication in Git commit and DAG builders (`src/commands.py`, `src/dag.py`)**:
-    - Reuse `_git_run()` inside `_git_commit_todo()` (`src/commands.py`) instead of five manual `subprocess.run(["git", "-C", ...])` calls.
-    - Deduplicate shared DAG helpers (`_task_map`, `_resolve_ref`, `_format_ref`, and cycle-detection DFS `_find_cycle`) across `resolve_dependency_statuses()`, `build_dependency_dag()`, and `build_execution_chain_dag()` in `src/dag.py`.
-  - **Skip milestone-tree construction in flat Quest-Log mode (`src/chains.py`, `src/render_chain.py`)**:
-    - Add `build_trees: bool = False` to `plan_execution_chains()` (`src/chains.py`) so `build_chain_milestone_tree()` is skipped when `tree=False` (`"tree": None`).
-    - In `cmd_chain()` (`src/render_chain.py`), pass `build_trees=tree`, reuse prebuilt `st_info["tree"]` when `tree=True` and `comp == st_info.get("nodes")` (rebuilding only when `comp` was filtered or truncated), and compute `_max_lead_width()` strictly inside `if tree:`.
-  - **CLI flag/env contract & documentation sync (`src/header.py`, `src/cli.py`, `src/commands.py`, `README.md`, `tests/`)**:
-    - Remove retired/conflicting undocumented flag aliases: `--canceled` (keep `--cancel`), `--note` and `--reason` (keep `-m`), `-m` as a body flag on `--append` (keep `-b`/`--body`), `-d` (keep `--depends`), `-t`/`--title` on `--add` (`--add` takes positional `<TITLE>`), and `-s` on `--add`/`--edit` (keep `--status` on `--add`/`--edit` and documented `-s`/`--status` on `--reopen`, updating `tests/test_commands.py` `--edit -s` calls to `--status`).
-    - Document canonical long options `--body` (alongside `-b` on `--add`, `--edit`, `--append`) and `--title` (alongside `-t` on `--edit`), plus `TODO_MD_NAME` and `TODO_MD_INSTALL_DIR` in `HELP_LIFECYCLE_COMMANDS` / `HELP_ENV` (`src/header.py`, keeping all `--help` lines `<= 100` display columns) and `README.md`.
-  - **CI gate & comment hygiene (`.github/workflows/ci.yml`, `src/chains.py`, `tests/`)**:
-    - Add `./todo --check` to the `test` job in `.github/workflows/ci.yml` to match `AGENTS.md` verification steps.
-    - Clean up stale comments and docstrings referencing retired `--role`, `role_ease`, `files budget`, `Chain finales:`, `-w`, `(-f)`, and `todo-md chain` in `src/chains.py` and `tests/`.
-- Acceptance criteria:
-  - Unused symbols/parameters and retired CLI flag aliases are removed and rejected cleanly, while canonical `-b`/`--body`, `-t`/`--title` (on `--edit`), `TODO_MD_NAME`, and `TODO_MD_INSTALL_DIR` are documented in `--help` and `README.md`.
-  - Default flat `todo` Quest-Log invocations (`tree=False`) never call `build_chain_milestone_tree()` or `_max_lead_width()`, and `todo -t` reuses prebuilt trees when unfiltered.
-  - `.github/workflows/ci.yml` runs `./todo --check`, and `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
-
 # 🎯 [NEXT] B20: Split oversized modules along architectural layers, align Python 3.9 annotations, and mirror in-process tests
 
 - Depends on: B18 -> B19
