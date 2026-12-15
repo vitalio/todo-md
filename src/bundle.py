@@ -116,6 +116,7 @@ def _write_stream(
             f"Bundle-Name: {BUNDLE_NAME}",
             f"Bundle-Command: {shlex.join([prog_name(), *opts.argv])}",
             f"Bundle-Boundary: {nonce}",
+            *([f"Bundle-Workdir: {workdir}"] if workdir else []),
             *headers,
         )
     ]

@@ -59,13 +59,13 @@ rules are loaded via `.context.bundle`.
 - Self-contained bundle producer & embedded rule boundary: `-B` / `--bundle`
   (`src/bundle.py`) is strictly read-only on `TODO.md` (ensuring only that the
   paired archive file exists when writable) and emits Tier 1 transport headers
-  (`Bundle-Protocol`, `Bundle-Name`, `Bundle-Command`, `Bundle-Boundary`) and
-  single-line Tier 3 context headers (`Dir`, `Cmd`, `Task`, `Prefix`, `Status`,
-  `Title`, and optional `Role`) without `Bundle-Workdir` or `Workdir`, along
-  with the embedded `vitalio/todo-md:todo` rule (`agents/todo.md`, preserving
-  `{{cmd:<prog>}}` for
-  `context` override), emitting full cards with `Dependencies:` and `Blocks:`
-  for `<ID>...`, `REVIEW`, `HOLD` (`todo HOLD -B`), `--next`, and `--last`.
+  (`Bundle-Protocol`, `Bundle-Name`, `Bundle-Command`, `Bundle-Boundary`,
+  `Bundle-Workdir`) and single-line Tier 3 context headers (`Dir`, `Cmd`,
+  `Task`, `Prefix`, `Status`, `Title`, and optional `Role`) without unprefixed
+  `Workdir`, along with the embedded `vitalio/todo-md:todo` rule
+  (`agents/todo.md`, preserving `{{cmd:<prog>}}` for `context` override),
+  emitting full cards with `Dependencies:` and `Blocks:` for `<ID>...`,
+  `REVIEW`, `HOLD` (`todo HOLD -B`), `--next`, and `--last`.
   Keep `agents/todo.md` strictly scoped to in-session `{{cmd:todo}}` queries,
   mutations, and `--depends` syntax without host pre-launch `-B`/`--bundle`
   flags, role workflows, or parser internals.

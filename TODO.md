@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B17: Restore Bundle-Workdir in -B/--bundle preamble while keeping unprefixed Workdir omitted
+# 🔎 [REVIEW] B17: Restore Bundle-Workdir in -B/--bundle preamble while keeping unprefixed Workdir omitted — *restored Bundle-Workdir in -B preamble while keeping unprefixed Workdir omitted*
 
 - Depends on: F99
 - Bump: `PATCH`

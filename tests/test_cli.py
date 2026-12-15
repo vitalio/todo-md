@@ -741,8 +741,9 @@ class TestCli(TodoMdTestCase):
         r_bundle = self._run([str(SCRIPT), "-B", r_orch_nid.stdout.strip()], cwd=str(orch), check=True)
         self.assertIn("Bundle-Protocol: 1", r_bundle.stdout)
         self.assertIn("Task: B1", r_bundle.stdout)
+        self.assertIn(f"Bundle-Workdir: {child_rb.resolve()}", r_bundle.stdout)
         self.assertIn(f"Dir: {child_rb.resolve()}", r_bundle.stdout)
-        self.assertNotIn("Workdir:", r_bundle.stdout)
+        self.assertNotIn("\nWorkdir:", r_bundle.stdout)
 
         # First --done transitions child task to REVIEW -> stays at head of --next-id and blocks downstream until second --done archives it to DONE!
         self._run([str(SCRIPT), "--done", "run-block:B1", "-m", "fixed"], cwd=str(orch), check=True)
@@ -867,8 +868,9 @@ class TestCli(TodoMdTestCase):
                 r_b = self._run([str(SCRIPT), *b_args], cwd=str(orch), check=True)
                 self.assertIn("Bundle-Protocol: 1", r_b.stdout)
                 self.assertIn("Task: F1", r_b.stdout)
+                self.assertIn(f"Bundle-Workdir: {ext_rb.resolve()}", r_b.stdout)
                 self.assertIn(f"Dir: {ext_rb.resolve()}", r_b.stdout)
-                self.assertNotIn("Workdir:", r_b.stdout)
+                self.assertNotIn("\nWorkdir:", r_b.stdout)
 
         # 3. --last-id and --last with alias search
         self.assertEqual(
@@ -1058,17 +1060,19 @@ class TestCli(TodoMdTestCase):
             check=True,
         )
         self.assertIn("Task: F1,F2", r_bundle_proj.stdout)
+        self.assertIn(f"Bundle-Workdir: {orch.resolve()}", r_bundle_proj.stdout)
         self.assertIn(f"Dir: {orch.resolve()}", r_bundle_proj.stdout)
         self.assertNotIn(f"Dir: {orch.resolve() / 'TODO.md'}", r_bundle_proj.stdout)
-        self.assertNotIn("Workdir:", r_bundle_proj.stdout)
+        self.assertNotIn("\nWorkdir:", r_bundle_proj.stdout)
 
         r_bundle_mixed = self._run(
             [str(SCRIPT), "-C", str(orch), "-f", "shortlist.md", "F1", "orch:F1", "-B"],
             check=True,
         )
         self.assertIn("Task: F1,orch:F1", r_bundle_mixed.stdout)
+        self.assertIn(f"Bundle-Workdir: {orch.resolve()}", r_bundle_mixed.stdout)
         self.assertIn(f"Dir: {orch.resolve()}", r_bundle_mixed.stdout)
-        self.assertNotIn("Workdir:", r_bundle_mixed.stdout)
+        self.assertNotIn("\nWorkdir:", r_bundle_mixed.stdout)
 
         # Positional project on --add from -f shortlist.md adds to canonical orch/TODO.md, and in-place --status update works
         self._run(
