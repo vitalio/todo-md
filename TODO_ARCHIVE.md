@@ -1,3 +1,15 @@
+# ✅ [DONE] B17: Restore Bundle-Workdir in -B/--bundle preamble while keeping unprefixed Workdir omitted — *2026-12-15, verified in 373c799: Bundle-Workdir restored in -B preamble while keeping unprefixed Workdir omitted*
+
+- Depends on: F99
+- Bump: `PATCH`
+- Restore `Bundle-Workdir: <resolved_task_dir>` in `-B` / `--bundle` stream preambles (`src/bundle.py`) so downstream pipeline consumers resolve the target project directory when `todo <project>:<ID> -B` is invoked from an orchestrator directory, while keeping unprefixed `Workdir:` omitted from `-B` output:
+  - **Emit `Bundle-Workdir: <workdir>` in `_write_stream()` (`src/bundle.py`)**:
+    - Include `f"Bundle-Workdir: {workdir}"` in the `-B` / `--bundle` preamble immediately after `Bundle-Boundary: {nonce}` whenever `workdir` is non-empty, sanitized via `_sanitize_header_line()`.
+    - Keep `Dir: <resolved_task_dir>`, `Cmd: <prog_name>`, `Task:`, `Prefix:`, `Status:`, `Title:`, and optional `Role:` as single-line sanitized Tier 3 context headers, and keep unprefixed `Workdir:` omitted from `-B` / `--bundle` output (while preserving `Workdir: <resolved_task_dir>` in human/plain card views via `format_task_card()`).
+  - **Documentation & tests (`AGENTS.md`, `README.md`, `tests/test_bundle.py`)**:
+    - Update `AGENTS.md` and `README.md` to document that `-B` / `--bundle` emits `Bundle-Workdir` alongside the Tier 1 transport headers (`Bundle-Protocol`, `Bundle-Name`, `Bundle-Command`, `Bundle-Boundary`) and Tier 3 context headers (`Dir`, `Cmd`, `Task`, `Prefix`, `Status`, `Title`) without unprefixed `Workdir`.
+    - Update and add unit tests in `tests/test_bundle.py` verifying that `-B` output includes `Bundle-Workdir: <resolved_task_dir>` and `Dir: <resolved_task_dir>` while omitting unprefixed `Workdir:`.
+
 # ✅ [DONE] F99: Stop emitting Bundle-Workdir and Workdir in -B/--bundle preamble and sanitize single-line header values — *2026-12-15, Verified Tier 1/Tier 3 bundle preamble without Bundle-Workdir or Workdir, single-line header sanitization, docs, and tests*
 
 - Bump: `MINOR`
