@@ -21,6 +21,15 @@
   - Redundant `[str(SCRIPT), ...]` subprocess spawns are replaced with in-process `self._run(...)` calls.
   - `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
 
+# 🎯 [NEXT] B21: Mark generated single-file todo executable as -diff in .gitattributes
+
+- Depends on: B20
+- Bump: `PATCH`
+- Add `.gitattributes` at the repository root marking the generated standalone executable `todo -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
+- Acceptance criteria:
+  - `.gitattributes` marks `todo -diff` so default `git log -p -1 -- todo` omits the generated text patch while `git diff --text` remains available.
+  - `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
+
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 
 - Depends on: F62 -> F71 -> F72, F78
