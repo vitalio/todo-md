@@ -1,22 +1,3 @@
-# 🔎 [REVIEW] B18: Verify update script syntax, protect stdout fd on BrokenPipeError, and deduplicate batch targets — *validate update syntax, guard stdout fd on BrokenPipeError, deduplicate batch targets*
-
-- Bump: `PATCH`
-- Fix runtime safety defects in self-update/installer validation, in-process `BrokenPipeError` handling, and batch target resolution:
-  - **Python syntax validation before binary replacement (`src/header.py`, `src/cli.py`, `install.sh`, `tests/test_cli.py`)**:
-    - Import `ast` in `src/header.py` and run `ast.parse(data, filename=target_url)` inside `fetch_remote_script()` (`src/cli.py`) right after the `REPO_MARKER` check, converting `SyntaxError` into a clear `ValueError` so `cmd_check_update()` and `cmd_update()` fail cleanly on truncated or syntactically invalid scripts before touching the target binary.
-    - Validate downloaded/copied `TMP_FILE` syntax with `python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())'` in `install.sh` alongside `is_our_binary` before `chmod 0755` and `mv` to `TARGET`.
-  - **Protect host OS file descriptor `1` (`stdout`) on in-process `BrokenPipeError` (`src/cli.py`, `tests/test_cli.py`)**:
-    - Guard `os.dup2(devnull, sys.stdout.fileno())` in `main(argv: list[str] | None = None)` (`src/cli.py`) so OS descriptor redirection only runs when `argv is None` (standalone CLI entrypoint), never clobbering fd `1` of an in-process caller or `unittest` runner when `main([...])` is invoked programmatically.
-    - Update the `BrokenPipeError` check in `tests/test_cli.py:test_multi_id_status_transitions_review_lifecycle_and_single_sync` to verify that `main([])` returns `0` without redirecting the test process's `stdout` fd.
-  - **Deduplicate resolved batch targets across mutating commands (`src/cli.py`, `src/commands.py`, `tests/test_cli.py`, `tests/test_commands.py`)**:
-    - Add a canonical `_dedup_targets(targets: list[tuple[Path, str]]) -> list[tuple[Path, str]]` helper in `src/commands.py` keying on `(tdir.resolve(), tid.strip().upper())` while preserving first-seen order.
-    - Apply `_dedup_targets()` across `cmd_done_batch()`, `cmd_transition_batch()`, `cmd_edit()`, and `cmd_append()` so `todo --done F1 REVIEW` when `F1` is already in `REVIEW` (as well as repeated IDs such as `F1,F1` on `--done`, `--status`, `--promote`, `--cancel`, `--reopen`, `--edit`, or `--append`) processes each unique task once without failing on a second pass.
-- Acceptance criteria:
-  - `fetch_remote_script()`, `cmd_update()`, and `install.sh` reject payloads with invalid Python syntax without overwriting an existing binary.
-  - Raising `BrokenPipeError` inside `_dispatch()` returns `0` from `main([...])` while leaving the host Python process's OS fd `1` intact.
-  - `todo --done F1 REVIEW` on a task `F1` in `REVIEW` and repeated task IDs across batch mutating commands execute once per unique `(dir, ID)` target and exit `0`.
-  - `bash -n install.sh`, `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
-
 # 🎯 [NEXT] B19: Remove dead code, legacy CLI aliases, redundant tree rebuilds, and doc/CI drift
 
 - Depends on: B18
