@@ -1,3 +1,16 @@
+# 🔎 [REVIEW] F99: Stop emitting Bundle-Workdir and Workdir in -B/--bundle preamble and sanitize single-line header values — *Stop emitting Bundle-Workdir and Workdir in -B preamble and sanitize header values*
+
+- Bump: `MINOR`
+- Align `todo -B` / `--bundle` (`src/bundle.py`) with the strict `context-bundle-protocol` v1 producer boundary where Tier 2 Root System headers (`Bundle-Workdir`) belong exclusively to the root `.context.bundle` and upstream producers emit only Tier 1 transport headers and single-line Tier 3 context headers:
+  - **Remove `Bundle-Workdir:` and `Workdir:` from `-B` / `--bundle` stream preamble (`src/bundle.py`)**:
+    - In `_with_task_headers()`, `_write_stream()`, `_build_matched_task_preamble()`, and `emit_context_bundle()`, stop emitting `Bundle-Workdir: <workdir>` and `Workdir: <workdir>` in the `-B` / `--bundle` protocol preamble (stripping `Workdir:` captured from `format_task_card()` in `emit_task_bundle()` while keeping `Dir: <resolved_task_dir>`, `Cmd: <prog_name>`, `Task:`, `Prefix:`, `Status:`, `Title:`, and optional `Role:`).
+    - Keep `Workdir: <resolved_task_dir>` unchanged in human/plain card views (`todo <ID>` without `-B` via `format_task_card()`).
+  - **Single-line Tier 3 header value sanitization (`src/bundle.py`)**:
+    - Add a helper to normalize every emitted preamble header value into a single line (collapsing any `\r`, `\n`, or `\0` characters to single spaces and stripping leading/trailing whitespace) before writing the preamble in `_write_stream()` so multiline task fields can never split the preamble block.
+  - **Documentation & tests (`AGENTS.md`, `README.md`, `tests/`)**:
+    - Update `AGENTS.md` (`Self-contained bundle producer & embedded rule boundary`) and `README.md` to reflect that `-B` / `--bundle` emits Tier 1 transport headers (`Bundle-Protocol`, `Bundle-Name`, `Bundle-Command`, `Bundle-Boundary`) and Tier 3 context headers (`Dir`, `Cmd`, `Task`, `Prefix`, `Status`, `Title`) without `Bundle-Workdir` or `Workdir`.
+    - Update and add unit tests in `tests/` verifying that `-B` output omits `Bundle-Workdir:` and `Workdir:` while preserving `Dir:` and `Cmd:` and sanitizing any newline characters in header values.
+
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 
 - Depends on: F62 -> F71 -> F72, F78

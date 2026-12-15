@@ -170,13 +170,13 @@ Task IDs are a single uppercase letter plus a number (`F1`, `B3`, `D2`, `L1`):
 `todo` is a self-contained producer of `context-bundle-protocol` v1 for agent sessions
 (`todo -B <ID> | context | run`). In bundle mode it ensures the paired archive file
 (`TODO_ARCHIVE.md` or `<stem>_ARCHIVE.md`) exists beside the active task file when the
-parent directory is writable, prints `Bundle-*` transport headers (`Bundle-Protocol: 1`,
-`Bundle-Name: vitalio/todo-md`, `Bundle-Command`, `Bundle-Boundary`,
-`Bundle-Workdir: <dir>`), native task preamble headers (`Task: <ID1>[,<ID2>...]`,
-`Prefix: <P>` and `Status: <S>` when uniform across matched tasks, `Title: <title>` for a
-single task, `Dir: <task_dir>`, `Cmd: <prog>`, and `Workdir: <dir>` auto-resolved to the
-target project directory when all matched tasks belong to one project, plus `Role: <role>`
-only when an explicit `role=<role>` CLI override is passed), the embedded `agents/todo.md`
+parent directory is writable, prints Tier 1 `Bundle-*` transport headers (`Bundle-Protocol: 1`,
+`Bundle-Name: vitalio/todo-md`, `Bundle-Command`, `Bundle-Boundary`) and single-line Tier 3
+context preamble headers (`Task: <ID1>[,<ID2>...]`, `Prefix: <P>` and `Status: <S>` when
+uniform across matched tasks, `Title: <title>` for a single task, `Dir: <task_dir>`, and
+`Cmd: <prog>` auto-resolved to the target project directory when all matched tasks belong to
+one project, plus `Role: <role>` only when an explicit `role=<role>` CLI override is passed,
+without `Bundle-Workdir` or `Workdir`), the embedded `agents/todo.md`
 rule fragment (`kind: "rule"`, `id: "vitalio/todo-md:todo"` with `{{cmd:<prog>}}` preserved
 for `context` override), and the full task card(s) (for `<ID>...`, `REVIEW`, `HOLD`,
 `--next`, and `--last`) or filtered view / overview as a prompt fragment

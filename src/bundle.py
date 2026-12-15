@@ -47,6 +47,15 @@ def _ensure_paired_archive_file(task_dir: Path) -> None:
     except OSError:
         pass
 
+def _sanitize_header_value(value: str) -> str:
+    return re.sub(r"[\r\n\0]+", " ", str(value)).strip()
+
+def _sanitize_header_line(line: str) -> str:
+    if ": " not in line:
+        return _sanitize_header_value(line)
+    key, value = line.split(": ", 1)
+    return f"{_sanitize_header_value(key)}: {_sanitize_header_value(value)}"
+
 def _with_task_headers(
     headers: list[str],
     role: str | None,
@@ -67,20 +76,20 @@ def _with_task_headers(
     for h in headers:
         if h.startswith(("Role: ", "Dir: ", "Cmd: ", "Bundle-Workdir: ")):
             continue
-        if h.startswith("Workdir: ") and not inserted_dir_cmd:
-            if dir_val:
-                out.append(f"Dir: {dir_val}")
-            out.append(f"Cmd: {cmd_val}")
-            inserted_dir_cmd = True
-        out.append(h)
+        if h.startswith("Workdir: "):
+            if not inserted_dir_cmd:
+                if dir_val:
+                    out.append(f"Dir: {_sanitize_header_value(dir_val)}")
+                out.append(f"Cmd: {_sanitize_header_value(cmd_val)}")
+                inserted_dir_cmd = True
+            continue
+        out.append(_sanitize_header_line(h))
     if not inserted_dir_cmd:
         if dir_val:
-            out.append(f"Dir: {dir_val}")
-        out.append(f"Cmd: {cmd_val}")
-        if workdir and not any(h.startswith("Workdir: ") for h in out):
-            out.append(f"Workdir: {workdir}")
+            out.append(f"Dir: {_sanitize_header_value(dir_val)}")
+        out.append(f"Cmd: {_sanitize_header_value(cmd_val)}")
     if role:
-        out.append(f"Role: {role}")
+        out.append(f"Role: {_sanitize_header_value(role)}")
     return out
 
 def _write_stream(
@@ -93,7 +102,7 @@ def _write_stream(
     nonce = secrets.token_hex(16)
     headers = _with_task_headers(headers, opts.role, task_dir=task_dir)
     workdir = next(
-        (h.split(": ", 1)[1] for h in headers if h.startswith("Workdir: ") or h.startswith("Dir: ")),
+        (h.split(": ", 1)[1] for h in headers if h.startswith("Dir: ")),
         str(_project_dir_path(Path(task_dir))) if task_dir is not None else "",
     )
     if task_dir is not None:
@@ -101,12 +110,14 @@ def _write_stream(
     elif workdir:
         _ensure_paired_archive_file(Path(workdir))
     preamble = [
-        f"Bundle-Protocol: {BUNDLE_PROTOCOL_VERSION}",
-        f"Bundle-Name: {BUNDLE_NAME}",
-        f"Bundle-Command: {shlex.join([prog_name(), *opts.argv])}",
-        f"Bundle-Boundary: {nonce}",
-        *([f"Bundle-Workdir: {workdir}"] if workdir else []),
-        *headers,
+        _sanitize_header_line(h)
+        for h in (
+            f"Bundle-Protocol: {BUNDLE_PROTOCOL_VERSION}",
+            f"Bundle-Name: {BUNDLE_NAME}",
+            f"Bundle-Command: {shlex.join([prog_name(), *opts.argv])}",
+            f"Bundle-Boundary: {nonce}",
+            *headers,
+        )
     ]
     rule_meta = {"kind": "rule", "id": BUNDLE_RULE_ID, "chain": BUNDLE_CHAIN}
     parts = [
@@ -126,9 +137,8 @@ def _build_matched_task_preamble(
     if not matched_tasks:
         _ensure_paired_archive_file(base_dir)
         return [
-            f"Dir: {b_workdir}",
-            f"Cmd: {prog_name()}",
-            f"Workdir: {b_workdir}",
+            f"Dir: {_sanitize_header_value(str(b_workdir))}",
+            f"Cmd: {_sanitize_header_value(prog_name())}",
         ], "", default_act
     proj_targets: list[Path] = []
     seen_targets: set[Path] = set()
@@ -171,17 +181,16 @@ def _build_matched_task_preamble(
             files.append(fn)
 
     tid_csv = ",".join(task_ids)
-    headers: list[str] = [f"Task: {tid_csv}"]
+    headers: list[str] = [f"Task: {_sanitize_header_value(tid_csv)}"]
     if len(prefixes) == 1:
-        headers.append(f"Prefix: {prefixes[0]}")
+        headers.append(f"Prefix: {_sanitize_header_value(prefixes[0])}")
     if len(statuses) == 1:
-        headers.append(f"Status: {statuses[0]}")
+        headers.append(f"Status: {_sanitize_header_value(statuses[0])}")
     if len(matched_tasks) == 1:
         base_title, _ = _strip_heading_note(str(matched_tasks[0][1]["title"]))
-        headers.append(f"Title: {base_title}")
-    headers.append(f"Dir: {workdir}")
-    headers.append(f"Cmd: {prog_name()}")
-    headers.append(f"Workdir: {workdir}")
+        headers.append(f"Title: {_sanitize_header_value(base_title)}")
+    headers.append(f"Dir: {_sanitize_header_value(str(workdir))}")
+    headers.append(f"Cmd: {_sanitize_header_value(prog_name())}")
     src_file = files[0] if len(files) == 1 else default_act
     return headers, tid_csv, src_file
 
@@ -214,9 +223,8 @@ def emit_context_bundle(
     else:
         b_workdir = _project_dir_path(base_dir)
         headers = [
-            f"Dir: {b_workdir}",
-            f"Cmd: {prog_name()}",
-            f"Workdir: {b_workdir}",
+            f"Dir: {_sanitize_header_value(str(b_workdir))}",
+            f"Cmd: {_sanitize_header_value(prog_name())}",
         ]
         meta = {"kind": "prompt", "name": "todo", "chain": BUNDLE_CHAIN}
     _write_stream(opts, headers, meta, out)
