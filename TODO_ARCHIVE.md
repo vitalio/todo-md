@@ -1,3 +1,12 @@
+# ✅ [DONE] B21: Mark generated single-file todo executable as -diff in .gitattributes — *2026-12-16, verified: .gitattributes todo -diff contract and unit test coverage*
+
+- Depends on: B20
+- Bump: `PATCH`
+- Add `.gitattributes` at the repository root marking the generated standalone executable `todo -diff` so `git diff`, `git show`, and `git log -p` omit duplicated multi-thousand-line text patches from the built artifact while preserving `--stat` summaries and explicit `git diff --text` inspection.
+- Acceptance criteria:
+  - `.gitattributes` marks `todo -diff` so default `git log -p -1 -- todo` omits the generated text patch while `git diff --text` remains available.
+  - `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
+
 # ✅ [DONE] B20: Split oversized modules along architectural layers, align Python 3.9 annotations, and mirror in-process tests — *2026-12-16, Verified layered src/ split, Python 3.9 __future__ annotations, and 14 mirrored in-process test suites*
 
 - Depends on: B18 -> B19

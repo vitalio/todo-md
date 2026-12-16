@@ -23,7 +23,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-VERSION = "0.60.4"
+VERSION = "0.60.5"
 REPO_MARKER = "todo-md-repo: vitalio/todo-md"
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/vitalio/todo-md/main/todo"
 FENCE = chr(96) * 3
