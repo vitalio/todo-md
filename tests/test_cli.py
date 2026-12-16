@@ -586,6 +586,81 @@ class TestCli(TodoMdTestCase):
         future_lines = [i for i, ln in enumerate(built_lines, 1) if ln.strip() == "from __future__ import annotations"]
         self.assertEqual(future_lines, [4])
 
+    def test_gitattributes_marks_generated_executable_nodiff(self):
+        gitattributes = ROOT / ".gitattributes"
+        self.assertTrue(gitattributes.is_file())
+        active_rules = [
+            ln.strip()
+            for ln in gitattributes.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        ]
+        self.assertIn("todo -diff", active_rules)
+
+        repo = self.tmp / "attr_repo"
+        src_dir = repo / "src"
+        src_dir.mkdir(parents=True)
+        (repo / ".gitattributes").write_bytes(gitattributes.read_bytes())
+        (repo / "todo").write_text("#!/usr/bin/env python3\nVALUE = 1\n", encoding="utf-8")
+        (src_dir / "cli.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+        def run_git(*git_args):
+            return self._run_subprocess(
+                [
+                    "git",
+                    "-c",
+                    "color.ui=false",
+                    "-c",
+                    "diff.noprefix=false",
+                    "-c",
+                    "diff.mnemonicprefix=false",
+                    "-c",
+                    "commit.gpgsign=false",
+                    *git_args,
+                ],
+                cwd=str(repo),
+                check=True,
+            )
+
+        run_git("init")
+        run_git("config", "user.name", "Test User")
+        run_git("config", "user.email", "test@example.com")
+        run_git("add", ".gitattributes", "todo", "src/cli.py")
+        run_git("commit", "-m", "Initial commit")
+
+        attrs = run_git("check-attr", "diff", "--", "todo", "src/cli.py")
+        self.assertIn("todo: diff: unset", attrs.stdout.splitlines())
+        self.assertIn("src/cli.py: diff: unspecified", attrs.stdout.splitlines())
+
+        (repo / "todo").write_text("#!/usr/bin/env python3\nVALUE = 2\n", encoding="utf-8")
+        (src_dir / "cli.py").write_text("VALUE = 2\n", encoding="utf-8")
+
+        diff_todo = run_git("diff", "--", "todo")
+        self.assertIn("Binary files a/todo and b/todo differ", diff_todo.stdout)
+        self.assertNotIn("+VALUE = 2", diff_todo.stdout)
+
+        diff_stat = run_git("diff", "--stat", "--", "todo")
+        self.assertIn("1 file changed", diff_stat.stdout)
+
+        diff_todo_text = run_git("diff", "--text", "--", "todo")
+        self.assertIn("+VALUE = 2", diff_todo_text.stdout)
+
+        diff_src = run_git("diff", "--", "src/cli.py")
+        self.assertIn("+VALUE = 2", diff_src.stdout)
+
+        run_git("add", "todo", "src/cli.py")
+        run_git("commit", "-m", "Update generated executable")
+
+        log_patch = run_git("log", "-p", "-1", "--", "todo")
+        self.assertIn("Binary files a/todo and b/todo differ", log_patch.stdout)
+        self.assertNotIn("+VALUE = 2", log_patch.stdout)
+
+        show_patch = run_git("show", "--", "todo")
+        self.assertIn("Binary files a/todo and b/todo differ", show_patch.stdout)
+        self.assertNotIn("+VALUE = 2", show_patch.stdout)
+
+        log_stat = run_git("log", "--stat", "-1", "--", "todo")
+        self.assertIn("1 file changed", log_stat.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

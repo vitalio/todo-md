@@ -1,4 +1,4 @@
-# 🎯 [NEXT] B21: Mark generated single-file todo executable as -diff in .gitattributes
+# 🔎 [REVIEW] B21: Mark generated single-file todo executable as -diff in .gitattributes — *marked todo as -diff in .gitattributes with unit test coverage*
 
 - Depends on: B20
 - Bump: `PATCH`
