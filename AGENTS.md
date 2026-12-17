@@ -44,6 +44,12 @@ rules are loaded via `.context.bundle`.
   definitions in `src/header.py` for `build.py` single-file assembly. Keep
   `agents/todo.md`, `-h`/`--help` (`src/header.py`), and `README.md` in sync
   whenever commands, flags, or prefix definitions change.
+- Canonical three-part v2 cards & dual-read parser: serialize task cards as
+  `### <emoji> [<STATUS>] <ID>: <title>`, an optional `> -` metadata block
+  (`> - **Depends on:**` with backticked branches and/or `> - **Note:**`), and
+  a free-form Markdown body (`####`+ subheadings allowed; `#`..`###` rejected
+  in bodies) separated by `---` dividers (`todo --format` migrates legacy v1 or
+  mixed files in place while `src/parser.py` retains v1 read compatibility).
 - Pure parsing vs. DAG vs. rendering separation: keep `TODO.md` /
   `TODO_ARCHIVE.md` parsing and structural validation (`todo --check` in
   `src/parser.py`) free of terminal output; keep dependency graph construction
@@ -85,9 +91,9 @@ rules are loaded via `.context.bundle`.
 ## Dependency Graph & Sequencing Contract
 
 - Single source of truth: express both prerequisites and execution order in
-  `- Depends on:` lines (and `--depends`); do not duplicate order in a
-  separate `- Order:` field.
-- Syntax: `,` and `;` (or multiple `--depends` / `- Depends on:` lines) act as
+  `> - **Depends on:**` metadata (via `--depends`; legacy `- Depends on:` stays
+  readable); do not duplicate order in a separate `- Order:` field.
+- Syntax: `,` and `;` (or multiple `--depends` / `Depends on:` lines) act as
   uniform branch separators while `->` binds tighter as a linear sequence
   (`A, B, C -> D` parses into branches `A`, `B`, and `C -> D`).
 - Unified DAG & strict one-way boundary: dependency resolution merges explicit

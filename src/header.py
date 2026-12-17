@@ -161,18 +161,19 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
 
 HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--add [<PROJ>] [<P>] <TITLE>",
-     "Add a task with an auto-assigned ID; body comes from -b/--body (repeatable, joined "
-     "with \\n) or stdin. Options: -p PREFIX (default: F), -q/--quiet, --next, "
-     "--status STATUS, -m NOTE, -b/--body BODY|-, --depends SPEC"),
+     "Add a task with an auto-assigned ID; -b/--body (repeatable, joined with \\n) or stdin "
+     "sets the Markdown task body while --depends and -m set metadata. Options: -p PREFIX "
+     "(default: F), -q/--quiet, --next, --status STATUS, -m NOTE, -b/--body BODY|-, "
+     "--depends SPEC"),
     ("--edit <ID>... [opts]",
      "Update task(s) <ID>.... Options: --next, --status STATUS, -t/--title TITLE, -m NOTE, "
-     "-b/--body BODY|- (repeatable), --depends SPEC. A new body keeps existing "
-     "'- Depends on:' lines it omits; --depends '' clears dependencies"),
+     "-b/--body BODY|- (repeatable), --depends SPEC. A new body preserves existing Depends on "
+     "and Note metadata unless updated or cleared (--depends '', -m '')"),
     ("--append <ID>... [-b TEXT|-]",
      "Append text to the body of task(s) <ID>... (from repeatable -b/--body TEXT|- or stdin)"),
     ("--rename <OLD> <NEW|P>...",
      "Rename task ID(s) (<OLD> <NEW|P> or <OLD>=<NEW|P>...) across TODO*.md and rewrite "
-     "'- Depends on:' references (explicit ID or single-letter prefix A-Z)"),
+     "Depends on references (explicit ID or single-letter prefix A-Z)"),
     ("--status <ID>... <STATUS>",
      "Set task status (WIP, NEXT, QUESTION, NEW, HOLD, REVIEW, DONE, CANCELED). "
      "Options: -m NOTE, --reopen"),
@@ -193,6 +194,8 @@ HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
 HELP_SYSTEM_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--check",
      "Validate layout, headings, status badges, unique IDs, dependencies, and Markdown"),
+    ("--format",
+     "Migrate/normalize TODO*.md in place to canonical three-part v2 cards separated by ---"),
     ("--init [TEXT] [--force]",
      "Create starter TODO.md (with optional project idea from TEXT/stdin) and "
      "TODO_ARCHIVE.md"),

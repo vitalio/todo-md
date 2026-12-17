@@ -68,8 +68,8 @@ class TestBundle(TodoMdTestCase):
             task_meta, {"kind": "prompt", "id": "F1", "name": "TODO.md:F1", "chain": ["vitalio/todo-md"]}
         )
         self.assertTrue(task_body.startswith("===== Prompt ====="))
-        self.assertIn("# 🎯 [NEXT] F1:", task_body)
-        self.assertIn("# 🎯 [NEXT] F1:", self._todo())
+        self.assertIn("### 🎯 [NEXT] F1:", task_body)
+        self.assertIn("### 🎯 [NEXT] F1:", self._todo())
 
     def test_plain_calls_never_mutate_status(self):
         self._setup_task()
@@ -80,7 +80,7 @@ class TestBundle(TodoMdTestCase):
         self.assertIn("Status: NEXT", r.stdout)
         self.assertIn(f"Workdir: {self.tmp.resolve()}", r.stdout)
         self.assertNotIn("Role:", r.stdout)
-        self.assertIn("# 🎯 [NEXT] F1:", self._todo())
+        self.assertIn("### 🎯 [NEXT] F1:", self._todo())
 
     def test_bundle_task_headers_across_prefixes_and_statuses(self):
         self._run([str(SCRIPT), "--init"], check=True)
@@ -92,7 +92,7 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual((f_headers["Prefix"], f_headers["Status"]), ("F", "NEW"))
         self.assertNotIn("Role", f_headers)
         self.assertNotIn("Files", f_headers)
-        self.assertIn("# ⚪ [NEW] F1:", self._todo())
+        self.assertIn("### ⚪ [NEW] F1:", self._todo())
         self.assertIn("--depends", f_parts[0][1])
 
         r_d = self._run([str(SCRIPT), "--bundle", "D1"], check=True)
@@ -163,9 +163,9 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(h_multi["Bundle-Workdir"], str(child_a.resolve()))
         self.assertNotIn("Workdir", h_multi)
         self.assertEqual(h_multi["Dir"], str(child_a.resolve()))
-        self.assertIn("# 🔎 [REVIEW] F1: Alpha one", p_multi[1][1])
+        self.assertIn("### 🔎 [REVIEW] F1: Alpha one", p_multi[1][1])
         self.assertIn("Alpha 1 body", p_multi[1][1])
-        self.assertIn("# 🔎 [REVIEW] F2: Alpha two", p_multi[1][1])
+        self.assertIn("### 🔎 [REVIEW] F2: Alpha two", p_multi[1][1])
         self.assertIn("Alpha 2 body", p_multi[1][1])
 
         # Mixed prefix/status multi-ID bundle omits Prefix and Status when non-uniform
@@ -198,9 +198,9 @@ class TestBundle(TodoMdTestCase):
                 self.assertEqual(h_rev["Bundle-Workdir"], str(child_a.resolve()))
                 self.assertNotIn("Workdir", h_rev)
                 self.assertEqual(h_rev["Dir"], str(child_a.resolve()))
-                self.assertIn("# 🔎 [REVIEW] F1: Alpha one", p_rev[1][1])
+                self.assertIn("### 🔎 [REVIEW] F1: Alpha one", p_rev[1][1])
                 self.assertIn("Alpha 1 body", p_rev[1][1])
-                self.assertIn("# 🔎 [REVIEW] F2: Alpha two", p_rev[1][1])
+                self.assertIn("### 🔎 [REVIEW] F2: Alpha two", p_rev[1][1])
                 self.assertIn("Alpha 2 body", p_rev[1][1])
 
         # 3. todo --next -B (selects top ready REVIEW task F1 ahead of NEXT B1; status filter NEXT selects B1) and todo --last -B
@@ -212,7 +212,7 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(h_next_rev_b["Bundle-Workdir"], str(child_a.resolve()))
         self.assertNotIn("Workdir", h_next_rev_b)
         self.assertEqual(h_next_rev_b["Dir"], str(child_a.resolve()))
-        self.assertIn("# 🔎 [REVIEW] F1: Alpha one", p_next_rev_b[1][1])
+        self.assertIn("### 🔎 [REVIEW] F1: Alpha one", p_next_rev_b[1][1])
 
         r_next_b = self._run([str(SCRIPT), "proj-a", "NEXT", "--next", "-B"], cwd=str(orch), check=True)
         h_next_b, p_next_b = self._parse(r_next_b.stdout)
@@ -223,7 +223,7 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(h_next_b["Bundle-Workdir"], str(child_a.resolve()))
         self.assertNotIn("Workdir", h_next_b)
         self.assertEqual(h_next_b["Dir"], str(child_a.resolve()))
-        self.assertIn("# 🎯 [NEXT] B1: Alpha bug", p_next_b[1][1])
+        self.assertIn("### 🎯 [NEXT] B1: Alpha bug", p_next_b[1][1])
         self.assertIn("Alpha bug body", p_next_b[1][1])
 
         r_last_b = self._run([str(SCRIPT), "proj-a", "REVIEW", "--last", "-B"], cwd=str(orch), check=True)
@@ -233,7 +233,7 @@ class TestBundle(TodoMdTestCase):
         self.assertEqual(h_last_b["Bundle-Workdir"], str(child_a.resolve()))
         self.assertNotIn("Workdir", h_last_b)
         self.assertEqual(h_last_b["Dir"], str(child_a.resolve()))
-        self.assertIn("# 🔎 [REVIEW] F2: Alpha two", p_last_b[1][1])
+        self.assertIn("### 🔎 [REVIEW] F2: Alpha two", p_last_b[1][1])
 
         # 4. General filter bundle: todo <project> NEXT -B auto-resolves Dir to project
         r_filt_b = self._run([str(SCRIPT), "proj-b", "NEXT", "-B"], cwd=str(orch), check=True)
@@ -381,7 +381,7 @@ class TestBundle(TodoMdTestCase):
                 headers, parts = self._parse(r.stdout)
                 self.assertEqual(headers["Role"], role)
                 self.assertIn("--depends", parts[0][1])
-                self.assertIn("# 🎯 [NEXT] F1:", self._todo())
+                self.assertIn("### 🎯 [NEXT] F1:", self._todo())
 
     def test_role_override_on_context_streams(self):
         self._setup_task()
@@ -537,7 +537,7 @@ class TestBundle(TodoMdTestCase):
                 self.assertNotIn("Workdir", h_hold)
                 self.assertEqual(h_hold["Dir"], str(child_a.resolve()))
                 prompt_body = p_hold[1][1]
-                self.assertIn("# ⏸️ [HOLD] F1: Held task alpha — *waiting on credentials*", prompt_body)
+                self.assertIn("### ⏸️ [HOLD] F1: Held task alpha\n\n> - **Depends on:** `D1`\n> - **Note:** waiting on credentials", prompt_body)
                 self.assertIn("- Full held card body alpha.", prompt_body)
                 self.assertIn("Dependencies (ready): D1 ✅ [DONE]", prompt_body)
                 self.assertIn("Blocks (2 open): F1 🎯 [NEXT], proj-a:F2 🎯 [NEXT]", prompt_body)

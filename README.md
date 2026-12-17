@@ -66,7 +66,7 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 - **Ready queue (`-r` / `--ready`)**: ranks immediately actionable tasks by bugfix prefix, status tier, Quest Momentum continuation, best parent chain rank (tasks advancing `Chain 1` first), multi-chain count, completed prerequisite count, and immediate ready unlocks
   (`[🧵 Lane <1..K>]` / `[⏳ repo #<pos>]` in multi-lane workspace views, plus `🏁 FINAL · ⚡ STAGE · 🔥 COMBO · ⛓️ chain: <N> · 🟢 ready: +<M> · 🔓 unblocks: <K>`, showing `⛓️ chain: <N>` when `N > 1` and `🟢 ready: +<M>` when `M > 0`).
 - **Positional selectors & contextual focus (`-F` / `--focused`)**: positional arguments without `--` act as combinable filters (`<project>`, `<ID>` / `<project>:<ID>`, and `<STATUS>`). Without `-F`, only matching tasks/chains are rendered; with `-F`, the full view in scope is rendered with matched tasks in normal styling and non-matching projects/tasks dimmed in gray (`\033[2;3m` / `\033[2m`).
-- **Dependency syntax & reverse visibility (`--depends` / `- Depends on:` / `Blocks: ...`)**: `,` (or `;` / repeated `--depends`) separates independent branches while `->` binds tighter as a linear sequence (`--depends "A, B -> C, D -> E"` means `A`, `B -> C`, and `D -> E`).
+- **Dependency syntax & reverse visibility (`--depends` / `> - **Depends on:**` / `Blocks: ...`)**: `,` (or `;` / repeated `--depends`) separates independent branches while `->` binds tighter as a linear sequence (`--depends "A, B -> C, D -> E"` means `A`, `B -> C`, and `D -> E`).
   Task cards (`todo <ID>`, `--overview`, and full-card `-B` prompts) render `Blocks (<N> open): <ref> <emoji> [<STATUS>], ...` (or `Blocks (<N> direct, <M> transitive): ...`) below `Dependencies (...):`, and `HOLD` rows in `--list` append `[blocks: <ref1>, <ref2>]`.
   When reviewing held tasks (`todo HOLD -B`), promote satisfied, fully scoped tasks to `🎯 [NEXT]` (`todo --promote <ID> -m ...`), move satisfied unscoped tasks to `⚪ [NEW]` (`todo --status <ID> NEW -m ...`), or update waiting notes in place (`todo --status <ID> HOLD -m ...`).
   In orchestrators with `.todo_projects` (`.todo_projects.local` / `TODO_MD_PROJECTS`, including `<project_id>=<path>` aliases), cross-project `<project>:<ID>` dependencies resolve across configured projects while standalone repos remain self-contained (`-p <project>`, positional `<project>`, and `<project>:<ID>` require `.todo_projects`).
@@ -87,16 +87,17 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `todo [FILTER...] --last` | Show full task card for the task matching `--last-id` |
 | `todo --projects` | List configured `.todo_projects` orchestrator projects (or the current standalone repository), open task counts, and resolved physical directory paths |
 | `todo --ids` | Print highest task IDs in use and next available ID per prefix, followed by the prefix legend |
-| `todo --add [<PROJ>] [<PREFIX>] <TITLE> [opts]` | Add a task with an auto-assigned ID; body comes from `-b`/`--body` (repeatable, joined with `\n`; use single quotes `-b '...'` or `-b - <<'EOF'` when body contains backticks or `$`) or `stdin` (`-p PREFIX` default `F`, `-q`/`--quiet`, `--next`, `--status STATUS`, `-m NOTE`, `-b`/`--body 'BODY'\|-`, `--depends SPEC`) |
-| `todo --edit <ID>... [opts]` | Update status, title, note, body, or dependencies (`--next`, `--status STATUS`, `-t`/`--title TITLE`, `-m NOTE`, `-b`/`--body 'BODY'\|-` repeatable, `--depends SPEC`; a new body keeps existing `- Depends on:` lines it omits, and `--depends ""` clears dependencies) |
-| `todo --append <ID>... [-b\|--body 'TEXT'\|-]` | Append text to the body of task(s) `<ID>...` (from repeatable `-b`/`--body 'TEXT'\|-` or `stdin`) |
-| `todo --rename <OLD> <NEW\|P> \| <OLD>=<NEW\|P>...` | Atomically rename task ID(s) across `TODO*.md` (explicit `<NEW_ID>`, allowing swaps/cycles, or single-letter prefix `A-Z` for next free ID) and rewrite `- Depends on:` references |
+| `todo --add [<PROJ>] [<PREFIX>] <TITLE> [opts]` | Add a task with an auto-assigned ID; `-b`/`--body` (repeatable, joined with `\n`; use single quotes `-b '...'` or `-b - <<'EOF'` when body contains backticks or `$`) or `stdin` sets the Markdown task body while `--depends` and `-m` manage the `> -` metadata block (`-p PREFIX` default `F`, `-q`/`--quiet`, `--next`, `--status STATUS`, `-m NOTE`, `-b`/`--body 'BODY'\|-`, `--depends SPEC`) |
+| `todo --edit <ID>... [opts]` | Update status, title, note, body, or dependencies (`--next`, `--status STATUS`, `-t`/`--title TITLE`, `-m NOTE`, `-b`/`--body 'BODY'\|-` repeatable, `--depends SPEC`; `-b` replaces the Markdown task body while preserving existing `Depends on` and `Note` metadata unless updated or cleared via `--depends ""` or `-m ""`) |
+| `todo --append <ID>... [-b\|--body 'TEXT'\|-]` | Append text to the body of task(s) `<ID>...` below any metadata block (from repeatable `-b`/`--body 'TEXT'\|-` or `stdin`) |
+| `todo --rename <OLD> <NEW\|P> \| <OLD>=<NEW\|P>...` | Atomically rename task ID(s) across `TODO*.md` (explicit `<NEW_ID>`, allowing swaps/cycles, or single-letter prefix `A-Z` for next free ID) and rewrite `Depends on` references |
 | `todo --status <ID>... <STATUS> [-m NOTE] [--reopen]` | Set task status (`WIP`, `NEXT`, `QUESTION`, `NEW`, `HOLD`, `REVIEW`, `DONE`, `CANCELED`; `--reopen` if archived) |
 | `todo --promote <ID>... [-m NOTE] [--reopen]` | Promote task(s) `<ID>...` to `🎯 [NEXT]` at the top of `TODO.md` (`--reopen` if archived) |
-| `todo --reopen <ID>... [--next] [-s\|--status S] [-m NOTE]` | Move archived (`DONE`/`CANCELED`) or `🔎 [REVIEW]` task(s) `<ID>...` into active work in `TODO.md` (default: `NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`, clearing any prior heading note unless `-m` is given; use `--status <ID> WIP` or `--promote <ID>` on other active tasks) |
+| `todo --reopen <ID>... [--next] [-s\|--status S] [-m NOTE]` | Move archived (`DONE`/`CANCELED`) or `🔎 [REVIEW]` task(s) `<ID>...` into active work in `TODO.md` (default: `NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`, clearing any prior `Note` metadata unless `-m` is given; use `--status <ID> WIP` or `--promote <ID>` on other active tasks) |
 | `todo --done <ID\|REVIEW>... [-m SHA_OR_NOTE] [--archive]` | Transition active non-`D*`/`L*` task(s) to `🔎 [REVIEW]` in `TODO.md`, or archive `REVIEW`/`D*`/`L*` task(s) (or with `--archive`) to `TODO_ARCHIVE.md` as `✅ [DONE]`, and print any newly `Unblocked:` tasks |
 | `todo --cancel <ID>... [-m REASON]` | Mark `<ID>...` as `❌ [CANCELED]` and move to `TODO_ARCHIVE.md` with `YYYY-MM-DD` archive date |
 | `todo --check` | Validate layout, task headings, status badges, unique IDs, dependency syntax/cycles, cross-project refs, forbidden `- Role:` / `- Target files:` lines, and stale completion notes |
+| `todo --format` | Migrate or normalize `TODO.md` and `TODO_ARCHIVE.md` (or `-f` standalone file pair) in place from legacy v1 or mixed layout into canonical three-part v2 cards separated by `---` |
 | `todo --init [TEXT] [--force]` | Create starter `TODO.md` (with optional project idea from `TEXT` or `stdin`) and `TODO_ARCHIVE.md` |
 | `todo --update [--check \| --force]` | Check if a newer version is available (`--check`) or self-update `todo` from GitHub (`vitalio/todo-md`); makes a network call |
 | `todo --uninstall` | Remove the installed `todo` binary |
@@ -128,7 +129,8 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `--numbered[=left\|right]` | Add period-free row numbers padded to the widest number (default: no numbers; side default: `left`) |
 
 Mutating commands (`--init`, `--add`, `--edit`, `--append`, `--rename`, `--status`,
-`--promote`, `--reopen`, `--done`, `--cancel`) first run
+`--promote`, `--reopen`, `--done`, `--cancel`, `--format`) serialize canonical three-part
+v2 cards separated by `---`, first run
 `git pull --ff-only --no-rebase --quiet` when the repository has a configured git upstream
 (skipped outside a git repository, without an upstream, when `TODO_MD_NO_GIT_PULL=1` is set,
 or when tracked files have uncommitted changes), auto-normalize recoverable Markdown quirks

@@ -236,26 +236,26 @@ class TestTransitions(TodoMdTestCase):
         r_reopen_wip = self._run([str(SCRIPT), "--status", "F1", "WIP", "--reopen"], cwd=str(proj), check=True)
         self.assertIn("moved F1 ([WIP])", r_reopen_wip.stdout)
         todo_after_f1 = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🔵 [WIP] F1: Done task\n", todo_after_f1)
+        self.assertIn("### 🔵 [WIP] F1: Done task\n", todo_after_f1)
         self.assertNotIn("abc1234", todo_after_f1)
         self.assertNotIn("F1:", (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8"))
 
         # next --reopen with -m replaces closing note
         self._run([str(SCRIPT), "--promote", "F2", "--reopen", "-m", "retrying"], cwd=str(proj), check=True)
         todo_after_f2 = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F2: Canceled task — *retrying*", todo_after_f2)
+        self.assertIn("### 🎯 [NEXT] F2: Canceled task\n\n> - **Note:** retrying", todo_after_f2)
         self.assertNotIn("obsolete", todo_after_f2)
 
         # reopen defaults to NEW and clears closing note; --status and -m customize it
         (ws / ".todo_projects").write_text("proj\n", encoding="utf-8")
         self._run([str(SCRIPT), "--reopen", "proj:F3"], cwd=str(ws), check=True)
         todo_after_f3 = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# ⚪ [NEW] F3: Second done\n", todo_after_f3)
+        self.assertIn("### ⚪ [NEW] F3: Second done\n", todo_after_f3)
         self.assertNotIn("def5678", todo_after_f3)
 
         self._run([str(SCRIPT), "--reopen", "F4", "--status", "HOLD", "-m", "paused"], cwd=str(proj), check=True)
         todo_after_f4 = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# ⏸️ [HOLD] F4: Second canceled — *paused*", todo_after_f4)
+        self.assertIn("### ⏸️ [HOLD] F4: Second canceled\n\n> - **Note:** paused", todo_after_f4)
         self.assertNotIn("wontfix", todo_after_f4)
 
         # Reopening an already-active task or passing an archive status to reopen fails explicitly with actionable hints
@@ -300,40 +300,40 @@ class TestTransitions(TodoMdTestCase):
         r_def = self._run([str(SCRIPT), "--reopen", "F2"], cwd=str(proj), check=True)
         self.assertIn("promoted F2 ([WIP]) to top of TODO.md", r_def.stdout)
         todo_after_def = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🔵 [WIP] F2: First review\n", todo_after_def)
+        self.assertIn("### 🔵 [WIP] F2: First review\n", todo_after_def)
         self.assertNotIn("ready for review", todo_after_def)
         self.assertLess(todo_after_def.index("F2: First review"), todo_after_def.index("F1: Existing wip"))
 
         # 3. --reopen on [REVIEW] with -m replaces prior heading note; --next promotes to top of NEXT tier
         self._run([str(SCRIPT), "--done", "F2", "-m", "review pass 2"], cwd=str(proj), check=True)
         self._run([str(SCRIPT), "--reopen", "F2", "-m", "reworking feedback"], cwd=str(proj), check=True)
-        self.assertIn("# 🔵 [WIP] F2: First review — *reworking feedback*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### 🔵 [WIP] F2: First review\n\n> - **Note:** reworking feedback", (proj / "TODO.md").read_text(encoding="utf-8"))
         self.assertNotIn("review pass 2", (proj / "TODO.md").read_text(encoding="utf-8"))
 
         r_next = self._run([str(SCRIPT), "--reopen", "F3", "--next"], cwd=str(proj), check=True)
         self.assertIn("promoted F3 ([NEXT]) to top of TODO.md", r_next.stdout)
         todo_after_next = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F3: Second review\n", todo_after_next)
+        self.assertIn("### 🎯 [NEXT] F3: Second review\n", todo_after_next)
         self.assertNotIn("second review note", todo_after_next)
         self.assertLess(todo_after_next.index("F3: Second review"), todo_after_next.index("F4: Existing next"))
 
         # Non-conflicting --next + --status NEXT and explicit -s / --status on [REVIEW]
         self._run([str(SCRIPT), "--done", "F3", "-m", "back to review"], cwd=str(proj), check=True)
         self._run([str(SCRIPT), "--reopen", "F3", "--next", "--status", "NEXT", "-m", "aligned next"], cwd=str(proj), check=True)
-        self.assertIn("# 🎯 [NEXT] F3: Second review — *aligned next*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### 🎯 [NEXT] F3: Second review\n\n> - **Note:** aligned next", (proj / "TODO.md").read_text(encoding="utf-8"))
 
         self._run([str(SCRIPT), "--done", "F3", "-m", "review before hold"], cwd=str(proj), check=True)
         self._run([str(SCRIPT), "--reopen", "F3", "-s", "HOLD", "-m", "waiting on dependency"], cwd=str(proj), check=True)
-        self.assertIn("# ⏸️ [HOLD] F3: Second review — *waiting on dependency*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### ⏸️ [HOLD] F3: Second review\n\n> - **Note:** waiting on dependency", (proj / "TODO.md").read_text(encoding="utf-8"))
 
         # 4. Mixed batch ([REVIEW] + archived DONE + archived CANCELED) resolves per-task defaults (WIP vs NEW)
         self._run([str(SCRIPT), "--done", "F3", "-m", "batch review note"], cwd=str(proj), check=True)
         self._run([str(SCRIPT), "--reopen", "F3,F5", "F6"], cwd=str(proj), check=True)
         todo_mixed = (proj / "TODO.md").read_text(encoding="utf-8")
         arch_mixed = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
-        self.assertIn("# 🔵 [WIP] F3: Second review\n", todo_mixed)
-        self.assertIn("# ⚪ [NEW] F5: Archived done\n", todo_mixed)
-        self.assertIn("# ⚪ [NEW] F6: Archived canceled\n", todo_mixed)
+        self.assertIn("### 🔵 [WIP] F3: Second review\n", todo_mixed)
+        self.assertIn("### ⚪ [NEW] F5: Archived done\n", todo_mixed)
+        self.assertIn("### ⚪ [NEW] F6: Archived canceled\n", todo_mixed)
         for stale_note in ("batch review note", "sha5555", "dropped"):
             self.assertNotIn(stale_note, todo_mixed)
         self.assertEqual(arch_mixed.strip(), "")
@@ -344,8 +344,8 @@ class TestTransitions(TodoMdTestCase):
         self._run([str(SCRIPT), "--cancel", "F6", "-m", "canc"], cwd=str(proj), check=True)
         self._run([str(SCRIPT), "--reopen", "F3", "F6", "--next"], cwd=str(proj), check=True)
         todo_mixed_next = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F3: Second review\n", todo_mixed_next)
-        self.assertIn("# 🎯 [NEXT] F6: Archived canceled\n", todo_mixed_next)
+        self.assertIn("### 🎯 [NEXT] F3: Second review\n", todo_mixed_next)
+        self.assertIn("### 🎯 [NEXT] F6: Archived canceled\n", todo_mixed_next)
 
         # 5. Actionable rejection hints across all non-REVIEW active statuses (WIP, NEXT, QUESTION, NEW, HOLD)
         active_dir = self.tmp / "active_hints"
@@ -420,28 +420,28 @@ class TestTransitions(TodoMdTestCase):
         self._run([str(SCRIPT), "-f", str(custom_file), "--promote", "F5"], check=True)
         self._run([str(SCRIPT), "-f", str(custom_file), "--done", "F5", "-m", "ready for review"], check=True)
         self.assertFalse(custom_arch.exists())
-        self.assertIn("# 🔎 [REVIEW] F5: Shortlist task 1 edited", custom_file.read_text(encoding="utf-8"))
+        self.assertIn("### 🔎 [REVIEW] F5: Shortlist task 1 edited", custom_file.read_text(encoding="utf-8"))
 
         # 3. Archiving transitions (second-step --done on REVIEW, --done on D*, --done --archive, --cancel)
         # automatically create the paired archive file beside the active file
         self._run([str(SCRIPT), "-f", str(custom_file), "--done", "F5"], check=True)
         self.assertTrue(custom_arch.is_file())
-        self.assertIn("# ✅ [DONE] F5: Shortlist task 1 edited", custom_arch.read_text(encoding="utf-8"))
+        self.assertIn("### ✅ [DONE] F5: Shortlist task 1 edited", custom_arch.read_text(encoding="utf-8"))
 
         custom_arch.unlink()
         self._run([str(SCRIPT), "-f", str(custom_file), "--done", "D1", "-m", "design done"], check=True)
         self.assertTrue(custom_arch.is_file())
-        self.assertIn("# ✅ [DONE] D1: Shortlist design 1", custom_arch.read_text(encoding="utf-8"))
+        self.assertIn("### ✅ [DONE] D1: Shortlist design 1", custom_arch.read_text(encoding="utf-8"))
 
         self._run([str(SCRIPT), "-f", str(custom_file), "--add", "F", "To cancel"], check=True)
         custom_arch.unlink()
         self._run([str(SCRIPT), "-f", str(custom_file), "--cancel", "F1", "-m", "dropped"], check=True)
         self.assertTrue(custom_arch.is_file())
-        self.assertIn("# ❌ [CANCELED] F1: To cancel", custom_arch.read_text(encoding="utf-8"))
+        self.assertIn("### ❌ [CANCELED] F1: To cancel", custom_arch.read_text(encoding="utf-8"))
 
         # Reopen from custom archive back to custom active file
         self._run([str(SCRIPT), "-f", str(custom_file), "--reopen", "F1", "--status", "NEXT"], check=True)
-        self.assertIn("# 🎯 [NEXT] F1: To cancel", custom_file.read_text(encoding="utf-8"))
+        self.assertIn("### 🎯 [NEXT] F1: To cancel", custom_file.read_text(encoding="utf-8"))
 
         # 4. Git hooks skipped for untracked non-standard -f <path> inside a Git work tree,
         # and enabled when explicitly tracked by Git
@@ -519,14 +519,14 @@ class TestTransitions(TodoMdTestCase):
             # --rename
             self._run([str(SCRIPT), "-C", str(tickets_dir), "--rename", "F2", "F9"], check=True)
             self.assertEqual(todo_p.stat().st_ino, todo_ino)
-            self.assertIn("- Depends on: F9", todo_p.read_text(encoding="utf-8"))
+            self.assertIn("> - **Depends on:** `F9`", todo_p.read_text(encoding="utf-8"))
 
             # --done (active -> REVIEW -> DONE archive)
             self._run([str(SCRIPT), "-C", str(tickets_dir), "--done", "F9", "-m", "review ready"], check=True)
             self._run([str(SCRIPT), "-C", str(tickets_dir), "--done", "F9", "-m", "merged"], check=True)
             self.assertEqual(todo_p.stat().st_ino, todo_ino)
             self.assertEqual(arch_p.stat().st_ino, arch_ino)
-            self.assertIn("# ✅ [DONE] F9:", arch_p.read_text(encoding="utf-8"))
+            self.assertIn("### ✅ [DONE] F9:", arch_p.read_text(encoding="utf-8"))
 
             # --reopen
             self._run([str(SCRIPT), "-C", str(tickets_dir), "--reopen", "F9", "--status", "NEXT"], check=True)
@@ -537,7 +537,7 @@ class TestTransitions(TodoMdTestCase):
             self._run([str(SCRIPT), "-C", str(tickets_dir), "--cancel", "F9", "-m", "obsolete"], check=True)
             self.assertEqual(todo_p.stat().st_ino, todo_ino)
             self.assertEqual(arch_p.stat().st_ino, arch_ino)
-            self.assertIn("# ❌ [CANCELED] F9:", arch_p.read_text(encoding="utf-8"))
+            self.assertIn("### ❌ [CANCELED] F9:", arch_p.read_text(encoding="utf-8"))
         finally:
             tickets_dir.chmod(0o755)
 
@@ -560,8 +560,8 @@ class TestTransitions(TodoMdTestCase):
             self.assertEqual(m_sync.call_count, 3)
 
             todo_mid = (proj / "TODO.md").read_text(encoding="utf-8")
-            self.assertIn("# 🔎 [REVIEW] F1: First — *done batch*", todo_mid)
-            self.assertIn("# 🔎 [REVIEW] F2: Second — *done batch*", todo_mid)
+            self.assertIn("### 🔎 [REVIEW] F1: First\n\n> - **Note:** done batch", todo_mid)
+            self.assertIn("### 🔎 [REVIEW] F2: Second\n\n> - **Note:** done batch", todo_mid)
 
             # Second --done (or --done REVIEW) moves REVIEW tasks to TODO_ARCHIVE.md as DONE with YYYY-MM-DD date
             self._run([str(SCRIPT), "--done", "REVIEW"], cwd=str(proj), check=True)
@@ -579,10 +579,12 @@ class TestTransitions(TodoMdTestCase):
 
         todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
         arch_txt = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F1: First — *back*", todo_txt)
-        self.assertIn("# 🎯 [NEXT] F3: Third — *back*", todo_txt)
-        self.assertRegex(arch_txt, r"# ✅ \[DONE\] F2: Second — \*\d{4}-\d{2}-\d{2}, done batch\*")
-        self.assertRegex(arch_txt, r"# ❌ \[CANCELED\] F4: Fourth — \*\d{4}-\d{2}-\d{2}, drop batch\*")
+        self.assertIn("### 🎯 [NEXT] F1: First\n\n> - **Note:** back", todo_txt)
+        self.assertIn("### 🎯 [NEXT] F3: Third\n\n> - **Note:** back", todo_txt)
+        self.assertIn("\n\n---\n\n", todo_txt)
+        self.assertRegex(arch_txt, r"### ✅ \[DONE\] F2: Second\n\n> - \*\*Note:\*\* \d{4}-\d{2}-\d{2}, done batch")
+        self.assertRegex(arch_txt, r"### ❌ \[CANCELED\] F4: Fourth\n\n> - \*\*Note:\*\* \d{4}-\d{2}-\d{2}, drop batch")
+        self.assertIn("\n\n---\n\n", arch_txt)
 
         # Repeated task IDs and `--done <ID> REVIEW` when <ID> is already in REVIEW deduplicate targets cleanly
         r_dup_prom = self._run([str(SCRIPT), "--promote", "F1,F1", "f1"], cwd=str(proj), check=True)
@@ -592,7 +594,7 @@ class TestTransitions(TodoMdTestCase):
         # Repeated ID on --done transitions WIP -> REVIEW once (without double-stepping to DONE)
         r_dup_done1 = self._run([str(SCRIPT), "--done", "F1,F1", "-m", "ready for review"], cwd=str(proj), check=True)
         self.assertEqual(r_dup_done1.stdout.count("F1"), 1, msg=r_dup_done1.stdout)
-        self.assertIn("# 🔎 [REVIEW] F1: First", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### 🔎 [REVIEW] F1: First", (proj / "TODO.md").read_text(encoding="utf-8"))
         # `--done F1 REVIEW` when F1 is already in REVIEW archives F1 once without failing on a second pass
         r_done_rev = self._run([str(SCRIPT), "--done", "F1", "REVIEW", "-m", "reviewed"], cwd=str(proj), check=True)
         self.assertEqual(r_done_rev.stdout.count("F1"), 1, msg=r_done_rev.stdout)

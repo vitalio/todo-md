@@ -151,6 +151,7 @@ MUTATING_COMMAND_FLAGS = frozenset({
     "--cancel",
     "--reopen",
     "--init",
+    "--format",
     "--check",
     "--update",
     "--uninstall",
@@ -704,6 +705,10 @@ def _dispatch(argv: list[str] | None = None) -> int:
             if rest:
                 raise SystemExit(f"{prog}: usage: {prog} --ids")
             return cmd_ids(base_dir)
+
+        if "--format" in flag_tokens:
+            rest = _strip_first_flag(tokens, "--format")
+            return cmd_format(base_dir, argv=rest, commit=commit, explicit_dir=explicit_dir)
 
         if "--check" in flag_tokens:
             rest = _strip_all_flags(tokens, {"--check"})

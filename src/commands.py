@@ -67,51 +67,91 @@ def _normalize_prefix_arg(raw_prefix: str) -> str:
     return stripped
 
 
-def _apply_depends_to_body_lines(lines: list[str], depends_clauses: list[str] | None) -> list[str]:
-    if depends_clauses is None:
-        return lines
-    filtered: list[str] = []
+_BODY_LEADING_DEP_RE = re.compile(
+    r"^\s*(?:>\s*)?(?:[-*]\s*)?(?:\*\*Depends on:\*\*|\*\*Depends on\*\*:|Depends on:)\s*(.*?)\s*$",
+    re.IGNORECASE,
+)
+_BODY_LEADING_NOTE_RE = re.compile(
+    r"^\s*(?:>\s*)?(?:[-*]\s*)?(?:\*\*Note:\*\*|\*\*Note\*\*:|Note:)\s*(.*?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _extract_body_metadata(
+    lines: list[str],
+    *,
+    has_explicit_depends: bool = False,
+) -> tuple[list[str], list[str] | None, str | None]:
+    n = len(lines)
+    idx = 0
+    saw_depends = False
+    raw_dep_specs: list[str] = []
+    hoisted_note: str | None = None
+
+    while idx < n:
+        line = lines[idx]
+        if not line.strip():
+            idx += 1
+            continue
+        if line.lstrip().startswith(FENCE):
+            break
+        dm = _BODY_LEADING_DEP_RE.match(line)
+        if dm:
+            saw_depends = True
+            raw_dep_specs.append(dm.group(1).strip())
+            idx += 1
+            continue
+        nm = _BODY_LEADING_NOTE_RE.match(line)
+        if nm:
+            val = nm.group(1).strip()
+            if val:
+                hoisted_note = val
+            idx += 1
+            continue
+        break
+
+    body_out: list[str] = []
     in_fence = False
-    for line in lines:
+    for line in lines[idx:]:
         if line.lstrip().startswith(FENCE):
             in_fence = not in_fence
-        if not in_fence and (DEPENDS_LINE_RE.match(line) or EMPTY_DEPENDS_LINE_RE.match(line)):
+            body_out.append(line)
             continue
-        filtered.append(line)
-    while filtered and not filtered[0].strip():
-        filtered.pop(0)
-    while filtered and not filtered[-1].strip():
-        filtered.pop()
-    if not depends_clauses:
-        return filtered
-    dep_lines = [f"- Depends on: {clause}" for clause in depends_clauses]
-    return [*dep_lines, *filtered] if filtered else dep_lines
+        if not in_fence:
+            if EMPTY_DEPENDS_LINE_RE.match(line):
+                saw_depends = True
+                raw_dep_specs.append("")
+                continue
+            dm_body = DEPENDS_LINE_RE.match(line)
+            if dm_body:
+                saw_depends = True
+                raw_dep_specs.append(dm_body.group(1).strip())
+                continue
+            nm_body = NOTE_META_LINE_RE.match(line)
+            if nm_body:
+                val = nm_body.group(1).strip()
+                if val:
+                    hoisted_note = val
+                continue
+        body_out.append(line)
 
+    while body_out and not body_out[0].strip():
+        body_out.pop(0)
+    while body_out and not body_out[-1].strip():
+        body_out.pop()
 
-def _fenced_matches(lines: list[str], pred) -> list[str]:
-    found: list[str] = []
-    in_fence = False
-    for line in lines:
-        if line.lstrip().startswith(FENCE):
-            in_fence = not in_fence
-            continue
-        if not in_fence and pred(line):
-            found.append(line)
-    return found
+    if not saw_depends or has_explicit_depends:
+        return body_out, None, hoisted_note
 
-
-def _preserve_old_body_lines(
-    old_body: list[str], new_body: list[str], depends_clauses: list[str] | None
-) -> list[str]:
-    result = list(new_body)
-    if depends_clauses is None:
-        has_depends = _fenced_matches(
-            result, lambda l: bool(DEPENDS_LINE_RE.match(l) or EMPTY_DEPENDS_LINE_RE.match(l))
-        )
-        old_depends = _fenced_matches(old_body, lambda l: bool(DEPENDS_LINE_RE.match(l)))
-        if old_depends and not has_depends:
-            result = [*old_depends, *result]
-    return result
+    unwrapped_specs: list[str] = []
+    for spec in raw_dep_specs:
+        unwrapped = _unwrap_single_code_span(spec)
+        if not unwrapped:
+            raise SystemExit(
+                f"{prog_name()}: invalid Depends on: line in body: empty Depends on: clause"
+            )
+        unwrapped_specs.append(unwrapped)
+    return body_out, _normalize_depends_clauses(unwrapped_specs), hoisted_note
 
 
 def cmd_add(
@@ -127,7 +167,7 @@ def cmd_add(
     prefix: str | None = None
     note: str | None = None
     body_parts: list[str] = []
-    depends_raw: list[str] = []
+    depends_raw: list[str] | None = None
     pos: list[str] = []
     i = 0
     while i < len(argv):
@@ -169,6 +209,8 @@ def cmd_add(
         elif a == "--depends":
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
+            if depends_raw is None:
+                depends_raw = []
             depends_raw.append(argv[i + 1])
             i += 2
         elif a.startswith("-"):
@@ -227,21 +269,34 @@ def cmd_add(
             f"{prog}: usage: {prog} --add [<PREFIX>] <TITLE> [-p PREFIX] [-q|--quiet] [--next] [--status STATUS] [-m NOTE] [-b|--body BODY] [--depends SPEC]"
         )
 
-    if not title:
+    base_title, title_inline_note = _strip_heading_note(title)
+    if not base_title:
         raise SystemExit(f"{prog}: task title cannot be empty")
 
     body = _resolve_body_arg(body_parts or None)
-    depends_clauses = _normalize_depends_clauses(depends_raw) if depends_raw else None
-    body_lines = body.strip().splitlines() if body and body.strip() else []
-    body_lines = _apply_depends_to_body_lines(body_lines, depends_clauses)
-
-    heading = _format_heading(status, tid, title, note=note)
-    sec_lines = [heading]
-    if body_lines:
-        sec_lines.extend(["", *body_lines])
+    depends_clauses = _normalize_depends_clauses(depends_raw) if depends_raw is not None else None
+    raw_body_lines = body.strip().splitlines() if body and body.strip() else []
+    clean_body_lines, hoisted_depends, hoisted_note = _extract_body_metadata(
+        raw_body_lines,
+        has_explicit_depends=(depends_clauses is not None),
+    )
+    final_depends = depends_clauses if depends_clauses is not None else hoisted_depends
+    if note is not None:
+        final_note: str | None = note if note.strip() else None
+    elif hoisted_note is not None:
+        final_note = hoisted_note
+    else:
+        final_note = title_inline_note
 
     act_p, arch_p = task_file_pair_for_dir(base_dir)
-    sec_lines = normalize_task_section_markdown(sec_lines)
+    sec_lines = _build_card_lines(
+        status,
+        tid,
+        base_title,
+        depends_clauses=final_depends,
+        note=final_note,
+        body_lines=clean_body_lines,
+    )
     if _reject_invalid_section_markdown(sec_lines, tid=tid, fname=act_p.name, start_lineno=1):
         return 1
 
@@ -252,7 +307,6 @@ def cmd_add(
         sys.stdout.write(f"{tid}\n")
     else:
         sys.stdout.write(f"{prog}: added {tid} ([{status}]) to {act_p.name}\n")
-    base_title, _ = _strip_heading_note(title)
     return _finalize_mutation(
         base_dir,
         f"Add task {tid}: {base_title}",
@@ -393,28 +447,19 @@ def _edit_single_task(
         if not p.is_file():
             continue
         fname = p.name
-        lines = read_if_exists(p).splitlines()
-        in_fence = False
-        start_idx: int | None = None
-        end_idx: int | None = None
-        matched_groups: tuple[str, str, str, str] | None = None
-        for idx, line in enumerate(lines):
-            if line.lstrip().startswith(FENCE):
-                in_fence = not in_fence
-            if not in_fence and line.startswith("# "):
-                if start_idx is not None:
-                    end_idx = idx
-                    break
-                m = HEADING_RE.match(line)
-                if m and m.group(3).upper() == target:
-                    start_idx = idx
-                    matched_groups = (m.group(1), m.group(2), m.group(3), m.group(4))
-        if start_idx is None or matched_groups is None:
+        tasks = parse_tasks_in_text(read_if_exists(p), fname)
+        target_idx: int | None = None
+        for idx, cand in enumerate(tasks):
+            if str(cand["id"]).upper() == target:
+                target_idx = idx
+                break
+        if target_idx is None:
             continue
-        if end_idx is None:
-            end_idx = len(lines)
-        _, status, tid, old_full_title = matched_groups
-        base_title, old_note = _strip_heading_note(old_full_title)
+        t = tasks[target_idx]
+        status = str(t["status"])
+        tid = str(t["id"])
+        old_base_title = str(t["title"])
+        old_deps, old_note, extra_meta, old_prose = _extract_existing_card_components(t)
         if new_status is not None and (fname == arch_fname or status in ("DONE", "CANCELED")):
             note_detail = f" (closing note: {old_note})" if old_note else ""
             sys.stderr.write(
@@ -422,35 +467,68 @@ def _edit_single_task(
                 f"use '{prog} --reopen {tid}' or pass --reopen with --status/--promote to reopen it\n"
             )
             return 1
+
         final_status = new_status if new_status is not None else status
-        final_title = new_title.strip() if new_title is not None else base_title
-        final_note = None if clear_note else (note if note is not None else old_note)
-        heading = _format_heading(final_status, tid, final_title, note=final_note)
-
-        if body is not None:
-            body_lines = body.strip().splitlines() if body.strip() else []
-            body_lines = _preserve_old_body_lines(lines[start_idx + 1:end_idx], body_lines, depends_clauses)
-            body_lines = _apply_depends_to_body_lines(body_lines, depends_clauses)
-            new_sec = [heading]
-            if body_lines:
-                new_sec.extend(["", *body_lines])
-            new_sec.append("")
+        new_title_note: str | None = None
+        if new_title is not None:
+            final_title, new_title_note = _strip_heading_note(new_title.strip())
+            if not final_title:
+                raise SystemExit(f"{prog}: task title cannot be empty")
         else:
-            old_sec = lines[start_idx:end_idx]
-            if depends_clauses is not None:
-                body_lines = _apply_depends_to_body_lines(old_sec[1:], depends_clauses)
-                new_sec = [heading, *(["", *body_lines] if body_lines else []), ""]
-            else:
-                old_sec[0] = heading
-                new_sec = old_sec
+            final_title = old_base_title
 
-        new_sec = normalize_task_section_markdown(new_sec)
-        if _reject_invalid_section_markdown(new_sec, tid=tid, fname=fname, start_lineno=start_idx + 1):
+        hoisted_depends: list[str] | None = None
+        hoisted_note: str | None = None
+        if body is not None:
+            raw_new_body = body.strip().splitlines() if body.strip() else []
+            final_body_lines, hoisted_depends, hoisted_note = _extract_body_metadata(
+                raw_new_body,
+                has_explicit_depends=(depends_clauses is not None),
+            )
+        else:
+            final_body_lines = old_prose
+
+        if depends_clauses is not None:
+            final_depends: list[str] | None = depends_clauses
+        elif hoisted_depends is not None:
+            final_depends = hoisted_depends
+        else:
+            final_depends = old_deps
+
+        if clear_note:
+            final_note: str | None = None
+        elif note is not None:
+            final_note = note
+        elif new_title_note is not None:
+            final_note = new_title_note
+        elif hoisted_note is not None:
+            final_note = hoisted_note
+        else:
+            final_note = old_note
+
+        new_sec = _build_card_lines(
+            final_status,
+            tid,
+            final_title,
+            depends_clauses=final_depends,
+            note=final_note,
+            extra_meta_lines=extra_meta,
+            body_lines=final_body_lines,
+        )
+        if _reject_invalid_section_markdown(
+            new_sec,
+            tid=tid,
+            fname=fname,
+            start_lineno=int(t["line"]),
+        ):
             return 1
 
-        updated_lines = lines[:start_idx] + new_sec + lines[end_idx:]
-        new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated_lines).rstrip()) + "\n"
-        _write_task_file(p, new_text)
+        new_sec_str = "\n".join(new_sec)
+        updated_secs = [
+            new_sec_str if idx == target_idx else str(item["section"])
+            for idx, item in enumerate(tasks)
+        ]
+        _write_task_file(p, _join_card_sections(updated_secs))
         sys.stdout.write(f"{prog}: updated task {tid} in {fname}\n")
         return _finalize_mutation(
             base_dir,
@@ -522,38 +600,44 @@ def _append_single_task(
         if not p.is_file():
             continue
         fname = p.name
-        lines = read_if_exists(p).splitlines()
-        in_fence = False
-        start_idx: int | None = None
-        end_idx: int | None = None
-        matched_title = ""
-        for idx, line in enumerate(lines):
-            if line.lstrip().startswith(FENCE):
-                in_fence = not in_fence
-            if not in_fence and line.startswith("# "):
-                if start_idx is not None:
-                    end_idx = idx
-                    break
-                m = HEADING_RE.match(line)
-                if m and m.group(3).upper() == target:
-                    start_idx = idx
-                    matched_title = m.group(4)
-        if start_idx is None:
+        tasks = parse_tasks_in_text(read_if_exists(p), fname)
+        target_idx: int | None = None
+        for idx, cand in enumerate(tasks):
+            if str(cand["id"]).upper() == target:
+                target_idx = idx
+                break
+        if target_idx is None:
             continue
-        if end_idx is None:
-            end_idx = len(lines)
-        sec_lines = lines[start_idx:end_idx]
-        while sec_lines and not sec_lines[-1].strip():
-            sec_lines.pop()
-        sec_lines.extend(["", *body_text.splitlines(), ""])
-        sec_lines = normalize_task_section_markdown(sec_lines)
-        if _reject_invalid_section_markdown(sec_lines, tid=target, fname=fname, start_lineno=start_idx + 1):
+        t = tasks[target_idx]
+        tid = str(t["id"])
+        status = str(t["status"])
+        base_title = str(t["title"])
+        old_deps, old_note, extra_meta, old_prose = _extract_existing_card_components(t)
+        appended_lines = body_text.splitlines()
+        combined_prose = [*old_prose, "", *appended_lines] if old_prose else appended_lines
+        new_sec = _build_card_lines(
+            status,
+            tid,
+            base_title,
+            depends_clauses=old_deps,
+            note=old_note,
+            extra_meta_lines=extra_meta,
+            body_lines=combined_prose,
+        )
+        if _reject_invalid_section_markdown(
+            new_sec,
+            tid=tid,
+            fname=fname,
+            start_lineno=int(t["line"]),
+        ):
             return 1
-        updated_lines = lines[:start_idx] + sec_lines + lines[end_idx:]
-        new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated_lines).rstrip()) + "\n"
-        _write_task_file(p, new_text)
+        new_sec_str = "\n".join(new_sec)
+        updated_secs = [
+            new_sec_str if idx == target_idx else str(item["section"])
+            for idx, item in enumerate(tasks)
+        ]
+        _write_task_file(p, _join_card_sections(updated_secs))
         sys.stdout.write(f"{prog}: appended to {target} in {fname}\n")
-        base_title, _ = _strip_heading_note(matched_title)
         return _finalize_mutation(base_dir, f"Append to task {target}: {base_title}", commit=commit)
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
@@ -633,11 +717,10 @@ def _rewrite_depends_text(
                 new_stages.append(new_stage)
             branch_strs.append(" -> ".join(", ".join(st) for st in new_stages))
         if line_changed:
-            prefix_part = line[:line.lower().index("depends on:") + len("depends on:")]
-            sep = "; " if ";" in raw_rhs else ", "
-            clause_str = sep.join(branch_strs)
-            lines[idx] = f"{prefix_part} {clause_str}"
-            changed = True
+            dep_line = _format_depends_meta_line(branch_strs)
+            if dep_line is not None and lines[idx] != dep_line:
+                lines[idx] = dep_line
+                changed = True
     if not changed:
         return text, False
     return "\n".join(lines) + ("\n" if text.endswith("\n") else ""), True
@@ -660,25 +743,38 @@ def _rewrite_project_tasks_and_deps(
         if not p.is_file():
             continue
         raw = read_if_exists(p)
-        lines = raw.splitlines()
-        in_fence = False
-        changed = False
-        for idx, line in enumerate(lines):
-            if line.lstrip().startswith(FENCE):
-                in_fence = not in_fence
-                continue
-            if not in_fence and line.startswith("# "):
-                m = HEADING_RE.match(line)
-                if m:
-                    emoji, status, tid, title = m.groups()
-                    tid_up = tid.upper()
-                    if tid_up in rename_map and rename_map[tid_up] != tid_up:
-                        lines[idx] = f"# {emoji} [{status}] {rename_map[tid_up]}: {title}"
-                        changed = True
-        joined = "\n".join(lines) + ("\n" if raw.endswith("\n") else "")
-        rewritten, dep_changed = _rewrite_depends_text(joined, local_map=rename_map, qualified_checker=_qual_self)
-        if changed or dep_changed:
-            _write_task_file(p, rewritten)
+        if not raw.strip():
+            continue
+        tasks = parse_tasks_in_text(raw, p.name)
+        if not tasks:
+            continue
+        file_changed = False
+        updated_secs: list[str] = []
+        for t in tasks:
+            old_tid = str(t["id"]).upper()
+            new_tid = rename_map.get(old_tid, str(t["id"]))
+            id_changed = new_tid.upper() != old_tid
+            rewritten_sec, dep_changed = _rewrite_depends_text(
+                str(t["section"]),
+                local_map=rename_map,
+                qualified_checker=_qual_self,
+            )
+            if id_changed or dep_changed:
+                file_changed = True
+                mut_task = dict(t)
+                mut_task["id"] = new_tid
+                mut_task["section"] = rewritten_sec
+                updated_secs.append("\n".join(_canonicalize_task_dict(mut_task)))
+            else:
+                updated_secs.append(str(t["section"]))
+        if file_changed:
+            final_secs = [
+                "\n".join(_canonicalize_task_dict(t))
+                if idx_s < len(tasks) and updated_secs[idx_s] == str(tasks[idx_s]["section"])
+                else updated_secs[idx_s]
+                for idx_s, t in enumerate(tasks)
+            ]
+            _write_task_file(p, _join_card_sections(final_secs))
 
 
 def cmd_rename(
@@ -770,4 +866,90 @@ def cmd_rename(
         rc = _finalize_mutation(tdir, f"Rename task(s): {summary}", commit=commit)
         if rc != 0:
             return rc
+    return 0
+
+
+def cmd_format(
+    base_dir: Path,
+    argv: list[str] | None = None,
+    commit: bool = False,
+    explicit_dir: str | None = None,
+) -> int:
+    prog = prog_name()
+    for a in argv or []:
+        if a in ("--commit", "-c"):
+            commit = True
+        elif a.startswith("-"):
+            raise SystemExit(f"{prog}: unknown option for --format: {a}")
+        else:
+            raise SystemExit(f"{prog}: usage: {prog} --format")
+    act_p, arch_p = task_file_pair_for_dir(base_dir)
+    if not act_p.is_file():
+        sys.stderr.write(
+            f"{prog}: no {act_p.name} found in {base_dir} (run '{prog} --init' to create one)\n"
+        )
+        return 1
+    _sync_upstream(base_dir)
+    target_paths = [act_p, *([arch_p] if arch_p.is_file() else [])]
+    orig_texts = {p: read_if_exists(p) for p in target_paths}
+
+    for p in target_paths:
+        raw = orig_texts[p]
+        in_fence = False
+        for line in raw.splitlines():
+            if line.lstrip().startswith(FENCE):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            if HEADING_RE.match(line):
+                break
+            if line.strip():
+                errors, _ = validate_all(base_dir, explicit_dir=explicit_dir)
+                if errors:
+                    for e in errors:
+                        sys.stderr.write(f"ERROR: {e}\n")
+                else:
+                    sys.stderr.write(
+                        f"ERROR: {p.name}:1: unexpected content before first task heading: {line}\n"
+                    )
+                return 1
+
+    new_texts: dict[Path, str] = {}
+    for p in target_paths:
+        raw = orig_texts[p]
+        if not raw.strip():
+            new_texts[p] = ""
+            continue
+        tasks = parse_tasks_in_text(raw, p.name)
+        if p == act_p:
+            tasks = _order_active_tasks(
+                tasks,
+                base_dir=base_dir,
+                promote_id=None,
+                ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
+            )
+        sections = ["\n".join(_canonicalize_task_dict(t)) for t in tasks]
+        new_texts[p] = _join_card_sections(sections)
+
+    changed_paths = [p for p in target_paths if new_texts[p] != orig_texts[p]]
+    for p in changed_paths:
+        _write_task_file(p, new_texts[p])
+
+    errors, count = validate_all(base_dir, explicit_dir=explicit_dir)
+    if errors:
+        for p in changed_paths:
+            _write_task_file(p, orig_texts[p])
+        for e in errors:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
+
+    if changed_paths:
+        names = ", ".join(p.name for p in changed_paths)
+        sys.stdout.write(f"{prog}: formatted {names} ({count} task(s) verified)\n")
+        if _commit_enabled(commit):
+            _git_commit_todo(base_dir, f"Format {names} to canonical v2")
+    else:
+        names = ", ".join(p.name for p in target_paths)
+        sys.stdout.write(f"{prog}: {names} already formatted ({count} task(s) verified)\n")
     return 0

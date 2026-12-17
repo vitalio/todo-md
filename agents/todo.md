@@ -16,16 +16,16 @@
     `{{cmd:todo}} [FILTER...] --next-id|--next`,
     `{{cmd:todo}} [FILTER...] --last-id|--last`.
     Do not run `{{cmd:todo}} --all --tree` without `<ID>` or `-n N`.
-  - Mutate & validate:
+  - Mutate & validate (`-b` takes only the Markdown task body while `--depends`
+    and `-m` manage the `> -` metadata block):
     `{{cmd:todo}} --add [<PROJECT>] [<PREFIX>] "<title>" [-p <P>] [-q|--quiet]`
     `[--next] [--status <S>] [-m "<note>"] [-b '<body_md>'|-]...`
     `[--depends <spec>]` (auto-assigns and prints `<ID>`; capture via
     `id=$({{cmd:todo}} --add -q ...)`),
     `{{cmd:todo}} --edit <ID>... [--next] [--status <S>] [-t "<title>"]`
     `[-m "<note>"] [-b '<body_md>'|-]... [--depends <spec>]` (`-b` replaces the
-    body while keeping existing `- Depends on:` lines omitted from the new
-    body; `{{cmd:todo}} <ID>` inspects current body first; `--depends ''`
-    clears dependencies),
+    body while preserving existing `Depends on` and `Note` metadata;
+    `{{cmd:todo}} <ID>` inspects current body; `--depends ''` / `-m ''` clears),
     `{{cmd:todo}} --append <ID>... [-b '<text>'|-]...` (appends lines to the end
     of the body; quote backticks or `$` with `-b '...'` or `-b - <<'EOF'`),
     `{{cmd:todo}} --status <ID>... <STATUS> [-m "<note>"]` (`--status <ID> WIP`
@@ -37,9 +37,9 @@
     from `REVIEW`, `NEXT` with `--next`; use `--status`/`--promote` on active),
     `{{cmd:todo}} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,
     `{{cmd:todo}} --done <ID|REVIEW>... [-m "<note>"] [--archive]`,
-    `{{cmd:todo}} --cancel <ID>... [-m "<reason>"]`, `{{cmd:todo}} --check`.
-    `-m "<note>"` sets/updates the inline heading status note (`— *<note>*`).
-  - Dependencies (`--depends` and `- Depends on:`): use `,` (or repeated
-    `--depends`) to separate independent branches and `->` for linear
-    `A -> B -> C` sequences (`--depends "A, B -> C, D -> E"` means `A`,
-    `B -> C`, and `D -> E`; do not add a separate `- Order:` field).
+    `{{cmd:todo}} --cancel <ID>... [-m "<reason>"]`, `{{cmd:todo}} --format`
+    (migrate `TODO*.md` to canonical v2 cards), `{{cmd:todo}} --check`.
+  - Dependencies (`--depends`): use `,` (or repeated `--depends`) to separate
+    branches and `->` for linear `A -> B -> C` (`--depends "A, B -> C, D -> E"`
+    means `A`, `B -> C`, and `D -> E`; do not add a
+    separate `- Order:` field).

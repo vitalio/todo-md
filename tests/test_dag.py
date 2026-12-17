@@ -39,8 +39,7 @@ class TestDag(TodoMdTestCase):
             check=True,
         )
         todo_a = (proj_a / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("- Depends on: F1\n- Depends on: F2 -> F3", todo_a)
-        self.assertIn("- Depends on: F4", todo_a)
+        self.assertIn("> - **Depends on:** `F1`, `F2 -> F3`, `F4`", todo_a)
 
         r_show_f5 = self._run([str(SCRIPT), "F5"], cwd=str(proj_a), check=True)
         self.assertIn(
@@ -148,23 +147,23 @@ class TestDag(TodoMdTestCase):
             check=True,
         )
         semi_todo = (semi_dir / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("- Depends on: F1 -> F2\n- Depends on: F1 -> F3\n- Depends on: F4", semi_todo)
+        self.assertIn("> - **Depends on:** `F1 -> F2`, `F1 -> F3`, `F4`", semi_todo)
         r_semi_show = self._run([str(SCRIPT), "F5"], cwd=str(semi_dir), check=True)
         self.assertIn(
             "Dependencies (blocked): F1 ⚪ [NEW] -> F2 ⚪ [NEW]; F1 ⚪ [NEW] -> F3 ⚪ [NEW]; F4 ⚪ [NEW]",
             r_semi_show.stdout,
         )
-        # In-file ';' on a single Depends on: line also validates and rewrites on rename
+        # In-file ';' on a legacy Depends on: line also validates and rewrites to canonical v2 on rename
         (semi_dir / "TODO.md").write_text(
             semi_todo.replace(
-                "- Depends on: F1 -> F2\n- Depends on: F1 -> F3",
-                "- Depends on: F1 -> F2; F1 -> F3",
+                "> - **Depends on:** `F1 -> F2`, `F1 -> F3`, `F4`",
+                "- Depends on: F1 -> F2; F1 -> F3; F4",
             ),
             encoding="utf-8",
         )
         self._run([str(SCRIPT), "--check"], cwd=str(semi_dir), check=True)
         self._run([str(SCRIPT), "--rename", "F1", "F9"], cwd=str(semi_dir), check=True)
-        self.assertIn("- Depends on: F9 -> F2; F9 -> F3", (semi_dir / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("> - **Depends on:** `F9 -> F2`, `F9 -> F3`, `F4`", (semi_dir / "TODO.md").read_text(encoding="utf-8"))
 
         # Comma separates independent linear '->' branches ("F9 -> F2, F9 -> F3" -> two valid branches),
         # while a duplicate task reference within the same 'A -> B -> A' chain is rejected
@@ -174,7 +173,7 @@ class TestDag(TodoMdTestCase):
             check=True,
         )
         self.assertIn(
-            "- Depends on: F9 -> F2\n- Depends on: F9 -> F3",
+            "> - **Depends on:** `F9 -> F2`, `F9 -> F3`",
             (semi_dir / "TODO.md").read_text(encoding="utf-8"),
         )
         r_dup_stage = self._run(

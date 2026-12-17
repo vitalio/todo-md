@@ -158,8 +158,8 @@ def _sort_todo_file(
         promote_id=promote_id,
         ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
     )
-    sections = [str(t["section"]).rstrip() for t in ordered]
-    new_text = "\n\n".join(sections) + "\n"
+    sections = ["\n".join(_canonicalize_task_dict(t)) for t in ordered]
+    new_text = _join_card_sections(sections)
     if new_text != raw:
         _write_task_file(todo_path, new_text)
 
@@ -205,7 +205,13 @@ def cmd_init(
     idea_text = " ".join(pos).strip() if pos else (_read_stdin_if_piped() or "").strip()
     todo_content = ""
     if idea_text:
-        todo_content = f"# 🎯 [NEXT] F1: Project concept and initial design\n\n{idea_text}\n"
+        init_lines = _build_card_lines(
+            "NEXT",
+            "F1",
+            "Project concept and initial design",
+            body_lines=idea_text.splitlines(),
+        )
+        todo_content = "\n".join(init_lines) + "\n"
     act_p, arch_p = task_file_pair_for_dir(base_dir)
     templates = (
         (act_p, todo_content),
@@ -237,77 +243,185 @@ def _reject_invalid_section_markdown(
     return True
 
 
-def _extract_and_remove_task(text: str, target_id: str) -> tuple[dict[str, object] | None, str]:
-    lines = text.splitlines()
-    in_fence = False
-    start_idx: int | None = None
-    end_idx: int | None = None
-    found_info: dict[str, object] | None = None
-    for idx, line in enumerate(lines):
-        if line.lstrip().startswith(FENCE):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("# "):
-            if start_idx is not None:
-                end_idx = idx
-                break
-            m = HEADING_RE.match(line)
-            if m and m.group(3).upper() == target_id:
-                emoji, status, tid, title = m.groups()
-                start_idx = idx
-                found_info = {"id": tid, "status": status, "emoji": emoji, "title": title, "line": idx + 1}
-    if start_idx is None or found_info is None:
-        return None, text
-    if end_idx is None:
-        end_idx = len(lines)
-    section_lines = lines[start_idx:end_idx]
-    while section_lines and not section_lines[-1].strip():
-        section_lines.pop()
-    found_info["lines"] = section_lines
-    remaining = lines[:start_idx] + lines[end_idx:]
-    new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(remaining).rstrip()) + "\n"
-    return found_info, new_text
-
-
-def _format_heading(status: str, tid: str, title: str, note: str | None = None) -> str:
+def _format_heading(status: str, tid: str, title: str) -> str:
     emoji = VALID_STATUSES[status]
-    base_title, existing_note = _strip_heading_note(title)
-    final_note = note.strip() if note is not None else existing_note
-    if final_note:
-        return f"# {emoji} [{status}] {tid}: {base_title} — *{final_note}*"
-    return f"# {emoji} [{status}] {tid}: {base_title}"
+    base_title, _ = _strip_heading_note(title)
+    return f"### {emoji} [{status}] {tid}: {base_title}"
+
+
+def _format_depends_meta_line(depends_clauses: list[str]) -> str | None:
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for raw_c in depends_clauses:
+        c = raw_c.strip()
+        if c and c not in seen:
+            seen.add(c)
+            deduped.append(c)
+    if not deduped:
+        return None
+    joined = ", ".join(f"`{c}`" for c in deduped)
+    return f"> - **Depends on:** {joined}"
+
+
+def _clean_note_value(note: str | None) -> str | None:
+    if note is None:
+        return None
+    collapsed = re.sub(r"\s*[\r\n]+\s*", " ", note).strip()
+    return collapsed or None
+
+
+def _build_card_lines(
+    status: str,
+    tid: str,
+    title: str,
+    *,
+    depends_clauses: list[str] | None = None,
+    note: str | None = None,
+    extra_meta_lines: list[str] | None = None,
+    body_lines: list[str] | None = None,
+) -> list[str]:
+    heading = _format_heading(status, tid, title)
+    meta_lines: list[str] = []
+    if depends_clauses:
+        dep_line = _format_depends_meta_line(depends_clauses)
+        if dep_line is not None:
+            meta_lines.append(dep_line)
+    clean_note = _clean_note_value(note)
+    if clean_note is not None:
+        meta_lines.append(f"> - **Note:** {clean_note}")
+    if extra_meta_lines:
+        meta_lines.extend(extra_meta_lines)
+    prose = list(body_lines or [])
+    while prose and not prose[0].strip():
+        prose.pop(0)
+    while prose and not prose[-1].strip():
+        prose.pop()
+    sec_lines = [heading]
+    if meta_lines:
+        sec_lines.extend(["", *meta_lines])
+    if prose:
+        sec_lines.extend(["", *prose])
+    return normalize_task_section_markdown(sec_lines)
+
+
+def _extract_existing_card_components(
+    t: dict[str, object],
+) -> tuple[list[str], str | None, list[str], list[str]]:
+    sec = str(t["section"])
+    sec_lines = sec.splitlines()
+    _, meta_lines, prose_lines = _split_card_parts(sec_lines)
+    clauses, dep_syntax_errs = parse_dependency_clauses(sec)
+    extra_meta: list[str] = []
+    for mline in meta_lines:
+        if NOTE_META_LINE_RE.match(mline):
+            continue
+        if not dep_syntax_errs and (DEPENDS_LINE_RE.match(mline) or EMPTY_DEPENDS_LINE_RE.match(mline)):
+            continue
+        extra_meta.append(mline)
+    clean_prose: list[str] = []
+    if not dep_syntax_errs:
+        depends_clauses = [" -> ".join(", ".join(st) for st in cl) for cl in clauses]
+        in_fence = False
+        for pline in prose_lines:
+            if pline.lstrip().startswith(FENCE):
+                in_fence = not in_fence
+                clean_prose.append(pline)
+                continue
+            if not in_fence and (DEPENDS_LINE_RE.match(pline) or EMPTY_DEPENDS_LINE_RE.match(pline)):
+                continue
+            clean_prose.append(pline)
+    else:
+        depends_clauses = []
+        in_fence = False
+        for sline in sec_lines[1:]:
+            if sline.lstrip().startswith(FENCE):
+                in_fence = not in_fence
+                continue
+            if not in_fence and not META_BLOCKQUOTE_LINE_RE.match(sline) and (
+                DEPENDS_LINE_RE.match(sline) or EMPTY_DEPENDS_LINE_RE.match(sline)
+            ):
+                extra_meta.append(sline)
+        clean_prose = list(prose_lines)
+    while clean_prose and not clean_prose[0].strip():
+        clean_prose.pop(0)
+    while clean_prose and not clean_prose[-1].strip():
+        clean_prose.pop()
+    note_raw = t.get("note")
+    note_val = str(note_raw) if note_raw else None
+    return depends_clauses, note_val, extra_meta, clean_prose
+
+
+def _canonicalize_task_dict(t: dict[str, object]) -> list[str]:
+    deps, note_val, extra_meta, prose = _extract_existing_card_components(t)
+    return _build_card_lines(
+        str(t["status"]).upper(),
+        str(t["id"]).upper(),
+        str(t["title"]),
+        depends_clauses=deps,
+        note=note_val,
+        extra_meta_lines=extra_meta,
+        body_lines=prose,
+    )
+
+
+def _join_card_sections(sections: list[str]) -> str:
+    cleaned = [s.rstrip() for s in sections if s.strip()]
+    if not cleaned:
+        return ""
+    return "\n\n---\n\n".join(cleaned) + "\n"
+
+
+def _extract_and_remove_task(text: str, target_id: str) -> tuple[dict[str, object] | None, str]:
+    target_up = target_id.strip().upper()
+    tasks = parse_tasks_in_text(text, "TODO.md")
+    found_task: dict[str, object] | None = None
+    remaining_sections: list[str] = []
+    for t in tasks:
+        if found_task is None and str(t["id"]).upper() == target_up:
+            found_task = t
+        else:
+            remaining_sections.append(str(t["section"]))
+    if found_task is None:
+        return None, text
+    canon_lines = _canonicalize_task_dict(found_task)
+    found_info: dict[str, object] = {
+        "id": str(found_task["id"]),
+        "status": str(found_task["status"]),
+        "emoji": str(found_task["emoji"]),
+        "title": str(found_task["title"]),
+        "note": found_task.get("note"),
+        "line": int(found_task["line"]),
+        "task": found_task,
+        "lines": canon_lines,
+    }
+    return found_info, _join_card_sections(remaining_sections)
 
 
 def _insert_task_section(file_path: Path, section_lines: list[str], prepend: bool = False) -> None:
-    if not file_path.is_file() or not file_path.read_text(encoding="utf-8").strip():
-        _write_task_file(file_path, "\n".join(section_lines) + "\n")
+    new_sec = "\n".join(section_lines).rstrip()
+    if not file_path.is_file():
+        _write_task_file(file_path, f"{new_sec}\n" if new_sec else "")
         return
     existing = file_path.read_text(encoding="utf-8")
+    if not existing.strip():
+        _write_task_file(file_path, f"{new_sec}\n" if new_sec else "")
+        return
+    tasks = parse_tasks_in_text(existing, file_path.name)
+    existing_secs = [str(t["section"]).rstrip() for t in tasks]
     if not prepend:
-        _write_task_file(file_path, existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n")
+        _write_task_file(file_path, _join_card_sections([*existing_secs, new_sec]))
         return
     if is_archive_task_file(file_path.parent, file_path.name):
-        updated = section_lines + [""] + existing.splitlines()
-        new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated).rstrip()) + "\n"
-        _write_task_file(file_path, new_text)
+        _write_task_file(file_path, _join_card_sections([new_sec, *existing_secs]))
         return
-    lines = existing.splitlines()
-    in_fence = False
-    insert_idx: int | None = None
-    for idx, line in enumerate(lines):
-        if line.lstrip().startswith(FENCE):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("# "):
-            m = HEADING_RE.match(line)
-            if m and m.group(2) == "WIP":
-                continue
-            insert_idx = idx
-            break
-    if insert_idx is None:
-        _write_task_file(file_path, existing.rstrip() + "\n\n" + "\n".join(section_lines) + "\n")
-        return
-    updated = lines[:insert_idx] + section_lines + [""] + lines[insert_idx:]
-    new_text = re.sub(r"\n{3,}", "\n\n", "\n".join(updated).rstrip()) + "\n"
-    _write_task_file(file_path, new_text)
+    insert_pos = len(existing_secs)
+    for idx, t in enumerate(tasks):
+        if str(t["status"]).upper() == "WIP":
+            continue
+        insert_pos = idx
+        break
+    updated_secs = [*existing_secs[:insert_pos], new_sec, *existing_secs[insert_pos:]]
+    _write_task_file(file_path, _join_card_sections(updated_secs))
 
 
 def _parse_note_arg(rest: list[str]) -> tuple[list[str], str | None]:
@@ -395,7 +509,9 @@ def cmd_transition(
     cur_status = str(found["status"])
     is_archived = source_file == arch_fname or cur_status in ("DONE", "CANCELED")
     is_reopenable = is_archived or cur_status == "REVIEW"
-    base_title, existing_note = _strip_heading_note(str(found["title"]))
+    base_title, title_note = _strip_heading_note(str(found["title"]))
+    raw_found_note = found.get("note")
+    existing_note = str(raw_found_note) if raw_found_note else title_note
 
     if require_reopenable and not is_reopenable:
         if new_status == "NEXT":
@@ -442,25 +558,35 @@ def cmd_transition(
             dest_file = act_fname
 
     today_iso = date.today().isoformat()
-    effective_note = note
-    if is_reopenable and reopen:
-        if effective_note is None:
-            effective_note = ""
-    elif dest_file == arch_fname and final_status in ("DONE", "CANCELED"):
-        raw_note = effective_note.strip() if effective_note is not None else (existing_note or "")
+    if dest_file == arch_fname and final_status in ("DONE", "CANCELED"):
+        raw_note = note.strip() if note is not None else (existing_note or "")
         if raw_note:
             if not STALE_COMPLETION_NOTE_RE.match(raw_note) and today_iso not in raw_note:
-                effective_note = f"{today_iso}, {raw_note}"
+                final_note: str | None = f"{today_iso}, {raw_note}"
             else:
-                effective_note = raw_note
+                final_note = raw_note
         else:
-            effective_note = today_iso
+            final_note = today_iso
+    elif note is not None:
+        final_note = note if note.strip() else None
+    elif is_reopenable and reopen:
+        final_note = None
+    else:
+        final_note = existing_note
 
-    sec_lines = list(found["lines"])  # type: ignore[arg-type]
-    sec_lines[0] = _format_heading(final_status, tid, str(found["title"]), note=effective_note)
-    sec_lines[0] = normalize_task_section_markdown([sec_lines[0]])[0]
+    found_task = found["task"]  # type: ignore[assignment]
+    old_deps, _, extra_meta, old_prose = _extract_existing_card_components(found_task)  # type: ignore[arg-type]
+    sec_lines = _build_card_lines(
+        final_status,
+        tid,
+        base_title,
+        depends_clauses=old_deps,
+        note=final_note,
+        extra_meta_lines=extra_meta,
+        body_lines=old_prose,
+    )
     if _reject_invalid_section_markdown(
-        [sec_lines[0]],
+        sec_lines,
         tid=tid,
         fname=source_file,
         start_lineno=int(found.get("line", 1)),  # type: ignore[arg-type]
@@ -480,17 +606,13 @@ def cmd_transition(
 
     if dest_file == source_file and not effective_promote_top and final_status == cur_status:
         src_path = act_p.parent / source_file
-        orig_lines = read_if_exists(src_path).splitlines()
-        in_fence = False
-        for idx, line in enumerate(orig_lines):
-            if line.lstrip().startswith(FENCE):
-                in_fence = not in_fence
-            if not in_fence and line.startswith("# "):
-                m = HEADING_RE.match(line)
-                if m and m.group(3).upper() == target:
-                    orig_lines[idx] = sec_lines[0]
-                    break
-        _write_task_file(src_path, "\n".join(orig_lines) + "\n")
+        src_tasks = parse_tasks_in_text(read_if_exists(src_path), source_file)
+        new_sec_str = "\n".join(sec_lines)
+        replaced_secs = [
+            new_sec_str if str(st["id"]).upper() == target else str(st["section"])
+            for st in src_tasks
+        ]
+        _write_task_file(src_path, _join_card_sections(replaced_secs))
         sys.stdout.write(f"{prog}: updated {target} -> [{final_status}] in {source_file}\n")
         rc = _finalize_mutation(base_dir, commit_msg, commit=commit)
         if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:

@@ -72,10 +72,12 @@ class TestCli(TodoMdTestCase):
         self.assertIn("[-F|--focused]", rule_txt)
         self.assertIn("Do not run `{{cmd:todo}} --all --tree`", rule_txt)
         self.assertNotIn("-h", rule_txt)
-        self.assertIn("— *<note>*", rule_txt)
+        self.assertIn("`-b` takes only the Markdown task body", rule_txt)
+        self.assertIn("{{cmd:todo}} --format", rule_txt)
+        self.assertIn("--format", rh.stdout)
         self.assertIn("--status <ID> WIP", rule_txt)
         flat_rule = " ".join(rule_txt.split())
-        self.assertIn("keeping existing `- Depends on:`", flat_rule)
+        self.assertIn("preserving existing `Depends on` and `Note` metadata", flat_rule)
         self.assertIn("--depends ''", rule_txt)
         self.assertIn("{{cmd:todo}} <ID>` inspects current body", rule_txt)
         self.assertIn("appends lines to the end of the body", flat_rule)
@@ -254,6 +256,7 @@ class TestCli(TodoMdTestCase):
             self.assertIn(f"`{env_var}`", readme)
         self.assertIn("`-b`/`--body`", readme)
         self.assertIn("`-t`/`--title TITLE`", readme)
+        self.assertIn("`todo --format`", readme)
         self.assertIn("`todo --reopen <ID>... [--next] [-s\\|--status S] [-m NOTE]`", readme)
         self.assertIn("`NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`", readme)
         self.assertIn("use `--status <ID> WIP` or `--promote <ID>` on other active tasks", readme)
@@ -397,7 +400,7 @@ class TestCli(TodoMdTestCase):
         self.assertNotIn("Usage:", r_add1.stdout)
 
         todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# ⚪ [NEW] F1: role=work — *--check*", todo_txt)
+        self.assertIn("### ⚪ [NEW] F1: role=work\n\n> - **Note:** --check", todo_txt)
         self.assertIn("--full\n-B\n-h\n-H", todo_txt)
 
         # Editing title/note/body with flag names (-t "--check", -t "-h", -t "-H", -t "--full", -t "-B", -m "--edit")
@@ -408,7 +411,7 @@ class TestCli(TodoMdTestCase):
                     cwd=str(proj),
                     check=True,
                 )
-                self.assertIn(f"F1: {flag_title} — *--edit*", (proj / "TODO.md").read_text(encoding="utf-8"))
+                self.assertIn(f"### ⚪ [NEW] F1: {flag_title}\n\n> - **Note:** --edit", (proj / "TODO.md").read_text(encoding="utf-8"))
 
         # Restore F1 content with flag tokens so search queries can match them
         self._run(
@@ -427,11 +430,11 @@ class TestCli(TodoMdTestCase):
 
         # Mutating status/promote/done/cancel with -m matching command flags
         self._run([str(SCRIPT), "--promote", "F1", "-m", "--promote"], cwd=str(proj), check=True)
-        self.assertIn("— *--promote*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("> - **Note:** --promote", (proj / "TODO.md").read_text(encoding="utf-8"))
         self._run([str(SCRIPT), "--status", "F1", "WIP", "-m", "--status"], cwd=str(proj), check=True)
-        self.assertIn("— *--status*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("> - **Note:** --status", (proj / "TODO.md").read_text(encoding="utf-8"))
         self._run([str(SCRIPT), "--done", "F1", "-m", "--done"], cwd=str(proj), check=True)
-        self.assertIn("# 🔎 [REVIEW] F1: Flag tokens in body — *--done*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### 🔎 [REVIEW] F1: Flag tokens in body\n\n> - **Note:** --done", (proj / "TODO.md").read_text(encoding="utf-8"))
 
         # `-t/--title <TITLE>` placed before `--edit` when <TITLE> is "--add"
         self.assertEqual(
@@ -443,7 +446,7 @@ class TestCli(TodoMdTestCase):
             [("--title", False), ("--add", True), ("--edit", False), ("F1", False)],
         )
         self._run([str(SCRIPT), "-t", "--add", "--edit", "F1"], cwd=str(proj), check=True)
-        self.assertIn("F1: --add — *--done*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### 🔎 [REVIEW] F1: --add\n\n> - **Note:** --done", (proj / "TODO.md").read_text(encoding="utf-8"))
 
         # Positional <TITLE> in `--add` starting with '-' (e.g. `todo --add F "-B"`, `todo --add F "--full"`, `todo --add F "--check"`, `todo --add "-B"`)
         for idx_t, dash_title in enumerate(("-B", "--full", "--check", "-h", "-H"), start=2):
@@ -451,10 +454,10 @@ class TestCli(TodoMdTestCase):
                 r_dt = self._run([str(SCRIPT), "--add", "F", dash_title], cwd=str(proj), check=True)
                 self.assertIn(f"added F{idx_t}", r_dt.stdout)
                 self.assertNotIn("Bundle-Protocol:", r_dt.stdout)
-                self.assertIn(f"# ⚪ [NEW] F{idx_t}: {dash_title}", (proj / "TODO.md").read_text(encoding="utf-8"))
+                self.assertIn(f"### ⚪ [NEW] F{idx_t}: {dash_title}", (proj / "TODO.md").read_text(encoding="utf-8"))
         r_single_dash = self._run([str(SCRIPT), "--add", "-B"], cwd=str(proj), check=True)
         self.assertIn("added F7", r_single_dash.stdout)
-        self.assertIn("# ⚪ [NEW] F7: -B", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### ⚪ [NEW] F7: -B", (proj / "TODO.md").read_text(encoding="utf-8"))
 
     def test_retired_flag_aliases_rejected_and_canonical_long_flags_work(self):
         self._run([str(SCRIPT), "--init"], check=True)
@@ -471,14 +474,14 @@ class TestCli(TodoMdTestCase):
             check=True,
         )
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# ⚪ [NEW] F1: Canonical title", todo_txt)
+        self.assertIn("### ⚪ [NEW] F1: Canonical title", todo_txt)
         self.assertIn("- Updated line\n\n- Appended line", todo_txt)
 
         # --reopen preserves documented -s / --status
         self._run([str(SCRIPT), "--add", "F", "Archive candidate"], check=True)
         self._run([str(SCRIPT), "--cancel", "F2", "-m", "temp"], check=True)
         self._run([str(SCRIPT), "--reopen", "F2", "-s", "NEXT"], check=True)
-        self.assertIn("# 🎯 [NEXT] F2: Archive candidate", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### 🎯 [NEXT] F2: Archive candidate", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
 
         for bad_args, exp_err in (
             (["--canceled", "F1"], "unknown option"),

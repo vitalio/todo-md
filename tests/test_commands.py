@@ -21,7 +21,8 @@ class TestCommands(TodoMdTestCase):
         txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
         self.assertIn("New body.", txt)
         self.assertNotIn("Old intro.", txt)
-        self.assertIn("- Depends on: F1", txt)
+        self.assertIn("> - **Depends on:** `F1`", txt)
+        self.assertNotIn("- Depends on:", txt)
 
     def test_edit_body_replacement_lines_override_preserved(self):
         self._seed_edit_body_tasks()
@@ -29,8 +30,9 @@ class TestCommands(TodoMdTestCase):
         new_body = "New body.\n- Depends on: F3"
         self._run([str(SCRIPT), "--edit", "F2", "-b", new_body], check=True)
         txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("- Depends on: F3", txt)
-        self.assertNotIn("- Depends on: F1", txt)
+        self.assertIn("> - **Depends on:** `F3`", txt)
+        self.assertNotIn("`F1`", txt)
+        self.assertNotIn("- Depends on:", txt)
 
     def test_edit_body_empty_depends_clears_depends(self):
         self._seed_edit_body_tasks()
@@ -44,7 +46,7 @@ class TestCommands(TodoMdTestCase):
             input="Initial project idea from stdin.\n",
             check=True,
         )
-        self.assertIn("# 🎯 [NEXT] F1: Project concept and initial design", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### 🎯 [NEXT] F1: Project concept and initial design", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
         self.assertIn("Initial project idea from stdin.", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
         self._run([str(SCRIPT), "--init", "--force"], check=True)
 
@@ -54,7 +56,7 @@ class TestCommands(TodoMdTestCase):
         )
         self.assertEqual(r_add.returncode, 0, r_add.stderr)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🔵 [WIP] F1: First feature — *active now*", todo_txt)
+        self.assertIn("### 🔵 [WIP] F1: First feature\n\n> - **Note:** active now", todo_txt)
 
         r_app = self._run(
             [str(SCRIPT), "--append", "F1", "-b", "- [x] Substep 1"],
@@ -67,7 +69,7 @@ class TestCommands(TodoMdTestCase):
         )
         self.assertEqual(r_ed.returncode, 0, r_ed.stderr)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🔵 [WIP] F1: Renamed feature — *updated note*", todo_txt)
+        self.assertIn("### 🔵 [WIP] F1: Renamed feature\n\n> - **Note:** updated note", todo_txt)
         self.assertIn("Replaced body.", todo_txt)
 
         # Passing an already-used explicit ID (e.g. F1) auto-assigns next free ID (F2) without failing
@@ -116,7 +118,7 @@ class TestCommands(TodoMdTestCase):
             input="   \n",
         )
         self.assertEqual(r_add_empty.returncode, 0, r_add_empty.stderr)
-        self.assertIn("# ⚪ [NEW] F2: Empty dash body", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### ⚪ [NEW] F2: Empty dash body", (self.tmp / "TODO.md").read_text(encoding="utf-8"))
 
         # append with --body - from piped stdin, and empty stdin rejection
         r_app = self._run(
@@ -198,8 +200,8 @@ class TestCommands(TodoMdTestCase):
         # without mutating external orchestrator files (strict one-way boundary)
         r_single = self._run([str(SCRIPT), "--rename", "D1", "D5"], cwd=str(child), check=True)
         self.assertIn("renamed D1 -> D5", r_single.stdout)
-        self.assertIn("# ✅ [DONE] D5: Archived design", (child / "TODO_ARCHIVE.md").read_text(encoding="utf-8"))
-        self.assertIn("- Depends on: D5 -> F1\n- Depends on: F2", (child / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("### ✅ [DONE] D5: Archived design", (child / "TODO_ARCHIVE.md").read_text(encoding="utf-8"))
+        self.assertIn("> - **Depends on:** `D5 -> F1`, `F2`", (child / "TODO.md").read_text(encoding="utf-8"))
         self.assertEqual((orch / "TODO.md").read_text(encoding="utf-8"), orch_todo_before)
 
         # 2. Swap cycle (F1=F2 F2=F1) and prefix auto-allocation (F3=B, D5=B) in one batch
@@ -212,9 +214,9 @@ class TestCommands(TodoMdTestCase):
         child_arch = (child / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
         self.assertIn("F2: First active", child_todo)
         self.assertIn("F1: Second active", child_todo)
-        self.assertIn("- Depends on: F2", child_todo)
+        self.assertIn("> - **Depends on:** `F2`", child_todo)
         self.assertIn("B1: Third active", child_todo)
-        self.assertIn("- Depends on: B2 -> F2\n- Depends on: F1", child_todo)
+        self.assertIn("> - **Depends on:** `B2 -> F2`, `F1`", child_todo)
         self.assertIn("B2: Archived design", child_arch)
         self.assertEqual((orch / "TODO.md").read_text(encoding="utf-8"), orch_todo_before)
 
@@ -267,22 +269,22 @@ class TestCommands(TodoMdTestCase):
         )
         self._run([str(SCRIPT), "--rename", "D1", "D2"], cwd=str(orch), check=True)
         self.assertIn(
-            "- Depends on: orch:D2 -> child:D1 -> child:F2\n- Depends on: child:F1",
+            "> - **Depends on:** `orch:D2 -> child:D1 -> child:F2`, `child:F1`",
             (orch / "TODO.md").read_text(encoding="utf-8"),
         )
-        # In-file comma-separated branches on a single Depends on: line also rewrite cleanly on rename
+        # Legacy in-file comma-separated Depends on: line also rewrites cleanly to canonical v2 on rename
         (orch / "TODO.md").write_text(
             (orch / "TODO.md")
             .read_text(encoding="utf-8")
             .replace(
-                "- Depends on: orch:D2 -> child:D1 -> child:F2\n- Depends on: child:F1",
+                "> - **Depends on:** `orch:D2 -> child:D1 -> child:F2`, `child:F1`",
                 "- Depends on: orch:D2 -> child:D1 -> child:F2, child:F1",
             ),
             encoding="utf-8",
         )
         self._run([str(SCRIPT), "--rename", "D2", "D3"], cwd=str(orch), check=True)
         self.assertIn(
-            "- Depends on: orch:D3 -> child:D1 -> child:F2, child:F1",
+            "> - **Depends on:** `orch:D3 -> child:D1 -> child:F2`, `child:F1`",
             (orch / "TODO.md").read_text(encoding="utf-8"),
         )
         self._run([str(SCRIPT), "--check"], cwd=str(orch), check=True)
@@ -297,7 +299,7 @@ class TestCommands(TodoMdTestCase):
         self._run([str(SCRIPT), "--edit", "F1,F2", "F3", "-m", "batch note"], check=True)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
         for tid in ("F1", "F2", "F3"):
-            self.assertIn(f"{tid}: Task {tid[1]} — *batch note*", todo_txt)
+            self.assertIn(f"### ⚪ [NEW] {tid}: Task {tid[1]}\n\n> - **Note:** batch note", todo_txt)
 
         # Batch append across space- and comma-separated IDs
         self._run([str(SCRIPT), "--append", "F1", "F2,F3", "-b", "- Batch bullet"], check=True)
@@ -346,7 +348,7 @@ class TestCommands(TodoMdTestCase):
         # Standalone --next promotes edited task to NEXT at top of NEXT tier (above F2)
         self._run([str(SCRIPT), "--edit", "F1", "--next"], check=True)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F1: First new", todo_txt)
+        self.assertIn("### 🎯 [NEXT] F1: First new", todo_txt)
         self.assertLess(todo_txt.index("F1:"), todo_txt.index("F2:"))
 
         # --next combined with title/note/body updates promotes above F1
@@ -355,22 +357,22 @@ class TestCommands(TodoMdTestCase):
             check=True,
         )
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F3: Second promoted — *top next*", todo_txt)
+        self.assertIn("### 🎯 [NEXT] F3: Second promoted\n\n> - **Note:** top next", todo_txt)
         self.assertIn("Updated body 3.", todo_txt)
         self.assertLess(todo_txt.index("F3:"), todo_txt.index("F1:"))
 
         # --next promotes F4 above F3
         self._run([str(SCRIPT), "--edit", "F4", "--next"], check=True)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F4: Third new", todo_txt)
+        self.assertIn("### 🎯 [NEXT] F4: Third new", todo_txt)
         self.assertLess(todo_txt.index("F4:"), todo_txt.index("F3:"))
 
         # --status with active statuses (WIP, NEXT, QUESTION, NEW, HOLD)
         self._run([str(SCRIPT), "--edit", "F2", "--status", "WIP"], check=True)
         self._run([str(SCRIPT), "--edit", "F1", "--status", "WIP", "-m", "now wip"], check=True)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🔵 [WIP] F1: First new — *now wip*", todo_txt)
-        self.assertIn("# 🔵 [WIP] F2: Existing next", todo_txt)
+        self.assertIn("### 🔵 [WIP] F1: First new\n\n> - **Note:** now wip", todo_txt)
+        self.assertIn("### 🔵 [WIP] F2: Existing next", todo_txt)
         # F1 promoted to WIP after F2 sits above F2 at top of WIP tier
         self.assertLess(todo_txt.index("F1:"), todo_txt.index("F2:"))
 
@@ -378,10 +380,9 @@ class TestCommands(TodoMdTestCase):
         self._run([str(SCRIPT), "--edit", "F3", "--status", "QUESTION", "--depends", "F1"], check=True)
         self._run([str(SCRIPT), "--edit", "F2", "--status", "NEW"], check=True)
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# ❓ [QUESTION] F3: Second promoted — *top next*", todo_txt)
-        self.assertIn("- Depends on: F1", todo_txt)
-        self.assertIn("# ⚪ [NEW] F2: Existing next", todo_txt)
-        self.assertIn("# ⏸️ [HOLD] F4: Third new", todo_txt)
+        self.assertIn("### ❓ [QUESTION] F3: Second promoted\n\n> - **Depends on:** `F1`\n> - **Note:** top next", todo_txt)
+        self.assertIn("### ⚪ [NEW] F2: Existing next", todo_txt)
+        self.assertIn("### ⏸️ [HOLD] F4: Third new", todo_txt)
 
         # Reject archive statuses (DONE, CANCELED) and unknown statuses
         for bad_args, exp_err in (
@@ -457,7 +458,7 @@ class TestCommands(TodoMdTestCase):
             check=True,
         )
         todo_txt = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("- Depends on: F1\n- Edited line A\n- Edited line B", todo_txt)
+        self.assertIn("> - **Depends on:** `F1`\n\n- Edited line A\n- Edited line B", todo_txt)
         self.assertNotIn("- Initial body", todo_txt)
 
         # Repeated -b / --body flags on append join in order with '\n'
@@ -618,7 +619,7 @@ class TestCommands(TodoMdTestCase):
         )
         todo_after_add = (self.tmp / "TODO.md").read_text(encoding="utf-8")
         self.assertIn(
-            "# ⚪ [NEW] F2: Title with ``cmd `<id>` ok``. Second sentence — *Note one. Note `` `<sha>` ``*",
+            "### ⚪ [NEW] F2: Title with ``cmd `<id>` ok``. Second sentence\n\n> - **Note:** Note one. Note `` `<sha>` ``",
             todo_after_add,
         )
         self.assertIn(
@@ -643,7 +644,7 @@ class TestCommands(TodoMdTestCase):
             check=True,
         )
         todo_after_edit = (self.tmp / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# ⚪ [NEW] F2: Edited `` `<id>` tail``. Clean", todo_after_edit)
+        self.assertIn("### ⚪ [NEW] F2: Edited `` `<id>` tail``. Clean\n\n> - **Note:** Note one. Note `` `<sha>` ``", todo_after_edit)
         self.assertIn(
             "- Wrapped ``span `<sha>`\n  line 2``. Done.\n" + fence + "sh\necho hi\n" + fence,
             todo_after_edit,
@@ -673,13 +674,275 @@ class TestCommands(TodoMdTestCase):
             check=True,
         )
         arch_txt = (self.tmp / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
-        self.assertIn("Closed (`` `<sha12>` ``). Verified*", arch_txt)
+        self.assertIn("> - **Note:** ", arch_txt)
+        self.assertIn("Closed (`` `<sha12>` ``). Verified", arch_txt)
 
         r_bad_reopen = self._run([str(SCRIPT), "--reopen", "F2", "-m", "bad  reopen note"])
         self.assertNotEqual(r_bad_reopen.returncode, 0, msg=r_bad_reopen.stdout)
         self.assertIn("consecutive spaces", r_bad_reopen.stderr)
 
         self._run([str(SCRIPT), "--check"], check=True)
+
+    def test_body_metadata_deduplication_flag_precedence_and_note_clearing(self):
+        proj = self.tmp / "meta_dedup"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Prereq one"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Prereq two"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Prereq three"], cwd=str(proj), check=True)
+
+        # 1. Leading v2 blockquote metadata lines pasted into -b on --add are hoisted into metadata block
+        self._run(
+            [
+                str(SCRIPT),
+                "--add",
+                "F",
+                "Hoisted v2 body metadata",
+                "-b",
+                "> - **Depends on:** `F1 -> F2`, `F3`\n> - **Note:** hoisted from v2 body\n\nClean prose line.\n- Note: in-body bullet stays.",
+            ],
+            cwd=str(proj),
+            check=True,
+        )
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        f4_expected = (
+            "### ⚪ [NEW] F4: Hoisted v2 body metadata\n\n"
+            "> - **Depends on:** `F1 -> F2`, `F3`\n"
+            "> - **Note:** hoisted from v2 body\n\n"
+            "Clean prose line.\n"
+            "- Note: in-body bullet stays."
+        )
+        self.assertIn(f4_expected, todo_txt)
+        self.assertEqual(todo_txt.count("hoisted from v2 body"), 1)
+        self.assertEqual(todo_txt.count("F1 -> F2"), 1)
+
+        # 2. Leading plain/bullet Depends on: and Note: lines in -b also hoist, while explicit --depends and -m take precedence
+        self._run(
+            [
+                str(SCRIPT),
+                "--add",
+                "F",
+                "Explicit flags win",
+                "--depends",
+                "F2",
+                "-m",
+                "flag note wins",
+                "-b",
+                "Depends on: F1\nNote: body note ignored\n\nActual body paragraph.",
+            ],
+            cwd=str(proj),
+            check=True,
+        )
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "### ⚪ [NEW] F5: Explicit flags win\n\n"
+            "> - **Depends on:** `F2`\n"
+            "> - **Note:** flag note wins\n\n"
+            "Actual body paragraph.",
+            todo_txt,
+        )
+        self.assertNotIn("body note ignored", todo_txt)
+
+        # 3. --edit preserves existing Depends on and Note across body replacement, allows -b override,
+        # gives explicit --depends / -m precedence, and clears metadata cleanly with --depends "" and -m ""
+        self._run([str(SCRIPT), "--edit", "F4", "-b", "Updated prose without metadata."], cwd=str(proj), check=True)
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "### ⚪ [NEW] F4: Hoisted v2 body metadata\n\n"
+            "> - **Depends on:** `F1 -> F2`, `F3`\n"
+            "> - **Note:** hoisted from v2 body\n\n"
+            "Updated prose without metadata.",
+            todo_txt,
+        )
+
+        self._run(
+            [
+                str(SCRIPT),
+                "--edit",
+                "F4",
+                "--depends",
+                "F1",
+                "-m",
+                "explicit edit note",
+                "-b",
+                "- Depends on: F3\n- Note: body edit note\n\nOverridden prose.",
+            ],
+            cwd=str(proj),
+            check=True,
+        )
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "### ⚪ [NEW] F4: Hoisted v2 body metadata\n\n"
+            "> - **Depends on:** `F1`\n"
+            "> - **Note:** explicit edit note\n\n"
+            "Overridden prose.",
+            todo_txt,
+        )
+        self.assertNotIn("body edit note", todo_txt)
+
+        self._run([str(SCRIPT), "--edit", "F4", "--depends", "", "-m", ""], cwd=str(proj), check=True)
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "### ⚪ [NEW] F4: Hoisted v2 body metadata\n\nOverridden prose.",
+            todo_txt,
+        )
+
+        # 4. --append on a metadata-only card places prose below the metadata block, and cards join with ---
+        self._run(
+            [str(SCRIPT), "--add", "F", "Metadata only card", "--depends", "F1", "-m", "meta note"],
+            cwd=str(proj),
+            check=True,
+        )
+        self._run([str(SCRIPT), "--append", "F6", "-b", "#### Details\n\n- Appended item."], cwd=str(proj), check=True)
+        todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "### ⚪ [NEW] F6: Metadata only card\n\n"
+            "> - **Depends on:** `F1`\n"
+            "> - **Note:** meta note\n\n"
+            "#### Details\n\n"
+            "- Appended item.",
+            todo_txt,
+        )
+        self.assertEqual(todo_txt.count("\n\n---\n\n"), 5)
+        self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+
+    def test_format_migration_selectors_commit_rollback_and_idempotency(self):
+        ws = self.tmp / "ws_format"
+        orch = ws / "orch"
+        child = ws / "child"
+        orch.mkdir(parents=True)
+        child.mkdir(parents=True)
+        (orch / ".todo_projects").write_text("child\n", encoding="utf-8")
+
+        # 1. Legacy v1 + mixed v2 task files migrate in place to canonical three-part v2 separated by ---
+        (child / "TODO.md").write_text(
+            "# ⏸️ [HOLD] F3: Held legacy task — *waiting on API*\n"
+            "- Depends on: D1 -> F1; B1\n"
+            "- Depends on: F2\n\n"
+            "Legacy held body.\n\n"
+            "# 🔵 [WIP] F1: Active legacy wip — *started work*\n\n"
+            "Active wip body.\n\n"
+            "### 🎯 `[NEXT]` F2: Mixed v2 next card\n"
+            "> - **Depends on:** D1\n"
+            "> - **Note:** v2 note\n\n"
+            "#### Plan\n\n"
+            "- Next body.\n",
+            encoding="utf-8",
+        )
+        (child / "TODO_ARCHIVE.md").write_text(
+            "# ✅ [DONE] D1: Legacy done design — *2026-12-10, initial spec*\n\n"
+            "Design summary.\n\n"
+            "# ❌ [CANCELED] B1: Legacy canceled bug — *2026-12-09, duplicate*\n",
+            encoding="utf-8",
+        )
+        (orch / "TODO.md").write_text(
+            "# 🎯 [NEXT] F1: Orchestrator release — *wave 1*\n"
+            "- Depends on: child:D1 -> child:F1\n\n"
+            "Coordinate release.\n",
+            encoding="utf-8",
+        )
+        (orch / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+
+        # Migrate child via -p/--project from orchestrator, and verify inode preservation in 0o555 dir
+        todo_ino = (child / "TODO.md").stat().st_ino
+        arch_ino = (child / "TODO_ARCHIVE.md").stat().st_ino
+        child.chmod(0o555)
+        try:
+            r_fmt = self._run([str(SCRIPT), "-p", "child", "--format"], cwd=str(orch), check=True)
+            self.assertIn("formatted TODO.md, TODO_ARCHIVE.md (5 task(s) verified)", r_fmt.stdout)
+            self.assertEqual((child / "TODO.md").stat().st_ino, todo_ino)
+            self.assertEqual((child / "TODO_ARCHIVE.md").stat().st_ino, arch_ino)
+
+            # Second run is idempotent (byte-for-byte identical, no rewrite needed)
+            todo_v2 = (child / "TODO.md").read_text(encoding="utf-8")
+            arch_v2 = (child / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+            r_idem = self._run([str(SCRIPT), "-C", str(child), "--format"], check=True)
+            self.assertIn("already formatted (5 task(s) verified)", r_idem.stdout)
+            self.assertEqual((child / "TODO.md").read_text(encoding="utf-8"), todo_v2)
+            self.assertEqual((child / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), arch_v2)
+        finally:
+            child.chmod(0o755)
+
+        expected_child_todo = (
+            "### 🔵 [WIP] F1: Active legacy wip\n\n"
+            "> - **Note:** started work\n\n"
+            "Active wip body.\n\n"
+            "---\n\n"
+            "### 🎯 [NEXT] F2: Mixed v2 next card\n\n"
+            "> - **Depends on:** `D1`\n"
+            "> - **Note:** v2 note\n\n"
+            "#### Plan\n\n"
+            "- Next body.\n\n"
+            "---\n\n"
+            "### ⏸️ [HOLD] F3: Held legacy task\n\n"
+            "> - **Depends on:** `D1 -> F1`, `B1`, `F2`\n"
+            "> - **Note:** waiting on API\n\n"
+            "Legacy held body.\n"
+        )
+        expected_child_arch = (
+            "### ✅ [DONE] D1: Legacy done design\n\n"
+            "> - **Note:** 2026-12-10, initial spec\n\n"
+            "Design summary.\n\n"
+            "---\n\n"
+            "### ❌ [CANCELED] B1: Legacy canceled bug\n\n"
+            "> - **Note:** 2026-12-09, duplicate\n"
+        )
+        self.assertEqual(todo_v2, expected_child_todo)
+        self.assertEqual(arch_v2, expected_child_arch)
+
+        # 2. Mutating a legacy v1 TODO.md automatically re-serializes all active cards to canonical v2
+        mixed_dir = self.tmp / "auto_reserialize"
+        mixed_dir.mkdir()
+        (mixed_dir / "TODO.md").write_text(
+            "# 🎯 [NEXT] F1: Legacy one — *old note*\n\nBody 1.\n\n"
+            "# ⚪ [NEW] F2: Legacy two\n- Depends on: F1\n",
+            encoding="utf-8",
+        )
+        self._run([str(SCRIPT), "-C", str(mixed_dir), "--add", "F", "New three"], check=True)
+        auto_txt = (mixed_dir / "TODO.md").read_text(encoding="utf-8")
+        self.assertNotIn("\n# ", "\n" + auto_txt)
+        self.assertIn("### 🎯 [NEXT] F1: Legacy one\n\n> - **Note:** old note", auto_txt)
+        self.assertIn("### ⚪ [NEW] F2: Legacy two\n\n> - **Depends on:** `F1`", auto_txt)
+        self.assertIn("### ⚪ [NEW] F3: New three", auto_txt)
+        self.assertEqual(auto_txt.count("\n\n---\n\n"), 2)
+
+        # 3. Standalone -f/--file mode migrates without creating missing <stem>_ARCHIVE.md, and -c/--commit commits in Git
+        git_dir = self.tmp / "git_fmt"
+        git_dir.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(git_dir), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(git_dir), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(git_dir), check=True)
+        (git_dir / "TODO.md").write_text("# 🎯 [NEXT] F1: Git legacy — *v1*\n\nBody.\n", encoding="utf-8")
+        (git_dir / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        r_git_fmt = self._run([str(SCRIPT), "--format", "-c"], cwd=str(git_dir), check=True)
+        self.assertIn("formatted TODO.md", r_git_fmt.stdout)
+        self.assertIn("committed TODO.md", r_git_fmt.stdout)
+
+        standalone_f = self.tmp / "shortlist.md"
+        standalone_arch = self.tmp / "shortlist_ARCHIVE.md"
+        standalone_f.write_text("# 🎯 [NEXT] F1: Standalone task — *quick*\n\nBody.\n", encoding="utf-8")
+        self._run([str(SCRIPT), "-f", str(standalone_f), "--format"], check=True)
+        self.assertFalse(standalone_arch.exists())
+        self.assertIn("### 🎯 [NEXT] F1: Standalone task\n\n> - **Note:** quick\n\nBody.\n", standalone_f.read_text(encoding="utf-8"))
+
+        # 4. Validation failure during --format rolls back and leaves original file untouched on disk
+        bad_dir = self.tmp / "bad_fmt"
+        bad_dir.mkdir()
+        bad_orig = "# 🎯 [NEXT] F1: Broken task\n- Depends on: F99\n\nBody.\n"
+        (bad_dir / "TODO.md").write_text(bad_orig, encoding="utf-8")
+        r_bad = self._run([str(SCRIPT), "-C", str(bad_dir), "--format"])
+        self.assertEqual(r_bad.returncode, 1)
+        self.assertIn("missing task 'F99'", r_bad.stderr)
+        self.assertEqual((bad_dir / "TODO.md").read_text(encoding="utf-8"), bad_orig)
+
+        for bad_cli, exp_msg in (
+            (["--format", "--unknown"], "unknown option for --format"),
+            (["--format", "extra"], "usage: todo --format"),
+        ):
+            with self.subTest(bad_cli=bad_cli):
+                r_err = self._run([str(SCRIPT), *bad_cli], cwd=str(child))
+                self.assertNotEqual(r_err.returncode, 0)
+                self.assertIn(exp_msg, r_err.stderr)
 
 
 if __name__ == "__main__":

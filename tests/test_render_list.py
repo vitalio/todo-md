@@ -59,14 +59,14 @@ class TestRenderList(TodoMdTestCase):
         r_last = self._run([str(SCRIPT), "--last", "DONE"])
         self.assertEqual(r_last.returncode, 0, r_last.stderr)
         self.assertIn("# TODO_ARCHIVE.md:", r_last.stdout)
-        self.assertIn("# ✅ [DONE] F11: Done task", r_last.stdout)
+        self.assertIn("### ✅ [DONE] F11: Done task", r_last.stdout)
         self.assertIn("Body D1", r_last.stdout)
         self.assertNotIn("IDs in use:", r_last.stdout)
 
         r_show_last = self._run([str(SCRIPT), "--last"])
         self.assertEqual(r_show_last.returncode, 0, r_show_last.stderr)
         self.assertIn("# TODO.md:", r_show_last.stdout)
-        self.assertIn("# ⚪ [NEW] F8: New two", r_show_last.stdout)
+        self.assertIn("### ⚪ [NEW] F8: New two", r_show_last.stdout)
         self.assertIn("Body U2", r_show_last.stdout)
         self.assertNotIn("IDs in use:", r_show_last.stdout)
 
@@ -104,7 +104,7 @@ class TestRenderList(TodoMdTestCase):
 
         # list --limit N and --full
         r_lim = self._run([str(SCRIPT), "--list", "NEW", "--limit", "1", "--full"], check=True)
-        self.assertIn("# ⚪ [NEW] F7: New one", r_lim.stdout)
+        self.assertIn("### ⚪ [NEW] F7: New one", r_lim.stdout)
         self.assertIn("Body U1", r_lim.stdout)
         self.assertNotIn("F8", r_lim.stdout)
 
@@ -161,7 +161,7 @@ class TestRenderList(TodoMdTestCase):
             cwd=str(proj_a),
             check=True,
         )
-        self.assertIn("# ⚪ [NEW] F2: Audit diff", r_f_new_full.stdout)
+        self.assertIn("### ⚪ [NEW] F2: Audit diff", r_f_new_full.stdout)
         self.assertIn("Review body", r_f_new_full.stdout)
         self.assertNotIn("F1", r_f_new_full.stdout)
 
@@ -354,7 +354,7 @@ class TestRenderList(TodoMdTestCase):
         self._run([str(SCRIPT), "--promote", "F2"], cwd=str(proj_a), check=True)
 
         todo_txt = (proj_a / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F3:", todo_txt)
+        self.assertIn("### 🎯 [NEXT] F3:", todo_txt)
         self.assertLess(todo_txt.index("F4:"), todo_txt.index("F2:"))
         self.assertLess(todo_txt.index("F1:"), todo_txt.index("F2:"))
         self.assertLess(todo_txt.index("F2:"), todo_txt.index("F3:"))

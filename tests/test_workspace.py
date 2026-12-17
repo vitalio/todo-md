@@ -223,14 +223,14 @@ class TestWorkspace(TodoMdTestCase):
 
         # Rename in aliased child does not mutate external orchestrator TODO.md; orchestrator updates its own dep
         self._run([str(SCRIPT), "--rename", "todo-md:F1", "F9"], cwd=str(orch), check=True)
-        self.assertIn("Depends on: todo-md:F1 -> run-block:B1", (orch / "TODO.md").read_text(encoding="utf-8"))
+        self.assertIn("> - **Depends on:** `todo-md:F1 -> run-block:B1`", (orch / "TODO.md").read_text(encoding="utf-8"))
         self._run(
             [str(SCRIPT), "--edit", "F1", "--depends", "todo-md:F9 -> run-block:B1"],
             cwd=str(orch),
             check=True,
         )
         r_show_orch = self._run([str(SCRIPT), "--show", "F1"], cwd=str(orch), check=True)
-        self.assertIn("Depends on: todo-md:F9 -> run-block:B1", r_show_orch.stdout)
+        self.assertIn("> - **Depends on:** `todo-md:F9 -> run-block:B1`", r_show_orch.stdout)
         self.assertNotIn("IDs in use:", r_show_orch.stdout)
 
         # Completing all stages to DONE (two-step REVIEW -> DONE) unblocks the orchestrator task

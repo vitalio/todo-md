@@ -43,7 +43,7 @@ class TestParser(TodoMdTestCase):
                     )
                     self.assertTrue(lines[6].startswith("# TODO.md:"), msg=proc.stdout)
         r_d1_note = self._run([str(SCRIPT), "D1"], cwd=str(proj_a), check=True)
-        self.assertIn("# ⚪ [NEW] D1: Explore architecture — *rfc draft*", r_d1_note.stdout)
+        self.assertIn("### ⚪ [NEW] D1: Explore architecture\n\n> - **Note:** rfc draft", r_d1_note.stdout)
 
         for st in ("QUESTION", "HOLD", "NEXT", "WIP", "NEW"):
             self._run([str(SCRIPT), "--status", "L1", st], cwd=str(proj_a), check=True)
@@ -62,12 +62,12 @@ class TestParser(TodoMdTestCase):
             ["Task: F2", "Prefix: F", "Status: NEW", "Title: Audit task", f"Workdir: {resolved_proj_a}", ""],
         )
         self.assertNotIn("Role:", r_f2.stdout)
-        self.assertIn("- Depends on: D1", r_f2.stdout)
+        self.assertIn("> - **Depends on:** `D1`", r_f2.stdout)
 
         self._run([str(SCRIPT), "--promote", "F2"], cwd=str(proj_a), check=True)
         r_f2_next = self._run([str(SCRIPT), "F2"], cwd=str(proj_a), check=True)
         self.assertEqual(r_f2_next.stdout.splitlines()[:4], ["Task: F2", "Prefix: F", "Status: NEXT", "Title: Audit task"])
-        self.assertIn("- Depends on: D1", r_f2_next.stdout)
+        self.assertIn("> - **Depends on:** `D1`", r_f2_next.stdout)
 
         # Commands reject removed --role / --by-role options
         for bad_cmd in (
@@ -473,7 +473,7 @@ class TestParser(TodoMdTestCase):
             check=True,
         )
         todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("- Depends on: F1\n- Depends on: F2\n- Depends on: F3 -> F4", todo_txt)
+        self.assertIn("> - **Depends on:** `F1`, `F2`, `F3 -> F4`", todo_txt)
         # In Quest-Log chain for F5, F4 is only blocked by F3 (not by F1 or F2)
         r_ql = self._run([str(SCRIPT), "F5", "-F"], cwd=str(proj), check=True)
         ql_rows = self._table_rows(r_ql.stdout)
@@ -492,9 +492,9 @@ class TestParser(TodoMdTestCase):
         self._run([str(SCRIPT), "--status", "F3", "HOLD", "-m", "still waiting on v2 endpoint"], cwd=str(proj), check=True)
 
         updated_todo = (proj / "TODO.md").read_text(encoding="utf-8")
-        self.assertIn("# 🎯 [NEXT] F1: Task 1 — *upstream ready and scoped*", updated_todo)
-        self.assertIn("# ⚪ [NEW] F2: Task 2 — *unblocked, needs scoping*", updated_todo)
-        self.assertIn("# ⏸️ [HOLD] F3: Task 3 — *still waiting on v2 endpoint*", updated_todo)
+        self.assertIn("### 🎯 [NEXT] F1: Task 1\n\n> - **Note:** upstream ready and scoped", updated_todo)
+        self.assertIn("### ⚪ [NEW] F2: Task 2\n\n> - **Note:** unblocked, needs scoping", updated_todo)
+        self.assertIn("### ⏸️ [HOLD] F3: Task 3\n\n> - **Note:** still waiting on v2 endpoint", updated_todo)
 
     def test_three_part_v2_card_parsing_metadata_dividers_and_dual_v1_compat(self):
         mod = self.todo_md_mod

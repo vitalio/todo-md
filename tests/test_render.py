@@ -24,7 +24,7 @@ class TestRender(TodoMdTestCase):
         self.assertEqual(r_nxt.returncode, 0, r_nxt.stderr)
         todo_content = (self.tmp / "TODO.md").read_text(encoding="utf-8")
         self.assertLess(todo_content.index("F3:"), todo_content.index("P1:"))
-        self.assertIn("# 🎯 [NEXT] F3: Feature 3 — *top priority*", todo_content)
+        self.assertIn("### 🎯 [NEXT] F3: Feature 3\n\n> - **Note:** top priority", todo_content)
 
         # Default summary truncates long NEW task P1 (>5 tasks total), while --full shows all lines
         r_sum = self._run([str(SCRIPT), "--overview"], check=True)
@@ -41,7 +41,7 @@ class TestRender(TodoMdTestCase):
         r_done = self._run([str(SCRIPT), "--done", "--archive", "F3", "-m", "abc1234"])
         self.assertEqual(r_done.returncode, 0, r_done.stderr)
         arch_txt = (self.tmp / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
-        self.assertIn(f"# ✅ [DONE] F3: Feature 3 — *{today}, abc1234*", arch_txt)
+        self.assertIn(f"### ✅ [DONE] F3: Feature 3\n\n> - **Note:** {today}, abc1234", arch_txt)
 
         r_chk = self._run([str(SCRIPT), "--check"])
         self.assertEqual(r_chk.returncode, 0, r_chk.stderr)
@@ -125,7 +125,7 @@ class TestRender(TodoMdTestCase):
             self.assertEqual(r_tid.stdout.strip(), "F2")
 
         r_pipe = self._run([str(SCRIPT), "F1"], check=True)
-        self.assertIn("# 🎯 [NEXT] F1: Next task", r_pipe.stdout)
+        self.assertIn("### 🎯 [NEXT] F1: Next task", r_pipe.stdout)
         self.assertEqual(r_pipe.stderr, "")
 
         # next-id filters by readiness (skips blocked WIP/NEXT) and --prefix / --status
