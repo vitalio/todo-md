@@ -50,7 +50,20 @@ class TestCli(TodoMdTestCase):
         for ln in rule_lines:
             self.assertLessEqual(len(ln), 80, ln)
         self.assertIn("TODO_ARCHIVE.md", rule_txt)
-        self.assertIn("--reopen <ID>", rule_txt)
+        self.assertIn("--reopen <ID>... [--next] [-s|--status <S>] [-m", rule_txt)
+        self.assertIn("`NEW` from archive", rule_txt)
+        self.assertIn("`WIP`", rule_txt)
+        self.assertIn("from `REVIEW`, `NEXT` with `--next`", rule_txt)
+        self.assertIn("use `--status`/`--promote` on active", rule_txt)
+        embedded_rule = self.todo_md_mod.get_embedded_todo_rule()
+        self.assertIn("--reopen <ID>... [--next] [-s|--status <S>]", embedded_rule)
+        self.assertIn("use `--status`/`--promote` on active", embedded_rule)
+        self.assertIn(
+            "Reopen archived (DONE/CANCELED) or REVIEW task(s) <ID>... in TODO.md "
+            "(use --status or --promote on active tasks). Options: --next, -s/--status STATUS "
+            "(default: NEW from archive, WIP from REVIEW), -m NOTE",
+            flat,
+        )
         self.assertNotIn("[-c]", rule_txt)
         self.assertNotIn("Mode: ", rule_txt)
         self.assertIn("-C <dir>", rule_txt)
@@ -241,6 +254,9 @@ class TestCli(TodoMdTestCase):
             self.assertIn(f"`{env_var}`", readme)
         self.assertIn("`-b`/`--body`", readme)
         self.assertIn("`-t`/`--title TITLE`", readme)
+        self.assertIn("`todo --reopen <ID>... [--next] [-s\\|--status S] [-m NOTE]`", readme)
+        self.assertIn("`NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`", readme)
+        self.assertIn("use `--status <ID> WIP` or `--promote <ID>` on other active tasks", readme)
 
     def test_help_structured_sections_and_alignment(self):
         rh = self._run([str(SCRIPT), "--help"], check=True)

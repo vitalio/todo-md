@@ -258,15 +258,125 @@ class TestTransitions(TodoMdTestCase):
         self.assertIn("# ⏸️ [HOLD] F4: Second canceled — *paused*", todo_after_f4)
         self.assertNotIn("wontfix", todo_after_f4)
 
-        # Reopening an already-active task or passing an archive status to reopen fails explicitly
+        # Reopening an already-active task or passing an archive status to reopen fails explicitly with actionable hints
         r_active = self._run([str(SCRIPT), "--reopen", "F3"], cwd=str(proj))
-        self.assertNotEqual(r_active.returncode, 0, msg=r_active.stderr)
-        self.assertIn("already active", r_active.stderr)
+        self.assertEqual(r_active.returncode, 1, msg=r_active.stderr)
+        self.assertIn("task F3 is already active ([NEW] in TODO.md)", r_active.stderr)
+        self.assertIn("use 'todo --status F3 <STATUS>' or 'todo --promote F3'", r_active.stderr)
         r_bad_st = self._run([str(SCRIPT), "--reopen", "F3", "--status", "DONE"], cwd=str(proj))
         self.assertNotEqual(r_bad_st.returncode, 0, msg=r_bad_st.stderr)
         self.assertIn("active status", r_bad_st.stderr)
 
         self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+
+    def test_reopen_review_tasks_next_shorthand_mixed_batches_and_active_hints(self):
+        proj = self.tmp / "reopen_review"
+        proj.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(proj), check=True)
+        for title in ("Existing wip", "First review", "Second review", "Existing next", "Archived done", "Archived canceled"):
+            self._run([str(SCRIPT), "--add", title], cwd=str(proj), check=True)
+
+        self._run([str(SCRIPT), "--status", "F1", "WIP", "-m", "in flight"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--done", "F2", "-m", "ready for review"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--done", "F3", "-m", "second review note"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--status", "F4", "NEXT"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F5", "-m", "sha5555"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--cancel", "F6", "-m", "dropped"], cwd=str(proj), check=True)
+
+        # 1. Conflicting --next and --status <S> (<S> != NEXT) rejected without mutating TODO.md
+        todo_before_conflict = (proj / "TODO.md").read_text(encoding="utf-8")
+        for conflict_args in (
+            ["--reopen", "F2", "--next", "--status", "WIP"],
+            ["--reopen", "F2", "-s", "HOLD", "--next"],
+            ["--reopen", "F2", "--status=NEW", "--next"],
+        ):
+            with self.subTest(conflict_args=conflict_args):
+                r_conf = self._run([str(SCRIPT), *conflict_args], cwd=str(proj))
+                self.assertNotEqual(r_conf.returncode, 0, msg=r_conf.stdout)
+                self.assertIn("cannot combine --next with --status", r_conf.stderr)
+        self.assertEqual((proj / "TODO.md").read_text(encoding="utf-8"), todo_before_conflict)
+
+        # 2. Default --reopen on [REVIEW] resolves to WIP, promotes to top of TODO.md, and clears prior heading note
+        r_def = self._run([str(SCRIPT), "--reopen", "F2"], cwd=str(proj), check=True)
+        self.assertIn("promoted F2 ([WIP]) to top of TODO.md", r_def.stdout)
+        todo_after_def = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# 🔵 [WIP] F2: First review\n", todo_after_def)
+        self.assertNotIn("ready for review", todo_after_def)
+        self.assertLess(todo_after_def.index("F2: First review"), todo_after_def.index("F1: Existing wip"))
+
+        # 3. --reopen on [REVIEW] with -m replaces prior heading note; --next promotes to top of NEXT tier
+        self._run([str(SCRIPT), "--done", "F2", "-m", "review pass 2"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--reopen", "F2", "-m", "reworking feedback"], cwd=str(proj), check=True)
+        self.assertIn("# 🔵 [WIP] F2: First review — *reworking feedback*", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertNotIn("review pass 2", (proj / "TODO.md").read_text(encoding="utf-8"))
+
+        r_next = self._run([str(SCRIPT), "--reopen", "F3", "--next"], cwd=str(proj), check=True)
+        self.assertIn("promoted F3 ([NEXT]) to top of TODO.md", r_next.stdout)
+        todo_after_next = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# 🎯 [NEXT] F3: Second review\n", todo_after_next)
+        self.assertNotIn("second review note", todo_after_next)
+        self.assertLess(todo_after_next.index("F3: Second review"), todo_after_next.index("F4: Existing next"))
+
+        # Non-conflicting --next + --status NEXT and explicit -s / --status on [REVIEW]
+        self._run([str(SCRIPT), "--done", "F3", "-m", "back to review"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--reopen", "F3", "--next", "--status", "NEXT", "-m", "aligned next"], cwd=str(proj), check=True)
+        self.assertIn("# 🎯 [NEXT] F3: Second review — *aligned next*", (proj / "TODO.md").read_text(encoding="utf-8"))
+
+        self._run([str(SCRIPT), "--done", "F3", "-m", "review before hold"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--reopen", "F3", "-s", "HOLD", "-m", "waiting on dependency"], cwd=str(proj), check=True)
+        self.assertIn("# ⏸️ [HOLD] F3: Second review — *waiting on dependency*", (proj / "TODO.md").read_text(encoding="utf-8"))
+
+        # 4. Mixed batch ([REVIEW] + archived DONE + archived CANCELED) resolves per-task defaults (WIP vs NEW)
+        self._run([str(SCRIPT), "--done", "F3", "-m", "batch review note"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--reopen", "F3,F5", "F6"], cwd=str(proj), check=True)
+        todo_mixed = (proj / "TODO.md").read_text(encoding="utf-8")
+        arch_mixed = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertIn("# 🔵 [WIP] F3: Second review\n", todo_mixed)
+        self.assertIn("# ⚪ [NEW] F5: Archived done\n", todo_mixed)
+        self.assertIn("# ⚪ [NEW] F6: Archived canceled\n", todo_mixed)
+        for stale_note in ("batch review note", "sha5555", "dropped"):
+            self.assertNotIn(stale_note, todo_mixed)
+        self.assertEqual(arch_mixed.strip(), "")
+        self.assertLess(todo_mixed.index("F3: Second review"), todo_mixed.index("F2: First review"))
+
+        # Mixed batch with --next promotes both archived and [REVIEW] tasks to NEXT
+        self._run([str(SCRIPT), "--done", "F3", "-m", "rev"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--cancel", "F6", "-m", "canc"], cwd=str(proj), check=True)
+        self._run([str(SCRIPT), "--reopen", "F3", "F6", "--next"], cwd=str(proj), check=True)
+        todo_mixed_next = (proj / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("# 🎯 [NEXT] F3: Second review\n", todo_mixed_next)
+        self.assertIn("# 🎯 [NEXT] F6: Archived canceled\n", todo_mixed_next)
+
+        # 5. Actionable rejection hints across all non-REVIEW active statuses (WIP, NEXT, QUESTION, NEW, HOLD)
+        active_dir = self.tmp / "active_hints"
+        active_dir.mkdir()
+        self._run([str(SCRIPT), "--init"], cwd=str(active_dir), check=True)
+        active_statuses = ("WIP", "NEXT", "QUESTION", "NEW", "HOLD")
+        for idx, st in enumerate(active_statuses, 1):
+            self._run([str(SCRIPT), "--add", f"Task in {st}", "--status", st], cwd=str(active_dir), check=True)
+
+        todo_active_snap = (active_dir / "TODO.md").read_text(encoding="utf-8")
+        for idx, st in enumerate(active_statuses, 1):
+            tid = f"F{idx}"
+            with self.subTest(active_status=st, mode="default"):
+                r_bare = self._run([str(SCRIPT), "--reopen", tid], cwd=str(active_dir))
+                self.assertEqual(r_bare.returncode, 1)
+                self.assertIn(f"task {tid} is already active ([{st}] in TODO.md)", r_bare.stderr)
+                self.assertIn(f"use 'todo --status {tid} <STATUS>' or 'todo --promote {tid}'", r_bare.stderr)
+            with self.subTest(active_status=st, mode="explicit_status"):
+                r_exp = self._run([str(SCRIPT), "--reopen", tid, "--status", "WIP"], cwd=str(active_dir))
+                self.assertEqual(r_exp.returncode, 1)
+                self.assertIn(f"use 'todo --status {tid} WIP'", r_exp.stderr)
+            with self.subTest(active_status=st, mode="next_flag"):
+                r_nxt = self._run([str(SCRIPT), "--reopen", tid, "--next"], cwd=str(active_dir))
+                self.assertEqual(r_nxt.returncode, 1)
+                self.assertIn(f"use 'todo --status {tid} NEXT' or 'todo --promote {tid}'", r_nxt.stderr)
+
+        # Custom prog_name() is reflected in actionable rejection hints
+        r_prog = self._run_in_process(["/usr/local/bin/todo-custom", "-C", str(active_dir), "--reopen", "F1", "-s", "HOLD"])
+        self.assertEqual(r_prog.returncode, 1)
+        self.assertIn("todo-custom: task F1 is already active ([WIP] in TODO.md); use 'todo-custom --status F1 HOLD'", r_prog.stderr)
+        self.assertEqual((active_dir / "TODO.md").read_text(encoding="utf-8"), todo_active_snap)
 
     def test_auto_file_creation_archive_optional_mutations_and_git_hook_skipping(self):
         # 1. Auto-creation of parent directories and both active & archive files on first --add and --init

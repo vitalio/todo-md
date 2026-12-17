@@ -356,15 +356,16 @@ def cmd_transition(
     note: str | None = None,
     promote_top: bool = False,
     reopen: bool = False,
-    require_archived: bool = False,
+    require_reopenable: bool = False,
     commit: bool = False,
     sync: bool = True,
     context_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> int:
+    prog = prog_name()
     target = task_id.strip().upper()
-    if new_status and new_status not in VALID_STATUSES:
-        raise SystemExit(f"{prog_name()}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
+    if new_status is not None and new_status not in VALID_STATUSES:
+        raise SystemExit(f"{prog}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
     if sync:
         _sync_upstream(base_dir)
     act_p, arch_p = task_file_pair_for_dir(base_dir)
@@ -387,32 +388,50 @@ def cmd_transition(
             updated_source_text = rem
             break
     if found is None or source_file is None:
-        sys.stderr.write(f"{prog_name()}: task {target!r} not found in TODO*.md under {base_dir}\n")
+        sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
         return 1
 
+    tid = str(found["id"])
     cur_status = str(found["status"])
     is_archived = source_file == arch_fname or cur_status in ("DONE", "CANCELED")
-    final_status = new_status or cur_status
+    is_reopenable = is_archived or cur_status == "REVIEW"
     base_title, existing_note = _strip_heading_note(str(found["title"]))
 
-    if require_archived and not is_archived:
+    if require_reopenable and not is_reopenable:
+        if new_status == "NEXT":
+            hint = f"use '{prog} --status {tid} NEXT' or '{prog} --promote {tid}'"
+        elif new_status is not None:
+            hint = f"use '{prog} --status {tid} {new_status}'"
+        else:
+            hint = f"use '{prog} --status {tid} <STATUS>' or '{prog} --promote {tid}'"
         sys.stderr.write(
-            f"{prog_name()}: task {found['id']} is already active ([{cur_status}] in {source_file})\n"
+            f"{prog}: task {tid} is already active ([{cur_status}] in {source_file}); {hint}\n"
         )
         return 1
+
+    if new_status is not None:
+        final_status = new_status
+    elif reopen and is_archived:
+        final_status = "NEW"
+    elif reopen and cur_status == "REVIEW":
+        final_status = "WIP"
+    else:
+        final_status = cur_status
+
+    effective_promote_top = promote_top or (reopen and final_status in ("WIP", "NEXT"))
 
     if is_archived:
         note_detail = f" (closing note: {existing_note})" if existing_note else ""
         if final_status in ("DONE", "CANCELED"):
             sys.stderr.write(
-                f"{prog_name()}: task {found['id']} is already archived as [{cur_status}]{note_detail}; "
-                f"use '{prog_name()} --reopen {found['id']}' or pass --reopen with --status/--promote to reopen it\n"
+                f"{prog}: task {tid} is already archived as [{cur_status}]{note_detail}; "
+                f"use '{prog} --reopen {tid}' or pass --reopen with --status/--promote to reopen it\n"
             )
             return 1
         if not reopen:
             sys.stderr.write(
-                f"{prog_name()}: task {found['id']} is archived as [{cur_status}]{note_detail}; "
-                f"pass --reopen or run '{prog_name()} --reopen {found['id']}' to move it back to {act_fname}\n"
+                f"{prog}: task {tid} is archived as [{cur_status}]{note_detail}; "
+                f"pass --reopen or run '{prog} --reopen {tid}' to move it back to {act_fname}\n"
             )
             return 1
 
@@ -424,7 +443,7 @@ def cmd_transition(
 
     today_iso = date.today().isoformat()
     effective_note = note
-    if is_archived and reopen:
+    if is_reopenable and reopen:
         if effective_note is None:
             effective_note = ""
     elif dest_file == arch_fname and final_status in ("DONE", "CANCELED"):
@@ -437,7 +456,6 @@ def cmd_transition(
         else:
             effective_note = today_iso
 
-    tid = str(found["id"])
     sec_lines = list(found["lines"])  # type: ignore[arg-type]
     sec_lines[0] = _format_heading(final_status, tid, str(found["title"]), note=effective_note)
     sec_lines[0] = normalize_task_section_markdown([sec_lines[0]])[0]
@@ -449,18 +467,18 @@ def cmd_transition(
     ):
         return 1
 
-    if require_archived or (is_archived and reopen):
+    if require_reopenable or (is_reopenable and reopen):
         commit_msg = f"Reopen task {tid} as {final_status}: {base_title}"
     elif final_status == "DONE":
         commit_msg = f"Complete task {tid}: {base_title}"
     elif final_status == "CANCELED":
         commit_msg = f"Cancel task {tid}: {base_title}"
-    elif promote_top and final_status == "NEXT":
+    elif effective_promote_top and final_status == "NEXT":
         commit_msg = f"Promote task {tid} to NEXT: {base_title}"
     else:
         commit_msg = f"Mark task {tid} as {final_status}: {base_title}"
 
-    if dest_file == source_file and not promote_top and final_status == cur_status:
+    if dest_file == source_file and not effective_promote_top and final_status == cur_status:
         src_path = act_p.parent / source_file
         orig_lines = read_if_exists(src_path).splitlines()
         in_fence = False
@@ -473,7 +491,7 @@ def cmd_transition(
                     orig_lines[idx] = sec_lines[0]
                     break
         _write_task_file(src_path, "\n".join(orig_lines) + "\n")
-        sys.stdout.write(f"{prog_name()}: updated {target} -> [{final_status}] in {source_file}\n")
+        sys.stdout.write(f"{prog}: updated {target} -> [{final_status}] in {source_file}\n")
         rc = _finalize_mutation(base_dir, commit_msg, commit=commit)
         if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
             unblocked = find_newly_unblocked_tasks(
@@ -490,20 +508,20 @@ def cmd_transition(
     _insert_task_section(
         act_p.parent / dest_file,
         sec_lines,
-        prepend=(dest_file == arch_fname or (promote_top and dest_file == act_fname)),
+        prepend=(dest_file == arch_fname or (effective_promote_top and dest_file == act_fname)),
     )
     if dest_file == source_file:
-        if promote_top:
-            sys.stdout.write(f"{prog_name()}: promoted {target} ([{final_status}]) to top of {dest_file}\n")
+        if effective_promote_top:
+            sys.stdout.write(f"{prog}: promoted {target} ([{final_status}]) to top of {dest_file}\n")
         else:
-            sys.stdout.write(f"{prog_name()}: updated {target} -> [{final_status}] in {source_file}\n")
+            sys.stdout.write(f"{prog}: updated {target} -> [{final_status}] in {source_file}\n")
     else:
-        sys.stdout.write(f"{prog_name()}: moved {target} ([{final_status}]) from {source_file} -> {dest_file}\n")
+        sys.stdout.write(f"{prog}: moved {target} ([{final_status}]) from {source_file} -> {dest_file}\n")
     rc = _finalize_mutation(
         base_dir,
         commit_msg,
         commit=commit,
-        promote_id=(target if promote_top and dest_file == act_fname else None),
+        promote_id=(target if effective_promote_top and dest_file == act_fname else None),
     )
     if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
         unblocked = find_newly_unblocked_tasks(
@@ -524,12 +542,12 @@ def cmd_transition_batch(
     note: str | None = None,
     promote_top: bool = False,
     reopen: bool = False,
-    require_archived: bool = False,
+    require_reopenable: bool = False,
     commit: bool = False,
     base_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> int:
-    if new_status and new_status not in VALID_STATUSES:
+    if new_status is not None and new_status not in VALID_STATUSES:
         raise SystemExit(f"{prog_name()}: invalid status {new_status!r}; expected one of {', '.join(VALID_STATUSES)}")
     targets = _dedup_targets(targets)
     seen_dirs: set[Path] = set()
@@ -547,7 +565,7 @@ def cmd_transition_batch(
             note=note,
             promote_top=promote_top,
             reopen=reopen,
-            require_archived=require_archived,
+            require_reopenable=require_reopenable,
             commit=commit,
             sync=False,
             context_dir=base_dir,
@@ -621,7 +639,8 @@ def cmd_reopen(
     explicit_dir: str | None = None,
 ) -> int:
     prog = prog_name()
-    target_status = "NEW"
+    explicit_status: str | None = None
+    has_next = False
     note: str | None = None
     pos: list[str] = []
     i = 0
@@ -630,13 +649,16 @@ def cmd_reopen(
         if a in ("--commit", "-c"):
             commit = True
             i += 1
+        elif a == "--next":
+            has_next = True
+            i += 1
         elif a in ("--status", "-s"):
             if i + 1 >= len(argv):
                 raise SystemExit(f"{prog}: {a} requires an argument")
-            target_status = argv[i + 1].upper()
+            explicit_status = argv[i + 1].strip().upper()
             i += 2
         elif a.startswith("--status="):
-            target_status = a.split("=", 1)[1].upper()
+            explicit_status = a.split("=", 1)[1].strip().upper()
             i += 1
         elif a == "-m":
             if i + 1 >= len(argv):
@@ -651,22 +673,30 @@ def cmd_reopen(
 
     raw_ids = _expand_task_id_args(pos)
     if not raw_ids:
-        raise SystemExit(f"{prog}: usage: {prog} --reopen <ID>... [--status STATUS] [-m NOTE]")
-    if target_status not in ACTIVE_STATUS_ORDER:
         raise SystemExit(
-            f"{prog}: --reopen --status must be an active status ({', '.join(ACTIVE_STATUS_ORDER)}), got {target_status!r}"
+            f"{prog}: usage: {prog} --reopen <ID>... [--next] [-s|--status STATUS] [-m NOTE]"
         )
+    if explicit_status is not None and explicit_status not in ACTIVE_STATUS_ORDER:
+        raise SystemExit(
+            f"{prog}: --reopen --status must be an active status ({', '.join(ACTIVE_STATUS_ORDER)}), got {explicit_status!r}"
+        )
+    if has_next:
+        if explicit_status is not None and explicit_status != "NEXT":
+            raise SystemExit(
+                f"{prog}: --reopen cannot combine --next with --status {explicit_status}"
+            )
+        explicit_status = "NEXT"
     targets = _dedup_targets(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     )
     return cmd_transition_batch(
         targets,
-        new_status=target_status,
+        new_status=explicit_status,
         dest_file="TODO.md",
         note=note,
-        promote_top=(target_status in ("WIP", "NEXT")),
+        promote_top=(explicit_status in ("WIP", "NEXT")),
         reopen=True,
-        require_archived=True,
+        require_reopenable=True,
         commit=commit,
         base_dir=base_dir,
         explicit_dir=explicit_dir,

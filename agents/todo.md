@@ -30,10 +30,11 @@
     of the body; quote backticks or `$` with `-b '...'` or `-b - <<'EOF'`),
     `{{cmd:todo}} --status <ID>... <STATUS> [-m "<note>"]` (`--status <ID> WIP`
     to start active work; `NEW` for satisfied unscoped `HOLD`; `HOLD -m` for
-    waiting notes),
-    `{{cmd:todo}} --promote <ID>... [-m "<note>"]` (promote satisfied scoped
-    `HOLD`/`NEW` to `🎯 [NEXT]`),
-    `{{cmd:todo}} --reopen <ID>... [--status <S>] [-m "<note>"]`,
+    waiting notes), `{{cmd:todo}} --promote <ID>... [-m "<note>"]` (promote
+    satisfied scoped `HOLD`/`NEW` to `🎯 [NEXT]`),
+    `{{cmd:todo}} --reopen <ID>... [--next] [-s|--status <S>] [-m "<note>"]`
+    (reopen archived `DONE`/`CANCELED` or `REVIEW`: `NEW` from archive, `WIP`
+    from `REVIEW`, `NEXT` with `--next`; use `--status`/`--promote` on active),
     `{{cmd:todo}} --rename <OLD> <NEW|PREFIX> | <OLD>=<NEW|PREFIX>...`,
     `{{cmd:todo}} --done <ID|REVIEW>... [-m "<note>"] [--archive]`,
     `{{cmd:todo}} --cancel <ID>... [-m "<reason>"]`, `{{cmd:todo}} --check`.

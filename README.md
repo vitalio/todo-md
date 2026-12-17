@@ -93,7 +93,7 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `todo --rename <OLD> <NEW\|P> \| <OLD>=<NEW\|P>...` | Atomically rename task ID(s) across `TODO*.md` (explicit `<NEW_ID>`, allowing swaps/cycles, or single-letter prefix `A-Z` for next free ID) and rewrite `- Depends on:` references |
 | `todo --status <ID>... <STATUS> [-m NOTE] [--reopen]` | Set task status (`WIP`, `NEXT`, `QUESTION`, `NEW`, `HOLD`, `REVIEW`, `DONE`, `CANCELED`; `--reopen` if archived) |
 | `todo --promote <ID>... [-m NOTE] [--reopen]` | Promote task(s) `<ID>...` to `🎯 [NEXT]` at the top of `TODO.md` (`--reopen` if archived) |
-| `todo --reopen <ID>... [-s\|--status S] [-m NOTE]` | Move archived task(s) `<ID>...` back to `TODO.md` (default status: `NEW`, clearing prior closing note unless `-m` is given) |
+| `todo --reopen <ID>... [--next] [-s\|--status S] [-m NOTE]` | Move archived (`DONE`/`CANCELED`) or `🔎 [REVIEW]` task(s) `<ID>...` into active work in `TODO.md` (default: `NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`, clearing any prior heading note unless `-m` is given; use `--status <ID> WIP` or `--promote <ID>` on other active tasks) |
 | `todo --done <ID\|REVIEW>... [-m SHA_OR_NOTE] [--archive]` | Transition active non-`D*`/`L*` task(s) to `🔎 [REVIEW]` in `TODO.md`, or archive `REVIEW`/`D*`/`L*` task(s) (or with `--archive`) to `TODO_ARCHIVE.md` as `✅ [DONE]`, and print any newly `Unblocked:` tasks |
 | `todo --cancel <ID>... [-m REASON]` | Mark `<ID>...` as `❌ [CANCELED]` and move to `TODO_ARCHIVE.md` with `YYYY-MM-DD` archive date |
 | `todo --check` | Validate layout, task headings, status badges, unique IDs, dependency syntax/cycles, cross-project refs, forbidden `- Role:` / `- Target files:` lines, and stale completion notes |

@@ -170,8 +170,9 @@ HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--promote <ID>... [-m NOTE]",
      "Promote task(s) <ID>... to 🎯 [NEXT] at the top of TODO.md (--reopen if archived)"),
     ("--reopen <ID>... [opts]",
-     "Move archived task(s) <ID>... back to TODO.md. Options: -s/--status STATUS (default: "
-     "NEW), -m NOTE"),
+     "Reopen archived (DONE/CANCELED) or REVIEW task(s) <ID>... in TODO.md (use --status or "
+     "--promote on active tasks). Options: --next, -s/--status STATUS (default: NEW from "
+     "archive, WIP from REVIEW), -m NOTE"),
     ("--done <ID|REVIEW>... [opts]",
      "Transition active non-D*/L* task(s) to 🔎 [REVIEW] in TODO.md, or archive "
      "REVIEW/D*/L* task(s) (or with --archive) to TODO_ARCHIVE.md as ✅ [DONE]. "
