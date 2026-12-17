@@ -1,3 +1,18 @@
+# 🎯 [NEXT] F100: Allow 'todo --reopen' on REVIEW tasks, emit actionable hints on active tasks, and clarify agents/todo.md
+
+- Problem: In two-phase `WIP -> REVIEW -> DONE` workflows, agents and users routinely invoke `todo --reopen <ID> --status WIP` to move a `[REVIEW]` task back into active rework, because "reopening from review" is a natural domain verb and the embedded `vitalio/todo-md` rule (`agents/todo.md`) lists `todo --reopen <ID>... [--status <S>] [-m "<note>"]` without stating that `--reopen` only accepts archived (`DONE` / `CANCELED`) tasks (while `todo --status <ID> WIP --reopen` succeeds). `cmd_reopen()` currently passes `require_archived=True` and exits `1` with `todo: task <ID> is already active ([REVIEW] in TODO.md)` without suggesting `todo --status <ID> WIP` or `todo --promote <ID>`.
+- Impact: Causes recurring first-step command failures (`exit 1` under `set -euo pipefail`) across engineering sessions whenever a `[REVIEW]` task is resumed for rework or follow-up changes.
+- Scope & affected files:
+  - `src/transitions.py` (`cmd_reopen()`, `cmd_transition()`, `cmd_transition_batch()`): accept tasks currently in `[REVIEW]` in `TODO.md` alongside archived (`DONE` / `CANCELED`) tasks. When neither `-s`/`--status` nor `--next` is passed, resolve the default target status per task (`WIP` for `[REVIEW]` tasks in `TODO.md`, preserving `NEW` for archived `DONE` / `CANCELED` tasks); accept `--next` in `cmd_reopen()` as shorthand for `--status NEXT` (rejecting conflicting `--next` and `--status <S>` when `<S> != NEXT`); promote to the top of `TODO.md` when the resolved target status is `WIP` or `NEXT`; and clear any prior heading note on `[REVIEW]` reopen unless `-m` is provided.
+  - `src/transitions.py` (`cmd_transition()`): for tasks already in any non-`REVIEW` active status in `TODO.md` (`WIP`, `NEXT`, `QUESTION`, `NEW`, `HOLD`), keep rejecting `--reopen` with exit `1`, appending an explicit actionable hint using `prog_name()` (e.g., `; use '<prog> --status <ID> <S>'` when an explicit target status was requested, or `; use '<prog> --status <ID> <STATUS>' or '<prog> --promote <ID>'` otherwise).
+  - `agents/todo.md`, `src/header.py` (`HELP_TASK_COMMANDS`), and `README.md`: clarify that `--reopen` moves archived (`DONE` / `CANCELED`) or `[REVIEW]` tasks into active work (default `NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`), and contrast it with `--status <ID> WIP` / `--promote <ID>`.
+  - `tests/test_transitions.py` and `tests/test_cli.py`: cover `--reopen` on `[REVIEW]` (default `WIP`, `-s`/`--status`, `--next`, conflicting `--next` + `--status`, heading note clearing and `-m` replacement, mixed `[REVIEW]` + archived batch), actionable rejection hints on `WIP`/`NEXT`/`QUESTION`/`NEW`/`HOLD`, and synced `--help` / embedded rule assertions.
+- Acceptance criteria & verification:
+  - `python3 build.py && python3 build.py --check`
+  - `python3 -m unittest discover -s tests`
+  - `./todo --check`
+  - SemVer bump level on release: `MINOR`
+
 # ⏸️ [HOLD] P1: JSON output mode (`--json`) — *Defer machine-readable JSON output until an external client or dashboard is needed*
 
 - Depends on: F62 -> F71 -> F72, F78
