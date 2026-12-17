@@ -746,6 +746,50 @@ class TestRenderChain(TodoMdTestCase):
         self.assertIn("Foundation step alpha", tc2_part)
         self.assertNotIn("see above", tc2_part)
 
+    def test_blocked_wip_retains_canonical_badge_across_flat_tree_and_ready_views(self):
+        proj = self.tmp / "blocked_wip_chain"
+        proj.mkdir()
+        self._run([str(SCRIPT), "-C", str(proj), "--init"], check=True)
+        self._run([str(SCRIPT), "--add", "Upstream ready next", "--next"], cwd=str(proj), check=True)
+        self._run(
+            [str(SCRIPT), "--add", "Blocked active wip", "--status", "WIP", "--depends", "F1"],
+            cwd=str(proj),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--add", "Downstream blocked next", "--next", "--depends", "F2"],
+            cwd=str(proj),
+            check=True,
+        )
+        env = {**os.environ, "COLUMNS": "160"}
+
+        for mode, extra_args in (("flat", []), ("tree", ["-t"])):
+            with self.subTest(mode=mode):
+                out = self._run([str(SCRIPT), *extra_args], cwd=str(proj), env=env, check=True).stdout
+                self.assertIn(
+                    "0% · ✅ 0/3 · 3 open: 🟢 1 ready (1 🎯 NEXT) · ⏳ 2 blocked",
+                    out,
+                )
+                self.assertNotIn("⏳ WIP", out)
+                rows = self._table_rows(out)
+                self.assertIn("🎯 NEXT", rows["F1"])
+                self.assertIn("🟢 ready", rows["F1"])
+                self.assertIn("🔵 WIP", rows["F2"])
+                self.assertIn("🔒 blocked by: F1", rows["F2"])
+                self.assertIn("🔓 unblocks: 1", rows["F2"])
+                self.assertIn("⏳ NEXT", rows["F3"])
+                self.assertIn("🔒 blocked by: F2", rows["F3"])
+
+        r_ready = self._run([str(SCRIPT), "-r"], cwd=str(proj), env=env, check=True).stdout
+        ready_rows = self._table_rows(r_ready)
+        self.assertEqual(list(ready_rows), ["F1"], msg=r_ready)
+        self.assertIn("🎯 NEXT", ready_rows["F1"])
+        self.assertNotIn("F2", r_ready)
+        self.assertNotIn("F3", r_ready)
+
+        r_next_id = self._run([str(SCRIPT), "--next-id"], cwd=str(proj), check=True)
+        self.assertEqual(r_next_id.stdout.strip(), "F1")
+
 
 if __name__ == "__main__":
     unittest.main()

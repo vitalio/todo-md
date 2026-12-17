@@ -957,6 +957,17 @@ class TestStyle(TodoMdTestCase):
         self.assertEqual(t_colored.count(f"\033[{mod.ANSI_SEP_SGR}m·\033[0m"), 1)
         self.assertIn(f"\033[{mod.ANSI_BLOCKED_SGR}m", t_colored)
 
+    def test_format_active_status_badge_restricts_hourglass_to_blocked_next(self):
+        mod = self.todo_md_mod
+        for status, emoji in mod.VALID_STATUSES.items():
+            for is_blocked in (False, True):
+                with self.subTest(status=status, is_blocked=is_blocked):
+                    expected = "⏳ NEXT" if (status == "NEXT" and is_blocked) else f"{emoji} {status}"
+                    self.assertEqual(
+                        mod.format_active_status_badge(status, emoji, is_blocked),
+                        expected,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -152,8 +152,7 @@ def cmd_list(
         for t in shown:
             is_blocked, dep_suffix = _dep_info(t)
             st_str = str(t["status"])
-            emoji = "⏳" if (st_str in ("WIP", "NEXT") and is_blocked) else str(t["emoji"])
-            badge = f"{emoji} {st_str}"
+            badge = format_active_status_badge(st_str, str(t["emoji"]), is_blocked)
             loc = str(t["file"])
             list_rows.append((t, badge, dep_suffix, loc))
         id_w = _compute_capped_col_width([_display_width(str(t["id"])) for t, _, _, _ in list_rows])
@@ -346,8 +345,7 @@ def cmd_workspace_list(
         is_blocked, dep_suffix = _ws_dep_info(proj_dir, t)
         st_str = str(t["status"])
         ref = f"{name}:{t['id']}"
-        emoji = "⏳" if (st_str in ("WIP", "NEXT") and is_blocked) else str(t["emoji"])
-        badge = f"{emoji} {st_str}"
+        badge = format_active_status_badge(st_str, str(t["emoji"]), is_blocked)
         ws_rows.append((name, proj_dir, t, ref, badge, dep_suffix))
     ref_w = _compute_capped_col_width([_display_width(ref) for _, _, _, ref, _, _ in ws_rows])
     badge_w = _compute_status_col_width([badge for _, _, _, _, badge, _ in ws_rows])

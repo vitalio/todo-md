@@ -1,4 +1,6 @@
-### 🎯 [NEXT] B23: Keep canonical 🔵 WIP status badge on blocked WIP tasks
+### 🔎 [REVIEW] B23: Keep canonical 🔵 WIP status badge on blocked WIP tasks
+
+> - **Note:** Centralized active status badge formatting in format_active_status_badge and kept canonical WIP badge on blocked WIP tasks
 
 - Bump: `PATCH`
 - Preserve the `🔵 WIP` badge in Quest-Log and `--list` views even when a `WIP` task still has unsatisfied upstream prerequisites, restricting the `⏳` hourglass badge override strictly to blocked `NEXT` tasks (`⏳ NEXT`):

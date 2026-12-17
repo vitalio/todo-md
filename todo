@@ -4871,6 +4871,11 @@ def _compute_capped_col_width(widths: list[int], max_cap: int = ID_COL_MAX_WIDTH
     return min(max_cap, max_w)
 
 
+def format_active_status_badge(status: str, emoji: str, is_blocked: bool) -> str:
+    badge_emoji = "⏳" if (status == "NEXT" and is_blocked) else emoji
+    return f"{badge_emoji} {status}"
+
+
 def _compute_status_col_width(badges: list[str], max_cap: int = STATUS_COL_MAX_WIDTH) -> int:
     if not badges:
         return 0
@@ -5940,8 +5945,7 @@ def cmd_list(
         for t in shown:
             is_blocked, dep_suffix = _dep_info(t)
             st_str = str(t["status"])
-            emoji = "⏳" if (st_str in ("WIP", "NEXT") and is_blocked) else str(t["emoji"])
-            badge = f"{emoji} {st_str}"
+            badge = format_active_status_badge(st_str, str(t["emoji"]), is_blocked)
             loc = str(t["file"])
             list_rows.append((t, badge, dep_suffix, loc))
         id_w = _compute_capped_col_width([_display_width(str(t["id"])) for t, _, _, _ in list_rows])
@@ -6134,8 +6138,7 @@ def cmd_workspace_list(
         is_blocked, dep_suffix = _ws_dep_info(proj_dir, t)
         st_str = str(t["status"])
         ref = f"{name}:{t['id']}"
-        emoji = "⏳" if (st_str in ("WIP", "NEXT") and is_blocked) else str(t["emoji"])
-        badge = f"{emoji} {st_str}"
+        badge = format_active_status_badge(st_str, str(t["emoji"]), is_blocked)
         ws_rows.append((name, proj_dir, t, ref, badge, dep_suffix))
     ref_w = _compute_capped_col_width([_display_width(ref) for _, _, _, ref, _, _ in ws_rows])
     badge_w = _compute_status_col_width([badge for _, _, _, _, badge, _ in ws_rows])
@@ -6457,9 +6460,8 @@ def cmd_chain(
             return "⚠️ MISSING"
         if st in ("CANCELED", "DONE"):
             return f"{nd['emoji']} {st}"
-        blockers = [p for p in prereqs.get(u, []) if str(nodes[p]["status"]) not in SATISFIED_STATUSES]
-        emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
-        return f"{emoji} {st}"
+        has_blockers = any(str(nodes[p]["status"]) not in SATISFIED_STATUSES for p in prereqs.get(u, []))
+        return format_active_status_badge(st, str(nd["emoji"]), has_blockers)
 
     def _format_row(
         idx: int,
@@ -6498,8 +6500,7 @@ def cmd_chain(
         elif st == "DONE":
             badge = f"{nd['emoji']} DONE"
         else:
-            emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
-            badge = f"{emoji} {st}"
+            badge = format_active_status_badge(st, str(nd["emoji"]), bool(blockers))
             if blockers:
                 tag_parts.append(f"🔒 blocked by: {', '.join(blockers)}")
                 if impact > 0:

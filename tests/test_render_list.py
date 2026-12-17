@@ -448,7 +448,7 @@ class TestRenderList(TodoMdTestCase):
         self.assertLess(r_cyc_list.stdout.index("F1"), r_cyc_list.stdout.index("F2"))
         self.assertIn("⏳ NEXT", r_cyc_list.stdout)
 
-        # Blocked WIP badge (⏳ [WIP]) and full mixed-status unblock chain in local and workspace list
+        # Blocked WIP retains canonical 🔵 WIP badge with full mixed-status unblock chain in local and workspace list
         wip_ws = ws / "wip_chain_ws"
         wip_proj = wip_ws / "alpha"
         wip_proj.mkdir(parents=True)
@@ -460,22 +460,31 @@ class TestRenderList(TodoMdTestCase):
 
         r_wip_local = self._run([str(SCRIPT), "--list"], cwd=str(wip_proj), check=True)
         wip_rows = self._table_rows(r_wip_local.stdout)
+        self.assertNotIn("⏳ WIP", r_wip_local.stdout)
         self.assertIn("🔵 WIP", wip_rows["F1"])
-        self.assertIn("⏳ WIP", wip_rows["F3"])
+        self.assertIn("🔵 WIP", wip_rows["F3"])
         self.assertIn("[blocked: F1 (WIP) -> F2 (NEXT)]", wip_rows["F3"])
         self.assertIn("⏳ NEXT", wip_rows["F2"])
         self.assertIn("[blocked: F1 (WIP)]", wip_rows["F2"])
         self.assertIn("⏳ NEXT", wip_rows["F4"])
         self.assertIn("[blocked: F1 (WIP) -> F2 (NEXT) -> F3 (WIP)]", wip_rows["F4"])
+        r_wip_ready = self._run([str(SCRIPT), "--list", "--ready"], cwd=str(wip_proj), check=True)
+        self.assertIn("F1", r_wip_ready.stdout)
+        self.assertNotIn("F3", r_wip_ready.stdout)
 
         (wip_ws / ".todo_projects").write_text("alpha\n", encoding="utf-8")
         r_wip_ws = self._run([str(SCRIPT), "--list"], cwd=str(wip_ws), check=True)
         wip_ws_rows = self._table_rows(r_wip_ws.stdout)
+        self.assertNotIn("⏳ WIP", r_wip_ws.stdout)
         self.assertIn("🔵 WIP", wip_ws_rows["alpha:F1"])
-        self.assertIn("⏳ WIP", wip_ws_rows["alpha:F3"])
+        self.assertIn("🔵 WIP", wip_ws_rows["alpha:F3"])
         self.assertIn("[blocked: F1 (WIP) -> F2 (NEXT)]", wip_ws_rows["alpha:F3"])
+        self.assertIn("⏳ NEXT", wip_ws_rows["alpha:F2"])
         self.assertIn("⏳ NEXT", wip_ws_rows["alpha:F4"])
         self.assertIn("[blocked: F1 (WIP) -> F2 (NEXT) -> F3 (WIP)]", wip_ws_rows["alpha:F4"])
+        r_wip_ws_ready = self._run([str(SCRIPT), "--list", "--ready"], cwd=str(wip_ws), check=True)
+        self.assertIn("alpha:F1", r_wip_ws_ready.stdout)
+        self.assertNotIn("alpha:F3", r_wip_ws_ready.stdout)
 
 
 if __name__ == "__main__":

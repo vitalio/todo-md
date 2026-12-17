@@ -228,9 +228,8 @@ def cmd_chain(
             return "⚠️ MISSING"
         if st in ("CANCELED", "DONE"):
             return f"{nd['emoji']} {st}"
-        blockers = [p for p in prereqs.get(u, []) if str(nodes[p]["status"]) not in SATISFIED_STATUSES]
-        emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
-        return f"{emoji} {st}"
+        has_blockers = any(str(nodes[p]["status"]) not in SATISFIED_STATUSES for p in prereqs.get(u, []))
+        return format_active_status_badge(st, str(nd["emoji"]), has_blockers)
 
     def _format_row(
         idx: int,
@@ -269,8 +268,7 @@ def cmd_chain(
         elif st == "DONE":
             badge = f"{nd['emoji']} DONE"
         else:
-            emoji = "⏳" if (st in ("WIP", "NEXT") and blockers) else str(nd["emoji"])
-            badge = f"{emoji} {st}"
+            badge = format_active_status_badge(st, str(nd["emoji"]), bool(blockers))
             if blockers:
                 tag_parts.append(f"🔒 blocked by: {', '.join(blockers)}")
                 if impact > 0:

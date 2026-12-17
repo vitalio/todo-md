@@ -681,6 +681,11 @@ def _compute_capped_col_width(widths: list[int], max_cap: int = ID_COL_MAX_WIDTH
     return min(max_cap, max_w)
 
 
+def format_active_status_badge(status: str, emoji: str, is_blocked: bool) -> str:
+    badge_emoji = "⏳" if (status == "NEXT" and is_blocked) else emoji
+    return f"{badge_emoji} {status}"
+
+
 def _compute_status_col_width(badges: list[str], max_cap: int = STATUS_COL_MAX_WIDTH) -> int:
     if not badges:
         return 0
