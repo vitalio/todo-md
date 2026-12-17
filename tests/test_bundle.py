@@ -621,6 +621,58 @@ class TestBundle(TodoMdTestCase):
         self.assertNotIn("Dir", empty_dir_headers)
         self.assertNotIn("Workdir", empty_dir_headers)
 
+    def test_v2_cards_bundle_clean_title_headers_and_card_bodies(self):
+        proj = self.tmp / "v2_bundle_proj"
+        proj.mkdir()
+        (proj / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        (proj / "TODO.md").write_text(
+            "### 🎯 [NEXT] F1: V2 bundle feature\n"
+            "> - **Note:** top priority note\n"
+            "\n"
+            "Primary prose paragraph.\n"
+            "\n"
+            "#### Deliverables\n"
+            "\n"
+            "- Ship v2 bundle test.\n"
+            "\n"
+            "---\n"
+            "\n"
+            "### ⏸️ [HOLD] F2: V2 held dependent\n"
+            "> - **Note:** waiting on review\n"
+            "> - **Depends on:** `F1`\n"
+            "\n"
+            "Held prose body.\n"
+            "\n"
+            "---\n",
+            encoding="utf-8",
+        )
+
+        # Single v2 card bundle (`todo -B F1` and `todo --next -B`)
+        for args in (["-B", "F1"], ["--next", "-B"]):
+            with self.subTest(args=args):
+                r_f1 = self._run([str(SCRIPT), *args], cwd=str(proj), check=True)
+                h_f1, p_f1 = self._parse(r_f1.stdout)
+                self.assertEqual(h_f1["Task"], "F1")
+                self.assertEqual(h_f1["Status"], "NEXT")
+                self.assertEqual(h_f1["Title"], "V2 bundle feature")
+                body_f1 = p_f1[1][1]
+                self.assertIn("### 🎯 [NEXT] F1: V2 bundle feature\n> - **Note:** top priority note", body_f1)
+                self.assertIn("#### Deliverables", body_f1)
+                self.assertIn("Blocks (1 open): F2 ⏸️ [HOLD]", body_f1)
+                self.assertNotIn("\n---", body_f1)
+
+        # Matched-task status bundle (`todo HOLD -B`) uses _build_matched_task_preamble with clean base Title
+        r_hold = self._run([str(SCRIPT), "HOLD", "-B"], cwd=str(proj), check=True)
+        h_hold, p_hold = self._parse(r_hold.stdout)
+        self.assertEqual(h_hold["Task"], "F2")
+        self.assertEqual(h_hold["Status"], "HOLD")
+        self.assertEqual(h_hold["Title"], "V2 held dependent")
+        body_hold = p_hold[1][1]
+        self.assertIn("### ⏸️ [HOLD] F2: V2 held dependent", body_hold)
+        self.assertIn("> - **Depends on:** `F1`", body_hold)
+        self.assertIn("Dependencies (blocked): F1 🎯 [NEXT]", body_hold)
+        self.assertNotIn("\n---", body_hold)
+
 
 if __name__ == "__main__":
     unittest.main()

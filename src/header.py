@@ -55,17 +55,26 @@ SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE"})
 TASK_FILES = ("TODO.md", "TODO_ARCHIVE.md")
 
 HEADING_RE = re.compile(
-    r"^#\s+(🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
+    r"^(?:#|###)\s+(🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
 )
 STALE_COMPLETION_NOTE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:\b|$)")
 STATUS_TOKEN_PAT = r"(?:(?:🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+)?`?\[(?:WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?"
 ANY_ID_RE = re.compile(
-    rf"^(?:#\s+(?:{STATUS_TOKEN_PAT}\s+|[-*o?+c]\s+)?|(?:- \[[ xX~]\]\s+(?:{STATUS_TOKEN_PAT}\s+)?|- |[*o?+c] ))([A-Z]\d+)\b"
+    rf"^(?:(?:#|###)\s+(?:{STATUS_TOKEN_PAT}\s+|[-*o?+c]\s+)?|(?:- \[[ xX~]\]\s+(?:{STATUS_TOKEN_PAT}\s+)?|- |[*o?+c] ))([A-Z]\d+)\b"
 )
 PROJECT_TASK_RE = re.compile(r"^(.+?):([A-Za-z]\d+)$")
-DEPENDS_LINE_RE = re.compile(r"^\s*[-*]\s*Depends on:\s*(.+?)\s*$", re.IGNORECASE)
-ROLE_LINE_RE = re.compile(r"^\s*[-*]\s*Role:\s*(.*?)\s*$", re.IGNORECASE)
-TARGET_FILES_LINE_RE = re.compile(r"^\s*[-*]\s*Target files:\s*(.*?)\s*$", re.IGNORECASE)
+DEPENDS_LINE_RE = re.compile(
+    r"^\s*(?:>\s*)?[-*]\s*(?:\*\*Depends on:\*\*|\*\*Depends on\*\*:|Depends on:)\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+ROLE_LINE_RE = re.compile(
+    r"^\s*(?:>\s*)?[-*]\s*(?:\*\*Role:\*\*|\*\*Role\*\*:|Role:)\s*(.*?)\s*$",
+    re.IGNORECASE,
+)
+TARGET_FILES_LINE_RE = re.compile(
+    r"^\s*(?:>\s*)?[-*]\s*(?:\*\*Target files:\*\*|\*\*Target files\*\*:|Target files:)\s*(.*?)\s*$",
+    re.IGNORECASE,
+)
 ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 DEFAULT_TASK_PREFIX = "F"
 PREFIX_INFO: dict[str, str] = {

@@ -1,6 +1,19 @@
 from __future__ import annotations
 
-EMPTY_DEPENDS_LINE_RE = re.compile(r"^\s*[-*]\s*Depends on:\s*$", re.IGNORECASE)
+_DEP_KEY_PAT = r"(?:\*\*Depends on:\*\*|\*\*Depends on\*\*:|Depends on:)"
+EMPTY_DEPENDS_LINE_RE = re.compile(rf"^\s*(?:>\s*)?[-*]\s*{_DEP_KEY_PAT}\s*$", re.IGNORECASE)
+NOTE_META_LINE_RE = re.compile(r"^\s*>\s*[-*]\s*(?:\*\*Note:\*\*|\*\*Note\*\*:|Note:)\s*(.*?)\s*$", re.IGNORECASE)
+META_BLOCKQUOTE_LINE_RE = re.compile(r"^\s*>\s*[-*](?:\s|$)")
+HR_DIVIDER_RE = re.compile(r"^\s*---+\s*$")
+_BODY_FORBIDDEN_HEADING_RE = re.compile(r"^\s*(#{1,3})(?:\s|$)")
+_SINGLE_LINE_BLOCK_RE = re.compile(r"^\s*(?:#+(?:\s|$)|>|---+\s*$)")
+
+
+def _unwrap_single_code_span(text: str) -> str:
+    s = text.strip()
+    if len(s) >= 2 and s[0] == "`" and s[-1] == "`" and "`" not in s[1:-1]:
+        return s[1:-1].strip()
+    return s
 
 def normalize_dep_ref_token(tok: str) -> tuple[str | None, str | None]:
     raw = tok.strip()
@@ -17,12 +30,13 @@ def normalize_dep_ref_token(tok: str) -> tuple[str | None, str | None]:
     return None, f"invalid dependency reference {raw!r}"
 
 def parse_depends_clause(raw_clause: str) -> tuple[list[list[str]], str | None]:
-    if not raw_clause.strip():
+    clause = _unwrap_single_code_span(raw_clause)
+    if not clause:
         return [], "empty Depends on: clause"
     stages: list[list[str]] = []
     seen_prior_stages: set[str] = set()
-    for raw_stage in raw_clause.split("->"):
-        tok = raw_stage.strip()
+    for raw_stage in clause.split("->"):
+        tok = _unwrap_single_code_span(raw_stage)
         if not tok:
             return [], f"empty stage in dependency clause {raw_clause.strip()!r}"
         norm, err = normalize_dep_ref_token(tok)
@@ -50,7 +64,11 @@ def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], 
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        for sub_clause in re.split(r"[,;\r\n]+", m.group(1)):
+        spec = _unwrap_single_code_span(m.group(1))
+        if not spec:
+            errors.append("empty Depends on: line")
+            continue
+        for sub_clause in re.split(r"[,;\r\n]+", spec):
             stages, err = parse_depends_clause(sub_clause)
             if err:
                 errors.append(err)
@@ -71,9 +89,13 @@ def parse_task_dependencies(section_text: str) -> list[str]:
         m = DEPENDS_LINE_RE.match(line)
         if not m:
             continue
-        for sub_clause in re.split(r"[,;\r\n]+", m.group(1)):
-            for raw_stage in sub_clause.split("->"):
-                tok = raw_stage.strip()
+        spec = _unwrap_single_code_span(m.group(1))
+        if not spec:
+            continue
+        for sub_clause in re.split(r"[,;\r\n]+", spec):
+            clause = _unwrap_single_code_span(sub_clause)
+            for raw_stage in clause.split("->"):
+                tok = _unwrap_single_code_span(raw_stage)
                 if not tok:
                     continue
                 norm, _ = normalize_dep_ref_token(tok)
@@ -96,39 +118,117 @@ def _read_stdin_if_piped() -> str | None:
         pass
     return None
 
+def _trim_card_trailing_dividers(card_lines: list[str], card_fences: list[bool]) -> list[str]:
+    lines = list(card_lines)
+    fences = list(card_fences)
+    while len(lines) > 1:
+        while len(lines) > 1 and not lines[-1].strip():
+            lines.pop()
+            fences.pop()
+        if len(lines) > 1 and not fences[-1] and HR_DIVIDER_RE.match(lines[-1]):
+            lines.pop()
+            fences.pop()
+            continue
+        break
+    while len(lines) > 1 and not lines[-1].strip():
+        lines.pop()
+        fences.pop()
+    return lines
+
+
+def _split_card_parts(sec_lines: list[str]) -> tuple[str, list[str], list[str]]:
+    if not sec_lines:
+        return "", [], []
+    heading = sec_lines[0]
+    n = len(sec_lines)
+    j = 1
+    while j < n and not sec_lines[j].strip():
+        j += 1
+    meta_lines: list[str] = []
+    if j < n and META_BLOCKQUOTE_LINE_RE.match(sec_lines[j]):
+        while j < n and META_BLOCKQUOTE_LINE_RE.match(sec_lines[j]):
+            meta_lines.append(sec_lines[j])
+            j += 1
+        body_idx = j
+    else:
+        body_idx = 1
+    while body_idx < n:
+        sline = sec_lines[body_idx]
+        if not sline.strip():
+            body_idx += 1
+            continue
+        if not sline.lstrip().startswith(FENCE) and (
+            DEPENDS_LINE_RE.match(sline) or EMPTY_DEPENDS_LINE_RE.match(sline)
+        ):
+            body_idx += 1
+            continue
+        break
+    prose_lines = list(sec_lines[body_idx:])
+    while prose_lines and not prose_lines[-1].strip():
+        prose_lines.pop()
+    return heading, meta_lines, prose_lines
+
+
 def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
     tasks: list[dict[str, object]] = []
     in_fence = False
     current: dict[str, object] | None = None
-    body_lines: list[str] = []
+    card_lines: list[str] = []
+    card_fences: list[bool] = []
+
+    def _finalize_current() -> None:
+        nonlocal current, card_lines, card_fences
+        if current is None:
+            return
+        trimmed = _trim_card_trailing_dividers(card_lines, card_fences)
+        _, meta_lines, prose_lines = _split_card_parts(trimmed)
+        meta_note: str | None = None
+        for mline in meta_lines:
+            nm = NOTE_META_LINE_RE.match(mline)
+            if nm:
+                val = nm.group(1).strip()
+                if val:
+                    meta_note = val
+        heading_note = current.pop("_heading_note", None)
+        current["note"] = meta_note if meta_note is not None else heading_note
+        current["metadata"] = "\n".join(meta_lines)
+        current["body"] = "\n".join(prose_lines).rstrip()
+        current["section"] = "\n".join(trimmed).rstrip()
+        tasks.append(current)
+        current = None
+        card_lines = []
+        card_fences = []
+
     for lineno, line in enumerate(text.splitlines(), start=1):
-        if line.lstrip().startswith(FENCE):
+        is_fence_delim = line.lstrip().startswith(FENCE)
+        if is_fence_delim:
+            line_fenced = True
             in_fence = not in_fence
-        if not in_fence and line.startswith("# "):
-            if current is not None:
-                current["section"] = "\n".join(body_lines).rstrip()
-                tasks.append(current)
-                current = None
-                body_lines = []
+        else:
+            line_fenced = in_fence
+        if not line_fenced:
             m = HEADING_RE.match(line)
             if m:
-                emoji, status, tid, title = m.groups()
+                _finalize_current()
+                emoji, status, tid, raw_title = m.groups()
+                base_title, heading_note = _strip_heading_note(raw_title)
                 current = {
                     "id": tid,
                     "status": status,
                     "emoji": emoji,
-                    "title": title,
+                    "title": base_title,
+                    "_heading_note": heading_note or None,
                     "file": filename,
                     "line": lineno,
                     "heading": line,
                 }
-                body_lines = [line]
+                card_lines = [line]
+                card_fences = [False]
                 continue
         if current is not None:
-            body_lines.append(line)
-    if current is not None:
-        current["section"] = "\n".join(body_lines).rstrip()
-        tasks.append(current)
+            card_lines.append(line)
+            card_fences.append(line_fenced)
+    _finalize_current()
     return tasks
 
 def collect_all_tasks(base_dir: Path) -> list[dict[str, object]]:
@@ -302,11 +402,13 @@ SHELL_QUOTE_HINT = (
     "quote Markdown args with single quotes (-b '...') or a quoted heredoc (-b - <<'EOF') "
     "so the shell does not expand inline `...` or $VAR"
 )
-_BULLET_PREFIX_RE = re.compile(r"^(\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX~]\]\s+)?)?)(.*)$")
+_BULLET_PREFIX_RE = re.compile(
+    r"^(\s*(?:(?:>\s*)+(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX~]\]\s+)?)?|(?:[-*+]|\d+[.)])\s+(?:\[[ xX~]\]\s+)?|#{4,}\s+)?)(.*)$"
+)
 _EMPTY_PARENS_BRACKETS_RE = re.compile(r"(?:^|\s)(\(\)|\[\])(?=\s|$|[.,;:!?)\]])")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\S\s+[.,;:](?=\s|$)")
 _SENTENCE_DOUBLE_SPACE_RE = re.compile(r"([.!?])  +(?=[A-Z0-9\"'`(\[])")
-_NEW_BLOCK_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)]|#+)\s+")
+_NEW_BLOCK_ITEM_RE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)]|#+)\s+|>|---+\s*$)")
 
 
 def _find_closing_backtick_run(text: str, start: int, tick_len: int) -> int | None:
@@ -464,9 +566,7 @@ def _normalize_prose_block(text: str, collapse_spaces: bool = True) -> str:
 def normalize_task_section_markdown(sec_lines: list[str]) -> list[str]:
     if not sec_lines:
         return []
-    out: list[str] = [
-        "" for _ in sec_lines
-    ]
+    out: list[str] = [""] * len(sec_lines)
     in_fence = False
     para_indices: list[int] = []
 
@@ -489,7 +589,7 @@ def normalize_task_section_markdown(sec_lines: list[str]) -> list[str]:
         if in_fence:
             out[idx] = line
             continue
-        if idx == 0 and line.startswith("# "):
+        if idx == 0 and line.startswith(("# ", "### ")):
             _flush_para()
             m = HEADING_RE.match(line)
             if m:
@@ -513,6 +613,10 @@ def normalize_task_section_markdown(sec_lines: list[str]) -> list[str]:
             _flush_para()
             out[idx] = _normalize_prose_block(line, collapse_spaces=False)
             continue
+        if _SINGLE_LINE_BLOCK_RE.match(line):
+            _flush_para()
+            out[idx] = _normalize_prose_block(line, collapse_spaces=True)
+            continue
         if _NEW_BLOCK_ITEM_RE.match(line):
             _flush_para()
         para_indices.append(idx)
@@ -529,31 +633,23 @@ def normalize_task_section_markdown(sec_lines: list[str]) -> list[str]:
     return out
 
 
+_EMPTY_CODE_SPAN_ERR = f"empty inline code span ({chr(96) * 2}) (possible swallowed shell expansion)"
+_UNPAIRED_BACKTICK_ERR = "unpaired inline backtick (`) (possible swallowed shell expansion)"
+
+
 def _mask_section_inline_code(
-    non_fence_lines: list[tuple[int, int, str]]
+    non_fence_lines: list[tuple[int, int, str]],
 ) -> tuple[dict[int, str], list[tuple[int, str]]]:
     masked_by_offset: dict[int, list[str]] = {off: [] for off, _, _ in non_fence_lines}
     errors: list[tuple[int, str]] = []
-    open_tick_len = 0
-    open_lineno = 1
-    open_offset = 0
-    span_chars = 0
+    open_tick_len, open_lineno, open_offset, span_chars = 0, 1, 0, 0
 
     for offset, lineno, text in non_fence_lines:
-        # Heading line (offset 0) cannot leave an unclosed inline span into body lines
         out = masked_by_offset[offset]
-        i = 0
-        n = len(text)
-        is_new_item = bool(re.match(r"^\s*(?:[-*+]|\d+[.)]|#+)\s+", text))
-        if open_tick_len > 0 and (not text.strip() or is_new_item):
-            if open_tick_len == 2 and span_chars <= 1:
-                errors.append(
-                    (open_lineno, f"empty inline code span ({chr(96) * 2}) (possible swallowed shell expansion)")
-                )
-            else:
-                errors.append((open_lineno, "unpaired inline backtick (`) (possible swallowed shell expansion)"))
-            open_tick_len = 0
-            span_chars = 0
+        i, n = 0, len(text)
+        if open_tick_len > 0 and (not text.strip() or bool(_NEW_BLOCK_ITEM_RE.match(text))):
+            errors.append((open_lineno, _EMPTY_CODE_SPAN_ERR if (open_tick_len == 2 and span_chars <= 1) else _UNPAIRED_BACKTICK_ERR))
+            open_tick_len = span_chars = 0
         while i < n:
             ch = text[i]
             if open_tick_len == 0:
@@ -570,70 +666,41 @@ def _mask_section_inline_code(
                     i += 1
                 tick_len = i - run_start
                 if tick_len == 2 and (i >= n or not text[i].isalnum()):
-                    # Check if a matching `` closes on the remaining line or continuation lines
                     rem_parts = [text[i:]]
-                    if offset > 0:
+                    if offset > 0 and not _SINGLE_LINE_BLOCK_RE.match(text):
                         for next_off, _, next_text in non_fence_lines:
                             if next_off <= offset:
                                 continue
                             if not next_text.strip() or _NEW_BLOCK_ITEM_RE.match(next_text) or next_text.lstrip().startswith("|"):
                                 break
                             rem_parts.append(next_text)
-                    rem = "\n".join(rem_parts)
-                    if not re.search(r"(?<!`)``(?!`)", rem):
-                        errors.append(
-                            (
-                                lineno,
-                                f"empty inline code span ({chr(96) * 2}) (possible swallowed shell expansion)",
-                            )
-                        )
+                    if not re.search(r"(?<!`)``(?!`)", "\n".join(rem_parts)):
+                        errors.append((lineno, _EMPTY_CODE_SPAN_ERR))
                         continue
-                open_tick_len = tick_len
-                open_lineno = lineno
-                open_offset = offset
-                span_chars = 0
+                open_tick_len, open_lineno, open_offset, span_chars = tick_len, lineno, offset, 0
                 out.append("`CODE`")
-            else:
-                if ch == "`":
-                    c_start = i
-                    while i < n and text[i] == "`":
-                        i += 1
-                    c_len = i - c_start
-                    if c_len == open_tick_len:
-                        if span_chars == 0 and offset == open_offset:
-                            errors.append(
-                                (
-                                    open_lineno,
-                                    f"empty inline code span ({chr(96) * 2}) (possible swallowed shell expansion)",
-                                )
-                            )
-                        open_tick_len = 0
-                        span_chars = 0
-                    else:
-                        span_chars += c_len
-                else:
-                    span_chars += 1
+            elif ch == "`":
+                c_start = i
+                while i < n and text[i] == "`":
                     i += 1
-        if open_tick_len > 0 and offset == 0:
-            if open_tick_len == 2 and span_chars == 0:
-                errors.append(
-                    (open_lineno, f"empty inline code span ({chr(96) * 2}) (possible swallowed shell expansion)")
-                )
+                c_len = i - c_start
+                if c_len == open_tick_len:
+                    if span_chars == 0 and offset == open_offset:
+                        errors.append((open_lineno, _EMPTY_CODE_SPAN_ERR))
+                    open_tick_len = span_chars = 0
+                else:
+                    span_chars += c_len
             else:
-                errors.append((open_lineno, "unpaired inline backtick (`) (possible swallowed shell expansion)"))
-            open_tick_len = 0
-            span_chars = 0
+                span_chars += 1
+                i += 1
+        if open_tick_len > 0 and (offset == 0 or _SINGLE_LINE_BLOCK_RE.match(text)):
+            errors.append((open_lineno, _EMPTY_CODE_SPAN_ERR if (open_tick_len == 2 and span_chars == 0) else _UNPAIRED_BACKTICK_ERR))
+            open_tick_len = span_chars = 0
         elif open_tick_len > 0:
             span_chars += 1
 
     if open_tick_len > 0:
-        if open_tick_len == 2 and span_chars <= 1:
-            errors.append(
-                (open_lineno, f"empty inline code span ({chr(96) * 2}) (possible swallowed shell expansion)")
-            )
-        else:
-            errors.append((open_lineno, "unpaired inline backtick (`) (possible swallowed shell expansion)"))
-
+        errors.append((open_lineno, _EMPTY_CODE_SPAN_ERR if (open_tick_len == 2 and span_chars <= 1) else _UNPAIRED_BACKTICK_ERR))
     return {off: "".join(chars) for off, chars in masked_by_offset.items()}, errors
 
 
@@ -660,7 +727,7 @@ def validate_task_section_markdown(
             continue
         if in_fence:
             continue
-        if offset == 0 and line.startswith("# "):
+        if offset == 0 and line.startswith(("# ", "### ")):
             m = HEADING_RE.match(line)
             if m:
                 raw_title = m.group(4)
@@ -669,6 +736,11 @@ def validate_task_section_markdown(
             else:
                 check_text = line
         else:
+            if offset > 0:
+                hm = _BODY_FORBIDDEN_HEADING_RE.match(line)
+                if hm:
+                    errors.append(f"{fname}:{lineno}: task {tid} has disallowed '{hm.group(1)}' heading in task body (use '####' or deeper for body subheadings): {line.strip()}")
+                    continue
             check_text = line
         non_fence_lines.append((offset, lineno, check_text))
 
@@ -744,23 +816,23 @@ def validate_all(
         fname = p.name
         text = read_if_exists(p)
         in_fence = False
+        seen_valid_task = False
         for lineno, line in enumerate(text.splitlines(), start=1):
             if line.lstrip().startswith(FENCE):
                 in_fence = not in_fence
                 continue
             if in_fence:
                 continue
-            if line.startswith("# "):
-                m = HEADING_RE.match(line)
-                if not m:
-                    errors.append(f"{fname}:{lineno}: invalid task heading format: {line}")
-                    continue
-                emoji, status, tid, title = m.groups()
+            m = HEADING_RE.match(line)
+            if m:
+                seen_valid_task = True
+                emoji, status, tid, raw_title = m.groups()
+                base_title, heading_note = _strip_heading_note(raw_title)
                 norm_emoji = "⏸️" if emoji.startswith("⏸") else emoji
                 if VALID_STATUSES.get(status) != norm_emoji:
                     errors.append(f"{fname}:{lineno}: mismatched emoji {emoji} for status [{status}]")
-                if title.endswith(",") or title.count("(") != title.count(")"):
-                    errors.append(f"{fname}:{lineno}: truncated/malformed task heading title: {title!r}")
+                if base_title.endswith(",") or base_title.count("(") != base_title.count(")"):
+                    errors.append(f"{fname}:{lineno}: truncated/malformed task heading title: {raw_title!r}")
                 loc = f"{fname}:{lineno}"
                 if tid in seen_ids:
                     errors.append(f"{loc}: duplicate task ID {tid} (first seen at {seen_ids[tid]})")
@@ -769,7 +841,6 @@ def validate_all(
                 if fname == act_fname and status in ("DONE", "CANCELED"):
                     errors.append(f"{loc}: {status} task {tid} should be moved to {arch_fname}")
                 if fname == act_fname and status not in ("DONE", "CANCELED"):
-                    _, heading_note = _strip_heading_note(title)
                     if heading_note and STALE_COMPLETION_NOTE_RE.match(heading_note):
                         errors.append(
                             f"{loc}: active task {tid} [{status}] retains completion date note "
@@ -777,6 +848,9 @@ def validate_all(
                         )
                 if fname == arch_fname and status not in ("DONE", "CANCELED"):
                     errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
+                continue
+            if not seen_valid_task and line.lstrip().startswith("#"):
+                errors.append(f"{fname}:{lineno}: invalid task heading format: {line}")
 
     for fpath in (todo_path, arch_path):
         if not fpath.is_file():
@@ -784,6 +858,7 @@ def validate_all(
         fname = fpath.name
         for t in parse_tasks_in_text(read_if_exists(fpath), fname):
             tid = str(t["id"]).upper()
+            t_status = str(t["status"]).upper()
             lineno = int(t["line"])
             sec = str(t["section"])
             in_body_fence = False
@@ -803,14 +878,12 @@ def validate_all(
                         f"{fname}:{lineno + offset}: task {tid} has an in-body 'Target files:' line "
                         "(remove it)"
                     )
-            errors.extend(
-                validate_task_section_markdown(
-                    sec.splitlines(),
-                    tid=tid,
-                    fname=fname,
-                    start_lineno=lineno,
-                )
-            )
+                elif offset > 0 and fname == act_fname and t_status not in ("DONE", "CANCELED"):
+                    nm = NOTE_META_LINE_RE.match(sline)
+                    meta_note = nm.group(1).strip() if nm else ""
+                    if meta_note and STALE_COMPLETION_NOTE_RE.match(meta_note):
+                        errors.append(f"{fname}:{lineno + offset}: active task {tid} [{t_status}] retains completion date note '> - **Note:** {meta_note}' (move it back to {arch_fname} or clear the stale note)")
+            errors.extend(validate_task_section_markdown(sec.splitlines(), tid=tid, fname=fname, start_lineno=lineno))
 
     ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir)
     is_orchestrator = has_todo_projects_config(base_dir, explicit_dir=explicit_dir)
@@ -906,16 +979,8 @@ def validate_all(
                                 )
                                 break
             if clauses:
-                dag = build_dependency_dag(
-                    base_dir,
-                    base_dir,
-                    tid,
-                    explicit_dir=explicit_dir,
-                    stop_at_done=False,
-                )
+                dag = build_dependency_dag(base_dir, base_dir, tid, explicit_dir=explicit_dir, stop_at_done=False)
                 if dag["cycle"]:
-                    errors.append(
-                        f"{act_fname}:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}"
-                    )
+                    errors.append(f"{act_fname}:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}")
 
     return errors, len(seen_ids)

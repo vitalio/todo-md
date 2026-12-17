@@ -496,6 +496,216 @@ class TestParser(TodoMdTestCase):
         self.assertIn("# ⚪ [NEW] F2: Task 2 — *unblocked, needs scoping*", updated_todo)
         self.assertIn("# ⏸️ [HOLD] F3: Task 3 — *still waiting on v2 endpoint*", updated_todo)
 
+    def test_three_part_v2_card_parsing_metadata_dividers_and_dual_v1_compat(self):
+        mod = self.todo_md_mod
+        fence = chr(96) * 3
+        proj = self.tmp / "v2_dual_proj"
+        proj.mkdir()
+        todo_text = (
+            "### 🔵 [WIP] D1: Core schema design\n"
+            "> - **Note:** active schema work\n"
+            "\n"
+            "Design the three-part card contract.\n"
+            "\n"
+            "#### Key Invariants\n"
+            "\n"
+            "- Keep cards self-contained.\n"
+            "\n"
+            "---\n"
+            "\n"
+            "### 🎯 [NEXT] F1: Implement parser\n"
+            "> - **Note:** queued next\n"
+            "> - **Depends on:** `D1`, `B1 -> B2`\n"
+            "\n"
+            "Implement dual-read parsing:\n"
+            "\n"
+            + fence + "yaml\n"
+            "---\n"
+            "### 🎯 [NEXT] F99: Fenced sample card\n"
+            "---\n"
+            + fence + "\n"
+            "\n"
+            "#### Subheading With F88 Token\n"
+            "\n"
+            "#### F77: Subheading looking like ID\n"
+            "\n"
+            "---\n"
+            "\n"
+            "# ⚪ [NEW] B2: Legacy v1 stage two — *legacy inline note*\n"
+            "- Depends on: B1\n"
+            "\n"
+            "- Legacy bullet body.\n"
+            "\n"
+            "---\n"
+        )
+        arch_text = (
+            "### ✅ [DONE] B1: Completed v2 prereq\n"
+            "> - **Note:** 2026-12-17, abc1234\n"
+            "\n"
+            "Resolved prerequisite.\n"
+            "\n"
+            "---\n"
+            "\n"
+            "# ❌ [CANCELED] L1: Legacy archived task — *2026-12-10, superseded*\n"
+            "\n"
+            "Old body.\n"
+        )
+        (proj / "TODO.md").write_text(todo_text, encoding="utf-8")
+        (proj / "TODO_ARCHIVE.md").write_text(arch_text, encoding="utf-8")
+
+        tasks = mod.parse_tasks_in_text(todo_text, "TODO.md")
+        self.assertEqual([t["id"] for t in tasks], ["D1", "F1", "B2"])
+        d1, f1, b2 = tasks
+        self.assertEqual(d1["title"], "Core schema design")
+        self.assertEqual(d1["note"], "active schema work")
+        self.assertFalse(str(d1["section"]).endswith("---"))
+        self.assertIn("#### Key Invariants", str(d1["body"]))
+        self.assertNotIn("> - **Note:**", str(d1["body"]))
+
+        self.assertEqual(f1["title"], "Implement parser")
+        self.assertEqual(f1["note"], "queued next")
+        self.assertFalse(str(f1["section"]).endswith("---"))
+        self.assertIn("---\n### 🎯 [NEXT] F99: Fenced sample card", str(f1["body"]))
+        self.assertEqual(mod.parse_task_dependencies(str(f1["section"])), ["D1", "B1", "B2"])
+        clauses, errs = mod.parse_dependency_clauses(str(f1["section"]))
+        self.assertEqual(errs, [])
+        self.assertEqual(clauses, [[["D1"]], [["B1"], ["B2"]]])
+
+        self.assertEqual(b2["title"], "Legacy v1 stage two")
+        self.assertEqual(b2["note"], "legacy inline note")
+        self.assertEqual(b2["body"], "- Legacy bullet body.")
+        self.assertFalse(str(b2["section"]).endswith("---"))
+
+        # Plain and per-token backticked > - **Depends on:** variants also parse cleanly
+        plain_clauses, plain_errs = mod.parse_dependency_clauses(
+            "### ⚪ [NEW] F5: Plain\n> - **Depends on:** D1 -> F1, `B1` -> `B2`\n"
+        )
+        self.assertEqual(plain_errs, [])
+        self.assertEqual(plain_clauses, [[["D1"], ["F1"]], [["B1"], ["B2"]]])
+
+        # highest_ids_in_use counts ### and # task headings while ignoring #### F77: body subheadings
+        self.assertEqual(mod.highest_ids_in_use(proj), {"D": 1, "F": 1, "B": 2, "L": 1})
+
+        self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+        r_ql = self._run([str(SCRIPT)], cwd=str(proj), check=True)
+        ql_rows = self._table_rows(r_ql.stdout)
+        self.assertIn("Core schema design — *active schema work*", ql_rows["D1"])
+        self.assertIn("🔒 blocked by: D1, B2", ql_rows["F1"])
+        self.assertEqual(self._run([str(SCRIPT), "--next-id"], cwd=str(proj), check=True).stdout.strip(), "D1")
+
+    def test_v2_markdown_normalization_subheadings_and_validation_errors(self):
+        mod = self.todo_md_mod
+        fence = chr(96) * 3
+        proj = self.tmp / "v2_validate_proj"
+        proj.mkdir()
+        (proj / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+
+        # Valid free-form v2 card with prose paragraphs, > quote, lists, checklists, tables, fences, and ####+ subheadings
+        valid_v2 = (
+            "### 🎯 [NEXT] F1: Valid v2 card\n"
+            "> - **Note:** target 2026-12-30\n"
+            "> - **Depends on:** `F2`\n"
+            "\n"
+            "Free-form introductory paragraph.\n"
+            "Wrapped continuation line.\n"
+            "\n"
+            "> Regular prose blockquote with `inline_code()`.\n"
+            "\n"
+            "#### Architecture Details\n"
+            "\n"
+            "- [x] Completed checklist item\n"
+            "- [ ] Pending checklist item\n"
+            "\n"
+            "##### Matrix\n"
+            "\n"
+            "| Key | Value  |\n"
+            "| :-- | :----- |\n"
+            "| a   | `x  y` |\n"
+            "\n"
+            + fence + "markdown\n"
+            "# H1 inside fence is allowed\n"
+            "## H2 inside fence is allowed\n"
+            "### H3 inside fence is allowed\n"
+            + fence + "\n"
+            "\n"
+            "---\n"
+            "\n"
+            "### ⚪ [NEW] F2: Clean v2 dependency\n"
+            "\n"
+            "Simple prose body.\n"
+        )
+        (proj / "TODO.md").write_text(valid_v2, encoding="utf-8")
+        self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+
+        # Normalization handles ### headings, > blockquote boundaries, and #### subheadings
+        norm = mod.normalize_task_section_markdown([
+            r"### 🎯 [NEXT] F1: Title `\`<id>\``.  Next",
+            r"> - **Note:** Note `\`<sha>\``.  Second",
+            "> - **Depends on:** `F2`",
+            "",
+            r"#### Subheading `\`<tag>\``.  More",
+        ])
+        self.assertEqual(norm[0], "### 🎯 [NEXT] F1: Title `` `<id>` ``. Next")
+        self.assertEqual(norm[1], "> - **Note:** Note `` `<sha>` ``. Second")
+        self.assertEqual(norm[2], "> - **Depends on:** `F2`")
+        self.assertEqual(norm[4], "#### Subheading `` `<tag>` ``. More")
+
+        # Rejection cases: #, ##, ### in body; unpaired backtick across > lines; empty > - **Depends on:**; stale > - **Note:** date
+        bad_cases = [
+            (
+                "body_h1",
+                "### 🎯 [NEXT] F1: Task\n\n# Body H1\n",
+                "disallowed '#' heading in task body",
+            ),
+            (
+                "body_h2",
+                "### 🎯 [NEXT] F1: Task\n\n## Body H2\n",
+                "disallowed '##' heading in task body",
+            ),
+            (
+                "body_h3",
+                "### 🎯 [NEXT] F1: Task\n\n### Body H3\n",
+                "disallowed '###' heading in task body",
+            ),
+            (
+                "top_invalid_h2",
+                "## 🎯 [NEXT] F1: Wrong heading level\n",
+                "invalid task heading format",
+            ),
+            (
+                "unpaired_tick_in_blockquote_boundary",
+                "### 🎯 [NEXT] F1: Task\n> - **Note:** broken `span\n> - **Depends on:** `F1`\n",
+                "unpaired inline backtick",
+            ),
+            (
+                "empty_v2_depends",
+                "### 🎯 [NEXT] F1: Task\n> - **Depends on:**\n\nBody.\n",
+                "empty Depends on: line",
+            ),
+            (
+                "stale_v2_note_date",
+                "### ⚪ [NEW] F1: Reverted v2 task\n> - **Note:** 2026-11-18, commit abc1234\n\nBody.\n",
+                "retains completion date note '> - **Note:** 2026-11-18, commit abc1234'",
+            ),
+        ]
+        for label, bad_md, expected in bad_cases:
+            with self.subTest(label=label):
+                (proj / "TODO.md").write_text(bad_md, encoding="utf-8")
+                r_bad = self._run([str(SCRIPT), "--check"], cwd=str(proj))
+                self.assertNotEqual(r_bad.returncode, 0, msg=r_bad.stdout)
+                self.assertIn(expected, r_bad.stderr)
+
+        # Archived DONE/CANCELED v2 tasks in TODO_ARCHIVE.md are allowed to carry ISO date > - **Note:** metadata
+        (proj / "TODO.md").write_text(
+            "### 🎯 [NEXT] F1: Active v2 task\n> - **Note:** active work\n\nBody.\n",
+            encoding="utf-8",
+        )
+        (proj / "TODO_ARCHIVE.md").write_text(
+            "### ✅ [DONE] F9: Archived v2 task\n> - **Note:** 2026-11-18, commit abc1234\n\nArchived body.\n",
+            encoding="utf-8",
+        )
+        self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

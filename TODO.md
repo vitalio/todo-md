@@ -1,4 +1,4 @@
-# 🎯 [NEXT] F101: Parse, validate, and render three-part v2 Markdown task cards
+# 🔎 [REVIEW] F101: Parse, validate, and render three-part v2 Markdown task cards — *dual-read v2 cards, validation, and overview rendering*
 
 Add dual-read parsing, structural validation, and overview/card rendering for three-part v2 task cards (`### <emoji> [<STATUS>] <ID>: <title>`, optional multi-line `> -` blockquote metadata, and free-form Markdown body separated by inter-task `---` horizontal rules) while keeping legacy v1 task files (`# <emoji> [<STATUS>] <ID>: <title> — *<note>*` and `- Depends on:`) readable and valid.
 
@@ -14,6 +14,17 @@ Add dual-read parsing, structural validation, and overview/card rendering for th
   - Inject `<project>:<ID>` prefixes cleanly on both `###` and `#` headings in cross-project views, and ensure bundle `Title:` preamble headers emit the clean base title without notes.
   - In collapsed `todo --overview` output (when `full=False` on compacted statuses), render the heading, metadata block (if present), and the first non-empty prose body line followed by the `*(+N more line(s)...)*` hint instead of using a `Depends on:` line as the body preview, separating cards cleanly with `---`.
 - Tests & versioning (`tests/test_parser.py`, `tests/test_render.py`, `tests/test_bundle.py`): add unit tests for v2 three-part cards, backticked and plain `> - **Depends on:**`, `> - **Note:**`, free-form prose with `####` subheadings, rejected `#`..`###` in-body headings, inter-task `---` dividers, collapsed `--overview` prose previews, and v1 backward compatibility while keeping all existing test suites green (`MINOR` SemVer bump on release).
+
+# 🎯 [NEXT] B22: Preserve ANSI tag colors across wrapped Quest-Log continuation lines
+
+Preserve ANSI SGR styling for Quest-Log suffix tags (`🔒 blocked by: ...`, `🔗 also in: ...`, `🔓 unblocks: N`, `🟢 ready`, `🟢 ready: +M`, `⛓️ chain: N`, `[🧵 Lane K]`, `[⏳ repo #N]`, and RPG perks) when a tag wraps across multiple terminal lines.
+
+- Wrapped tag span projection (`src/style.py`, `src/render_chain.py`: `_ROW_TAG_TOKEN_PATTERNS`, `_style_tag_suffix_line()`, `_style_chain_task_row()`, `cmd_chain()`):
+  - Locate the end of `title` by counting non-whitespace characters within the description column (`desc_offsets`) rather than whole-word `rendered.find(word, pos)` lookups so mid-word splits on narrow terminals never drop suffix styling.
+  - Resolve non-overlapping tag and `·` separator SGR spans against the logical unwrapped tag suffix without consuming trailing whitespace before `·` (ensuring `·` separators following `🔒 blocked by: ...` and `🔗 also in: ...` also receive `ANSI_SEP_SGR`), and project those spans onto the wrapped description slices (`desc_offsets[i]:`) of each physical line.
+  - Open and reset ANSI SGR cleanly within each physical line strictly inside the description slice so continuation indentation, `--tree` vertical bars (`│   `), and wrapped left-column `<project>:<ID>` chunks remain untinted by tag colors while composing cleanly with `-F` (`is_dimmed` / `is_external`), `-s` (`_highlight_search_matches()`), and `_strip_ansi(colored) == plain`.
+- Unit tests (`tests/test_style.py`):
+  - Verify multi-line wrapped `🔒 blocked by: ...` and `🔗 also in: ...` lists keep their tag SGR across all continuation lines, mid-tag line breaks (such as `🔓` wrapping before `unblocks: N` or perks/lane badges wrapping mid-token) retain color on both lines, `·` separators after `blocked by:` / `also in:` receive `ANSI_SEP_SGR`, left indentation / `--tree` bars / wrapped outlier IDs are not colored by tag SGR, and `-F` dimming plus `-s` search highlighting compose cleanly (`PATCH` SemVer bump on release).
 
 # 🎯 [NEXT] F102: Serialize canonical v2 task cards, add --format migration, and migrate repository backlog
 

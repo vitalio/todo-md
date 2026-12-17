@@ -592,7 +592,10 @@ def _resolve_done_target_status(
                 st = str(t["status"]).upper()
                 if st == "REVIEW":
                     return "DONE", arch_fname
-                _, h_note = _strip_heading_note(str(t["title"]))
+                h_note = str(t.get("note") or "")
+                if not h_note:
+                    _, stripped_note = _strip_heading_note(str(t["title"]))
+                    h_note = stripped_note or ""
                 if h_note and STALE_COMPLETION_NOTE_RE.match(h_note):
                     return "DONE", arch_fname
                 return "REVIEW", act_fname

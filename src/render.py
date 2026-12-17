@@ -52,6 +52,13 @@ def format_ids_summary(top: dict[str, int]) -> str:
     return f"{used}  (next free: {nxt})"
 
 
+def _inject_heading_project_prefix(heading_line: str, proj_prefix: str) -> str:
+    m = HEADING_RE.match(heading_line)
+    if not m:
+        return heading_line
+    return f"{heading_line[:m.start(3)]}{proj_prefix}:{m.group(3)}{heading_line[m.end(3):]}"
+
+
 def _format_task_for_summary(
     task: dict[str, object],
     full: bool = False,
@@ -60,15 +67,17 @@ def _format_task_for_summary(
     context_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> str:
-    sec = str(task["section"]).rstrip()
+    raw_sec = str(task["section"]).rstrip()
+    sec = raw_sec
     tid = str(task["id"])
     if proj_prefix:
         lines = sec.splitlines()
-        lines[0] = lines[0].replace(f"] {tid}:", f"] {proj_prefix}:{tid}:", 1)
-        sec = "\n".join(lines)
+        if lines:
+            lines[0] = _inject_heading_project_prefix(lines[0], proj_prefix)
+            sec = "\n".join(lines)
     footer_lines: list[str] = []
     if base_dir is not None:
-        dep_line = format_dependency_summary(base_dir, str(task["section"]), explicit_dir=explicit_dir)
+        dep_line = format_dependency_summary(base_dir, raw_sec, explicit_dir=explicit_dir)
         if dep_line:
             footer_lines.append(dep_line)
         ctx_d = (context_dir or base_dir).resolve()
@@ -85,17 +94,30 @@ def _format_task_for_summary(
     status = str(task["status"])
     if full or status in ("WIP", "NEXT", "QUESTION"):
         return f"{sec}\n{footer}" if footer else sec
-    lines = sec.splitlines()
-    heading = lines[0]
-    body_non_empty = [l for l in lines[1:] if l.strip()]
-    if not body_non_empty:
-        return f"{heading}\n{footer}" if footer else heading
-    if len(body_non_empty) == 1:
-        out = f"{heading}\n\n{body_non_empty[0]}"
+    heading, meta_lines, prose_lines = _split_card_parts(sec.splitlines())
+    head_block = "\n".join([heading, *meta_lines]) if meta_lines else heading
+    prose_non_empty: list[str] = []
+    in_fence = False
+    for bline in prose_lines:
+        if bline.lstrip().startswith(FENCE):
+            in_fence = not in_fence
+            prose_non_empty.append(bline)
+            continue
+        if not in_fence and (DEPENDS_LINE_RE.match(bline) or EMPTY_DEPENDS_LINE_RE.match(bline)):
+            continue
+        if bline.strip():
+            prose_non_empty.append(bline)
+    if not prose_non_empty:
+        return f"{head_block}\n{footer}" if footer else head_block
+    if len(prose_non_empty) == 1:
+        out = f"{head_block}\n\n{prose_non_empty[0]}"
         return f"{out}\n{footer}" if footer else out
     ref_cmd = f"{proj_prefix}:{tid}" if proj_prefix else tid
-    extra = len(body_non_empty) - 1
-    out = f"{heading}\n\n{body_non_empty[0]}\n*(+{extra} more line{'s' if extra != 1 else ''} — run `{prog_name()} {ref_cmd}` to view full task)*"
+    extra = len(prose_non_empty) - 1
+    out = (
+        f"{head_block}\n\n{prose_non_empty[0]}\n"
+        f"*(+{extra} more line{'s' if extra != 1 else ''} — run `{prog_name()} {ref_cmd}` to view full task)*"
+    )
     return f"{out}\n{footer}" if footer else out
 
 
@@ -160,7 +182,7 @@ def cmd_summary(
                 _format_task_for_summary(t, full=(full or (not has_expanded and idx == 0)), base_dir=base_dir)
                 for idx, (_, t) in enumerate(ordered)
             ]
-            sys.stdout.write("\n\n".join(rendered) + "\n\n")
+            sys.stdout.write("\n\n---\n\n".join(rendered) + "\n\n")
         else:
             sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
         sys.stdout.write("---\n")
@@ -228,7 +250,7 @@ def cmd_summary(
             if focused and not is_m and use_color:
                 txt = _style_ansi_lines(txt, ANSI_DIM_ON)
             blocks.append(txt)
-        sys.stdout.write("\n\n".join(blocks) + "\n\n")
+        sys.stdout.write("\n\n---\n\n".join(blocks) + "\n\n")
     else:
         sys.stdout.write(f"*(No open tasks in {act_fname})*\n\n")
     sys.stdout.write("---\n")
@@ -373,14 +395,14 @@ def cmd_workspace_summary(
         hdr = f"## {name} ({len(active)} open)"
         if focused and has_filter and proj_set and p_res not in proj_set and use_color:
             hdr = _style_ansi_lines(hdr, ANSI_EXTERNAL_ON)
-        blocks.append(f"{hdr}\n\n" + "\n\n".join(rendered))
+        blocks.append(f"{hdr}\n\n" + "\n\n---\n\n".join(rendered))
 
     if search_pat is not None and not any_search_match:
         sys.stderr.write(f"{prog_name()}: no tasks match {search!r}\n")
         return 1
 
     if blocks:
-        sys.stdout.write("\n\n".join(blocks) + "\n\n")
+        sys.stdout.write("\n\n---\n\n".join(blocks) + "\n\n")
     else:
         sys.stdout.write("*(No open tasks across workspace projects)*\n\n")
     sys.stdout.write("---\n")

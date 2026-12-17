@@ -161,7 +161,9 @@ def cmd_list(
         loc_w = max((_display_width(loc) for _, _, _, loc in list_rows), default=0)
         for t, badge, dep_suffix, loc in list_rows:
             st_str = str(t["status"])
-            desc = f"{t['title']}{dep_suffix}"
+            note_val = str(t.get("note") or "")
+            title_disp = f"{t['title']} — *{note_val}*" if note_val else str(t["title"])
+            desc = f"{title_disp}{dep_suffix}"
             rendered_body, _, _ = _format_wrapped_table_row(
                 lead_cell=str(t["id"]),
                 lead_col_width=id_w,
@@ -326,8 +328,8 @@ def cmd_workspace_list(
         sections: list[str] = []
         for name, proj_dir, t in items:
             lines = str(t["section"]).rstrip().splitlines()
-            tid = str(t["id"])
-            lines[0] = lines[0].replace(f"] {tid}:", f"] {name}:{tid}:", 1)
+            if lines:
+                lines[0] = _inject_heading_project_prefix(lines[0], name)
             sec_txt = "\n".join(lines)
             is_match = _ws_item_matches(name, proj_dir, t) if has_any_filter else True
             if search_pat is not None and is_match:
@@ -352,7 +354,9 @@ def cmd_workspace_list(
     for name, proj_dir, t, ref, badge, dep_suffix in ws_rows:
         st_str = str(t["status"])
         p_res = proj_dir.resolve()
-        desc = f"{t['title']}{dep_suffix}"
+        note_val = str(t.get("note") or "")
+        title_disp = f"{t['title']} — *{note_val}*" if note_val else str(t["title"])
+        desc = f"{title_disp}{dep_suffix}"
         rendered_body, _, _ = _format_wrapped_table_row(
             lead_cell=ref,
             lead_col_width=ref_w,

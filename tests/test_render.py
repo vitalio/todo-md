@@ -327,6 +327,112 @@ class TestRender(TodoMdTestCase):
         self.assertNotEqual(r_c_child.returncode, 0, msg=r_c_child.stdout)
         self.assertIn("no active WIP, REVIEW, or NEXT task", r_c_child.stderr)
 
+    def test_v2_overview_collapsed_prose_previews_dividers_and_cross_project_headings(self):
+        ws = self.tmp / "ws_v2_render"
+        orch = ws / "orch"
+        child = ws / "api"
+        for d in (orch, child):
+            d.mkdir(parents=True)
+            (d / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        (orch / ".todo_projects").write_text("orch\napi\n", encoding="utf-8")
+
+        (orch / "TODO.md").write_text(
+            "### 🔵 [WIP] F1: Active orchestrator card\n"
+            "> - **Note:** in flight\n"
+            "\n"
+            "Expanded line 1.\n"
+            "Expanded line 2.\n"
+            "\n"
+            "---\n"
+            "\n"
+            "### ⚪ [NEW] F2: Collapsed v2 card\n"
+            "> - **Note:** scoped backlog\n"
+            "> - **Depends on:** `api:F1`\n"
+            "\n"
+            "First prose preview line.\n"
+            "\n"
+            "#### Hidden Subheading\n"
+            "\n"
+            "- Hidden bullet.\n"
+            "\n"
+            "---\n"
+            "\n"
+            "### ⏸️ [HOLD] F3: Metadata-only held card\n"
+            "> - **Note:** waiting on upstream\n"
+            "> - **Depends on:** `F1`\n",
+            encoding="utf-8",
+        )
+        (child / "TODO.md").write_text(
+            "### 🎯 `[NEXT]` F1: Child v2 ready card\n"
+            "> - **Note:** api milestone\n"
+            "\n"
+            "Child prose body.\n"
+            "\n"
+            "---\n"
+            "\n"
+            "# ⚪ [NEW] F2: Child legacy v1 card — *v1 note*\n"
+            "- Depends on: F1\n"
+            "\n"
+            "- Legacy first prose bullet.\n"
+            "- Legacy second prose bullet.\n",
+            encoding="utf-8",
+        )
+
+        # Single-project collapsed --overview (`todo orch --overview`) renders heading + metadata + first prose line + hint + --- separators
+        r_ov = self._run([str(SCRIPT), "orch", "--overview"], cwd=str(orch), check=True)
+        self.assertIn("Expanded line 2.", r_ov.stdout)
+        self.assertIn(
+            "### ⚪ [NEW] F2: Collapsed v2 card\n"
+            "> - **Note:** scoped backlog\n"
+            "> - **Depends on:** `api:F1`\n\n"
+            "First prose preview line.\n"
+            "*(+2 more lines — run `todo F2` to view full task)*\n"
+            "Dependencies (blocked): api:F1 🎯 [NEXT]",
+            r_ov.stdout,
+        )
+        self.assertNotIn("Hidden Subheading", r_ov.stdout)
+        self.assertIn(
+            "### ⏸️ [HOLD] F3: Metadata-only held card\n"
+            "> - **Note:** waiting on upstream\n"
+            "> - **Depends on:** `F1`\n"
+            "Dependencies (blocked): F1 🔵 [WIP]",
+            r_ov.stdout,
+        )
+        self.assertIn("\n\n---\n\n### ⚪ [NEW] F2:", r_ov.stdout)
+        self.assertIn("\n\n---\n\n### ⏸️ [HOLD] F3:", r_ov.stdout)
+        self.assertNotIn("---\n\n---", r_ov.stdout)
+
+        # Child collapsed --overview skips legacy '- Depends on:' and previews '- Legacy first prose bullet.'
+        r_child_ov = self._run([str(SCRIPT), "--overview"], cwd=str(child), check=True)
+        self.assertIn(
+            "# ⚪ [NEW] F2: Child legacy v1 card — *v1 note*\n\n"
+            "- Legacy first prose bullet.\n"
+            "*(+1 more line — run `todo F2` to view full task)*\n"
+            "Dependencies (blocked): F1 🎯 [NEXT]",
+            r_child_ov.stdout,
+        )
+        self.assertNotIn("- Depends on: F1", r_child_ov.stdout)
+
+        # Workspace --overview and --list --full inject <project>:<ID> on both ### and # headings
+        r_ws_ov = self._run([str(SCRIPT), "--overview"], cwd=str(orch), check=True)
+        self.assertIn("### 🔵 [WIP] orch:F1: Active orchestrator card", r_ws_ov.stdout)
+        self.assertIn("### 🎯 `[NEXT]` api:F1: Child v2 ready card", r_ws_ov.stdout)
+        self.assertIn("# ⚪ [NEW] api:F2: Child legacy v1 card — *v1 note*", r_ws_ov.stdout)
+        self.assertIn("run `todo api:F2` to view full task", r_ws_ov.stdout)
+
+        r_ws_l_full = self._run([str(SCRIPT), "--list", "--full"], cwd=str(orch), check=True)
+        self.assertIn("### 🎯 `[NEXT]` api:F1: Child v2 ready card", r_ws_l_full.stdout)
+        self.assertIn("# ⚪ [NEW] api:F2: Child legacy v1 card — *v1 note*", r_ws_l_full.stdout)
+
+        # cmd_show emits clean Title: header without note and without trailing --- divider
+        r_show_v2 = self._run([str(SCRIPT), "F2"], cwd=str(orch), check=True)
+        self.assertIn("Title: Collapsed v2 card\n", r_show_v2.stdout)
+        self.assertNotIn("scoped backlog", r_show_v2.stdout.partition("\n\n")[0])
+        self.assertNotIn("\n---", r_show_v2.stdout)
+
+        r_show_v1 = self._run([str(SCRIPT), "api:F2"], cwd=str(orch), check=True)
+        self.assertIn("Title: Child legacy v1 card\n", r_show_v1.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

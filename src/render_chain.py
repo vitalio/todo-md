@@ -248,7 +248,9 @@ def cmd_chain(
         nd = nodes[u]
         st = str(nd["status"])
         ref = str(nd["ref"])
-        title = str(nd["title"])
+        base_title = str(nd["title"])
+        note_val = str(nd.get("note") or "")
+        title = f"{base_title} — *{note_val}*" if note_val else base_title
         blockers = [str(nodes[p]["ref"]) for p in prereqs.get(u, []) if str(nodes[p]["status"]) not in SATISFIED_STATUSES]
         impact = active_unblocks.get(u, 0)
         done_c = done_counts.get(u, len(done_nodes.get(u, set())))
