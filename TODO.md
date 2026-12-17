@@ -1,3 +1,21 @@
+### 🎯 [NEXT] B23: Keep canonical 🔵 WIP status badge on blocked WIP tasks
+
+- Bump: `PATCH`
+- Preserve the `🔵 WIP` badge in Quest-Log and `--list` views even when a `WIP` task still has unsatisfied upstream prerequisites, restricting the `⏳` hourglass badge override strictly to blocked `NEXT` tasks (`⏳ NEXT`):
+  - **Shared status-badge helper (`src/style.py`, `src/render_chain.py`, `src/render_list.py`)**:
+    - Centralize active row status-badge formatting into a single helper (for example `format_active_status_badge(status, emoji, is_blocked)` in `src/style.py`) instead of repeating inline `emoji = "⏳" if ...` expressions across `_node_badge()` and `_format_row()` in `src/render_chain.py` and `cmd_list()` and `cmd_workspace_list()` in `src/render_list.py`.
+    - Substitute `⏳` only when `status == "NEXT" and is_blocked`; always render `WIP` with its canonical `🔵 WIP` badge so started in-progress work stands out immediately while dependency blockers continue to appear explicitly in row tags (`· 🔒 blocked by: ...` in Quest-Log and `[blocked: ...]` in `--list`).
+    - Keep DAG readiness semantics (`_is_ready_in_dag()`, `-r` / `--ready`, `--next-id` / `--next`, and `⏳ <N> blocked` summary counts) unchanged.
+  - **Unit tests (`tests/test_render_list.py`, `tests/test_render_chain.py`)**:
+    - Update blocked `WIP` assertions in `tests/test_render_list.py` (local and workspace `--list`) from `⏳ WIP` to `🔵 WIP` while verifying `[blocked: ...]` suffixes remain intact and blocked `NEXT` rows still render `⏳ NEXT`.
+    - Add Quest-Log coverage in `tests/test_render_chain.py` (default flat chain and `-t` / `--tree`) verifying that a `WIP` task with unsatisfied prerequisites renders `🔵 WIP` alongside `🔒 blocked by: ...` while blocked `NEXT` tasks render `⏳ NEXT`.
+- Acceptance criteria:
+  - Blocked `WIP` tasks render `🔵 WIP` (never `⏳ WIP`) across Quest-Log (`todo`, `todo -t`) and list (`todo -l`, workspace `todo -l`) views while retaining `🔒 blocked by: ...` / `[blocked: ...]` dependency annotations.
+  - Blocked `NEXT` tasks continue to render `⏳ NEXT`, and `todo -r` / `todo --next-id` continue to exclude blocked `WIP` tasks.
+  - `python3 build.py && python3 build.py --check`, `python3 -m unittest discover -s tests`, and `./todo --check` pass cleanly.
+
+---
+
 ### ⏸️ [HOLD] P1: JSON output mode (`--json`)
 
 > - **Depends on:** `F62 -> F71 -> F72`, `F78`, `F101 -> F102`
