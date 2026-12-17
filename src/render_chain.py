@@ -331,6 +331,7 @@ def cmd_chain(
             search_pat=(search_pat if is_match else None),
             use_color=use_color,
             desc_offsets=desc_offsets,
+            tag_suffix=status_tag,
         )
 
     held_paths: list[list[tuple[Path, str]]] = []

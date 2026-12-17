@@ -587,6 +587,376 @@ class TestStyle(TodoMdTestCase):
         out_arch = self._run([str(SCRIPT), "--full", "--all", "-s", "unrelated"], cwd=str(proj), check=True).stdout
         self.assertIn("Task: F3", out_arch)
 
+    def test_wrapped_quest_log_tag_sgr_projection_and_composition(self):
+        mod = self.todo_md_mod
+
+        # 1. Single-line & logical suffix spans: separators after blocked by / also in + ready: +M
+        single_suf = " · 🔒 blocked by: F1, F2 · 🔗 also in: Chain 1, Chain 2 · 🟢 ready: +2 · 🔓 unblocks: 3"
+        styled_suf = mod._style_tag_suffix_line(single_suf)
+        self.assertEqual(mod._strip_ansi(styled_suf), single_suf)
+        self.assertEqual(styled_suf.count(f"\033[{mod.ANSI_SEP_SGR}m·\033[0m"), 4)
+        self.assertIn(f"\033[{mod.ANSI_BLOCKED_SGR}m🔒 blocked by: F1, F2\033[0m ", styled_suf)
+        self.assertIn(f"\033[{mod.ANSI_ALSO_IN_SGR}m🔗 also in: Chain 1, Chain 2\033[0m ", styled_suf)
+        self.assertIn(f"\033[{mod.ANSI_READY_SGR}m🟢 ready: +2\033[0m ", styled_suf)
+        self.assertIn(f"\033[{mod.ANSI_UNBLOCKS_SGR}m🔓 unblocks: 3\033[0m", styled_suf)
+
+        # 2. Mid-word title splits + mid-tag / mid-token wraps across all suffix tag tokens
+        cases = [
+            (
+                "mid_word_title_and_unblocks_emoji_split",
+                "F1",
+                "⏳ NEXT",
+                "Supercalifragilisticexpialidocious",
+                "🔒 blocked by: api:F1, web:F2 · 🔓 unblocks: 4",
+                33,
+                "",
+                None,
+                [
+                    ("🔒", mod.ANSI_BLOCKED_SGR),
+                    ("web:F2", mod.ANSI_BLOCKED_SGR),
+                    ("🔓", mod.ANSI_UNBLOCKS_SGR),
+                    ("unblocks: 4", mod.ANSI_UNBLOCKS_SGR),
+                ],
+            ),
+            (
+                "lane_repo_ready_chain_and_perks_mid_token",
+                "F2",
+                "🎯 NEXT",
+                "Go",
+                "[🧵 Lane 12] · [⏳ repo #3] · 🟢 ready · 🟢 ready: +2 · ⛓️ chain: 3 · 🏁 FINAL · ⚡ STAGE · 🔥 COMBO",
+                21,
+                "  ",
+                "  │   ",
+                [
+                    ("[🧵", mod.ANSI_PERK_STAGE_SGR),
+                    ("12]", mod.ANSI_PERK_STAGE_SGR),
+                    ("[⏳", mod.ANSI_BLOCKED_SGR),
+                    ("#3]", mod.ANSI_BLOCKED_SGR),
+                    ("🟢", mod.ANSI_READY_SGR),
+                    ("ready", mod.ANSI_READY_SGR),
+                    ("+2", mod.ANSI_READY_SGR),
+                    ("⛓️", mod.ANSI_CHAIN_STAT_SGR),
+                    ("chain: 3", mod.ANSI_CHAIN_STAT_SGR),
+                    ("🏁", mod.ANSI_PERK_FINAL_SGR),
+                    ("FINAL", mod.ANSI_PERK_FINAL_SGR),
+                    ("⚡", mod.ANSI_PERK_STAGE_SGR),
+                    ("STAGE", mod.ANSI_PERK_STAGE_SGR),
+                    ("🔥", mod.ANSI_PERK_COMBO_SGR),
+                    ("COMBO", mod.ANSI_PERK_COMBO_SGR),
+                ],
+            ),
+            (
+                "extreme_narrow_mid_token_badge_split",
+                "extremely-long-enterprise-service:F100",
+                "🎯 NEXT",
+                "Ship",
+                "[🧵 Lane 2] · 🔗 also in: Chain 1, Chain 2 · 🏁 FINAL",
+                24,
+                "",
+                None,
+                [
+                    ("🔗", mod.ANSI_ALSO_IN_SGR),
+                    ("Chain 2", mod.ANSI_ALSO_IN_SGR),
+                    ("FINAL", mod.ANSI_PERK_FINAL_SGR),
+                ],
+            ),
+        ]
+        for name, lead, badge, title, status_tag, width, l_ind, c_pref, expected_tokens in cases:
+            with self.subTest(case=name):
+                desc = f"{title}  · {status_tag}"
+                plain_body, row_prefix, desc_offsets = mod._format_wrapped_table_row(
+                    lead_cell=lead,
+                    lead_col_width=min(16, mod._display_width(lead)),
+                    other_cells=[(badge, mod._display_width(badge))],
+                    description=desc,
+                    term_width=width,
+                    left_indent=l_ind,
+                    cont_prefix=c_pref,
+                )
+                plain = plain_body + "\n"
+                colored = mod._style_chain_task_row(
+                    plain,
+                    row_prefix=row_prefix,
+                    title=title,
+                    has_tags=True,
+                    use_color=True,
+                    desc_offsets=desc_offsets,
+                    tag_suffix=status_tag,
+                )
+                self.assertEqual(mod._strip_ansi(colored), plain)
+                plain_lines = plain_body.split("\n")
+                color_lines = colored[:-1].split("\n")
+                self.assertEqual(len(color_lines), len(plain_lines))
+                self.assertGreater(len(color_lines), 2)
+
+                # Left indentation, --tree bars, and wrapped outlier ID chunks stay completely untinted
+                for li, (pl, cl) in enumerate(zip(plain_lines, color_lines)):
+                    left_plain = pl[: desc_offsets[li]]
+                    self.assertTrue(
+                        cl.startswith(left_plain),
+                        msg=f"line {li} left column tinted: plain={left_plain!r} colored={cl!r}",
+                    )
+                    desc_colored = cl[len(left_plain) :]
+                    escapes = mod.ANSI_ESCAPE_RE.findall(desc_colored)
+                    if escapes:
+                        self.assertEqual(escapes[-1], mod.ANSI_RESET, msg=desc_colored)
+
+                # Verify mid-tag breaks split at least one tag across lines and preserve SGR on every piece
+                for piece, sgr in expected_tokens:
+                    matching_lines = [cl for pl, cl in zip(plain_lines, color_lines) if piece in pl]
+                    self.assertTrue(matching_lines, msg=f"missing piece {piece!r} in {plain_lines!r}")
+                    self.assertTrue(
+                        any(f"\033[{sgr}m" in cl for cl in matching_lines),
+                        msg=f"missing SGR {sgr!r} on line with {piece!r}: {matching_lines!r}",
+                    )
+
+        # Verify explicit mid-tag split where 🔓 ends line k and unblocks: 4 starts line k+1
+        unb_desc = "Task  · 🔓 unblocks: 4"
+        for w in range(24, 42):
+            pb, rp, offs = mod._format_wrapped_table_row(
+                lead_cell="F1",
+                lead_col_width=2,
+                other_cells=[("🎯 NEXT", 7)],
+                description=unb_desc,
+                term_width=w,
+            )
+            pls = pb.split("\n")
+            if len(pls) >= 2 and pls[0].endswith("🔓") and pls[1][offs[1] :].startswith("unblocks: 4"):
+                col_unb = mod._style_chain_task_row(
+                    pb + "\n",
+                    row_prefix=rp,
+                    title="Task",
+                    has_tags=True,
+                    use_color=True,
+                    desc_offsets=offs,
+                    tag_suffix="🔓 unblocks: 4",
+                )
+                cls = col_unb[:-1].split("\n")
+                self.assertTrue(cls[0].endswith(f"\033[{mod.ANSI_UNBLOCKS_SGR}m🔓\033[0m"), msg=cls)
+                self.assertEqual(
+                    cls[1],
+                    f"{pls[1][:offs[1]]}\033[{mod.ANSI_UNBLOCKS_SGR}munblocks: 4\033[0m",
+                )
+                break
+        else:
+            self.fail("did not find width splitting 🔓 before unblocks: 4")
+
+        # 3. End-to-end CLI Quest-Log (--tree, --ready, -F dimming, -s search highlighting, outlier IDs)
+        ws = self.tmp / "ws_tag_wrap"
+        api = ws / "api"
+        long_svc = ws / "extremely-long-platform-service"
+        for d in (ws, api, long_svc):
+            d.mkdir(parents=True, exist_ok=True)
+            self._run([str(SCRIPT), "--init"], cwd=str(d), check=True)
+        (ws / ".todo_projects").write_text(
+            ".\napi\nextremely-long-platform-service\n",
+            encoding="utf-8",
+        )
+
+        self._run([str(SCRIPT), "--add", "D", "Done base"], cwd=str(api), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "D1", "-m", "done"], cwd=str(api), check=True)
+        self._run(
+            [str(SCRIPT), "--add", "Shared api step", "--next", "--depends", "D1"],
+            cwd=str(api),
+            check=True,
+        )
+        self._run([str(SCRIPT), "--add", "Second api ready", "--next"], cwd=str(api), check=True)
+        self._run([str(SCRIPT), "--add", "Outlier svc prereq", "--next"], cwd=str(long_svc), check=True)
+        self._run([str(SCRIPT), "--add", "Outlier svc root", "--next", "--depends", "F1"], cwd=str(long_svc), check=True)
+        self._run(
+            [
+                str(SCRIPT),
+                "--add",
+                "Goal alpha",
+                "--next",
+                "--depends",
+                "api:F1, api:F2, extremely-long-platform-service:F1",
+            ],
+            cwd=str(ws),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--add", "Goal omega", "--next", "--depends", "F1"],
+            cwd=str(ws),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--add", "Goal beta", "--next", "--depends", "api:F1"],
+            cwd=str(ws),
+            check=True,
+        )
+
+        base_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("NO_COLOR", "FORCE_COLOR", "TODO_MD_PROJECTS")
+        }
+        for mode_args in (
+            [],
+            ["--tree"],
+            ["--ready"],
+            ["NEXT", "-s", "platform"],
+            ["api:F2", "-F", "--tree"],
+            ["-s", "platform", "-F"],
+        ):
+            with self.subTest(cli_args=mode_args):
+                p_plain = self._run(
+                    [str(SCRIPT), *mode_args],
+                    cwd=str(ws),
+                    env={**base_env, "COLUMNS": "46"},
+                    check=True,
+                )
+                p_color = self._run(
+                    [str(SCRIPT), *mode_args],
+                    cwd=str(ws),
+                    env={**base_env, "FORCE_COLOR": "1", "COLUMNS": "46"},
+                    check=True,
+                )
+                self.assertEqual(mod._strip_ansi(p_color.stdout), p_plain.stdout)
+
+        # Inspect --tree output at narrow width: multi-line blocked by, also in, and untinted │ bars
+        tree_plain = self._run(
+            [str(SCRIPT), "--tree"],
+            cwd=str(ws),
+            env={**base_env, "COLUMNS": "46"},
+            check=True,
+        ).stdout.splitlines()
+        tree_color = self._run(
+            [str(SCRIPT), "--tree"],
+            cwd=str(ws),
+            env={**base_env, "FORCE_COLOR": "1", "COLUMNS": "46"},
+            check=True,
+        ).stdout.splitlines()
+
+        alpha_idx = next(
+            i for i, pl in enumerate(tree_plain) if "Goal alpha" in pl and "Chain " not in pl and "Sub-chain " not in pl
+        )
+        alpha_cont_pairs: list[tuple[str, str]] = []
+        for pl, cl in zip(tree_plain[alpha_idx + 1 :], tree_color[alpha_idx + 1 :]):
+            if not pl.strip() or any(b in pl for b in ("├── ", "└── ", "└─► ")) or re.match(r"^\s*\d+%\s+·", pl):
+                break
+            alpha_cont_pairs.append((pl, cl))
+        blocked_cont_pairs = [(pl, cl) for pl, cl in alpha_cont_pairs if "api:" in pl or "platform-service" in pl]
+        self.assertGreaterEqual(len(blocked_cont_pairs), 2, msg=alpha_cont_pairs)
+        for pl, cl in blocked_cont_pairs:
+            self.assertIn(f"\033[{mod.ANSI_BLOCKED_SGR}m", cl)
+            left_tree_gutter = pl[: len(pl) - len(pl.lstrip(" │"))]
+            self.assertTrue(cl.startswith(left_tree_gutter), msg=(pl, cl))
+        alpha_all_colored = "\n".join([tree_color[alpha_idx], *(cl for _, cl in alpha_cont_pairs)])
+        self.assertGreaterEqual(alpha_all_colored.count(f"\033[{mod.ANSI_SEP_SGR}m·\033[0m"), 2)
+
+        also_idx = next(
+            i
+            for i, pl in enumerate(tree_plain)
+            if "also in:" in pl and any("service:F2" in x for x in tree_plain[i : i + 4])
+        )
+        also_pairs = [(tree_plain[also_idx], tree_color[also_idx])]
+        for pl, cl in zip(tree_plain[also_idx + 1 :], tree_color[also_idx + 1 :]):
+            if not pl.strip() or any(b in pl for b in ("├── ", "└── ", "└─► ")) or re.match(r"^\s*\d+%\s+·", pl):
+                break
+            also_pairs.append((pl, cl))
+        self.assertGreaterEqual(len(also_pairs), 2, msg=tree_plain)
+        for pl, cl in also_pairs:
+            self.assertIn(f"\033[{mod.ANSI_ALSO_IN_SGR}m", cl)
+            left_tree_gutter = pl[: len(pl) - len(pl.lstrip(" │"))]
+            self.assertTrue(cl.startswith(left_tree_gutter), msg=(pl, cl))
+
+        # Verify flat view wraps outlier left-column ID without tinting wrapped ID chunks
+        flat_plain = self._run(
+            [str(SCRIPT)],
+            cwd=str(ws),
+            env={**base_env, "COLUMNS": "52"},
+            check=True,
+        ).stdout.splitlines()
+        flat_color = self._run(
+            [str(SCRIPT)],
+            cwd=str(ws),
+            env={**base_env, "FORCE_COLOR": "1", "COLUMNS": "52"},
+            check=True,
+        ).stdout.splitlines()
+        outlier_start = next(i for i, pl in enumerate(flat_plain) if "Outlier svc" in pl)
+        self.assertTrue(
+            flat_color[outlier_start + 1].startswith(flat_plain[outlier_start + 1].split()[0]),
+            msg=(flat_plain[outlier_start + 1], flat_color[outlier_start + 1]),
+        )
+
+        # Focused (-F) dimming + wrapped tag SGR + search (-s) highlight composition
+        sf_plain = self._run(
+            [str(SCRIPT), "-s", "platform", "-F"],
+            cwd=str(ws),
+            env={**base_env, "COLUMNS": "46"},
+            check=True,
+        ).stdout.splitlines()
+        sf_color = self._run(
+            [str(SCRIPT), "-s", "platform", "-F"],
+            cwd=str(ws),
+            env={**base_env, "FORCE_COLOR": "1", "COLUMNS": "46"},
+            check=True,
+        ).stdout.splitlines()
+        sf_alpha_idx = next(i for i, pl in enumerate(sf_plain) if "Goal alpha" in pl and "Chain " not in pl and "Sub-chain " not in pl)
+        sf_alpha_cont = [
+            cl
+            for pl, cl in zip(sf_plain[sf_alpha_idx + 1 :], sf_color[sf_alpha_idx + 1 :])
+            if "platform" in pl and "Outlier svc" not in pl
+        ]
+        self.assertTrue(sf_alpha_cont, msg=sf_plain)
+        self.assertTrue(
+            any(
+                "\033[1;93mplatform\033[0m" in cl and f"\033[{mod.ANSI_BLOCKED_SGR}m" in cl
+                for cl in sf_alpha_cont
+            ),
+            msg=sf_alpha_cont,
+        )
+        f_plain = self._run(
+            [str(SCRIPT), "api:F2", "-F", "--tree"],
+            cwd=str(ws),
+            env={**base_env, "COLUMNS": "46"},
+            check=True,
+        ).stdout.splitlines()
+        f_color = self._run(
+            [str(SCRIPT), "api:F2", "-F", "--tree"],
+            cwd=str(ws),
+            env={**base_env, "FORCE_COLOR": "1", "COLUMNS": "46"},
+            check=True,
+        ).stdout.splitlines()
+        f_also_idx = next(
+            i
+            for i, pl in enumerate(f_plain)
+            if "also in:" in pl and any("service:F2" in x for x in f_plain[i : i + 4])
+        )
+        dimmed_also_cont = [f_color[f_also_idx]]
+        for pl, cl in zip(f_plain[f_also_idx + 1 :], f_color[f_also_idx + 1 :]):
+            if not pl.strip() or any(b in pl for b in ("├── ", "└── ", "└─► ")) or re.match(r"^\s*\d+%\s+·", pl):
+                break
+            dimmed_also_cont.append(cl)
+        self.assertGreaterEqual(len(dimmed_also_cont), 2, msg=f_plain)
+        for cl in dimmed_also_cont:
+            self.assertTrue(cl.startswith("\033[2;3m") or cl.startswith("\033[2m"), msg=cl)
+            self.assertTrue("\033[2;3;2m" in cl or "\033[2;2m" in cl, msg=cl)
+
+        # 4. Negative & fallback check: tag-like text inside title stays untinted; tag_suffix=None works
+        tricky_title = "Keep · 🟢 ready literal in title"
+        tricky_suf = "🔒 blocked by: F1, F2"
+        tb, trp, toffs = mod._format_wrapped_table_row(
+            lead_cell="F9",
+            lead_col_width=2,
+            other_cells=[("⏳ NEXT", 7)],
+            description=f"{tricky_title}  · {tricky_suf}",
+            term_width=36,
+        )
+        t_colored = mod._style_chain_task_row(
+            tb + "\n",
+            row_prefix=trp,
+            title=tricky_title,
+            has_tags=True,
+            use_color=True,
+            desc_offsets=toffs,
+        )
+        self.assertEqual(mod._strip_ansi(t_colored), tb + "\n")
+        self.assertNotIn(f"\033[{mod.ANSI_READY_SGR}m", t_colored)
+        self.assertEqual(t_colored.count(f"\033[{mod.ANSI_SEP_SGR}m·\033[0m"), 1)
+        self.assertIn(f"\033[{mod.ANSI_BLOCKED_SGR}m", t_colored)
+
 
 if __name__ == "__main__":
     unittest.main()

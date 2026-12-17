@@ -103,8 +103,8 @@ _ROW_TAG_TOKEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"🟢 ready\b"), ANSI_READY_SGR),
     (re.compile(r"⛓️ chain: \d+"), ANSI_CHAIN_STAT_SGR),
     (re.compile(r"🔓 unblocks: \d+"), ANSI_UNBLOCKS_SGR),
-    (re.compile(r"🔒 blocked(?: by: [^\n·]+)?"), ANSI_BLOCKED_SGR),
-    (re.compile(r"🔗 also in: [^\n·]+"), ANSI_ALSO_IN_SGR),
+    (re.compile(r"🔒 blocked(?: by: [^\n·]*[^\s·])?"), ANSI_BLOCKED_SGR),
+    (re.compile(r"🔗 also in: [^\n·]*[^\s·]"), ANSI_ALSO_IN_SGR),
     (re.compile(r"(?<!\S)·(?!\S)"), ANSI_SEP_SGR),
 )
 
@@ -236,11 +236,37 @@ def _style_chain_header_line(
     return f"{joined}\n" if has_nl else joined
 
 
-def _style_tag_suffix_line(line: str, base_sgr: str = "") -> str:
-    out = line
+def _resolve_tag_suffix_spans(text: str) -> list[tuple[int, int, str]]:
+    if not text:
+        return []
+    claimed = [False] * len(text)
+    spans: list[tuple[int, int, str]] = []
     for pat, sgr in _ROW_TAG_TOKEN_PATTERNS:
-        out = pat.sub(lambda m, _sgr=sgr: _sgr_wrap(m.group(0), _sgr, base_sgr), out)
-    return out
+        for m in pat.finditer(text):
+            s, e = m.span()
+            if e <= s or any(claimed[s:e]):
+                continue
+            for idx in range(s, e):
+                claimed[idx] = True
+            spans.append((s, e, sgr))
+    spans.sort(key=lambda item: item[0])
+    return spans
+
+
+def _style_tag_suffix_line(line: str, base_sgr: str = "") -> str:
+    spans = _resolve_tag_suffix_spans(line)
+    if not spans:
+        return line
+    parts: list[str] = []
+    pos = 0
+    for s, e, sgr in spans:
+        if s > pos:
+            parts.append(line[pos:s])
+        parts.append(_sgr_wrap(line[s:e], sgr, base_sgr))
+        pos = e
+    if pos < len(line):
+        parts.append(line[pos:])
+    return "".join(parts)
 
 
 def _colorize_closed_badges(text: str, base_sgr: str = "") -> str:
@@ -331,11 +357,13 @@ def _style_chain_task_row(
     search_pat: re.Pattern[str] | None = None,
     use_color: bool | None = None,
     desc_offsets: list[int] | None = None,
+    tag_suffix: str | None = None,
 ) -> str:
     active_color = _use_ansi_color() if use_color is None else use_color
     if not active_color:
         return rendered
-    if is_highlighted or is_done or is_canceled or not has_tags:
+
+    def _fallback_row() -> str:
         out = _style_task_row(
             rendered,
             is_external=is_external,
@@ -346,37 +374,124 @@ def _style_chain_task_row(
             use_color=active_color,
         )
         return _highlight_search_matches(out, search_pat, use_color=active_color)
+
+    if is_highlighted or is_done or is_canceled or not has_tags:
+        return _fallback_row()
+
     base_sgr = "2;3" if is_external else ("2" if is_dimmed else "")
-    pos = len(row_prefix)
-    line_starts: list[int] = []
-    if desc_offsets:
-        off = 0
-        for ln in rendered.split("\n"):
-            line_starts.append(off)
-            off += len(ln) + 1
-    for word in title.split():
-        while True:
-            found = rendered.find(word, pos)
-            if found == -1:
-                pos = -1
+    has_nl = rendered.endswith("\n")
+    raw = rendered[:-1] if has_nl else rendered
+    lines = raw.split("\n")
+    if desc_offsets is not None:
+        offsets = [
+            min(desc_offsets[i], len(lines[i])) if i < len(desc_offsets) else 0
+            for i in range(len(lines))
+        ]
+    else:
+        first_off = len(row_prefix) if lines and lines[0].startswith(row_prefix) else 0
+        offsets = [
+            first_off if i == 0 else (len(lines[i]) - len(lines[i].lstrip(" ")))
+            for i in range(len(lines))
+        ]
+
+    rem_title = sum(1 for ch in title if not ch.isspace())
+    title_end_line = 0
+    title_end_col = offsets[0] if offsets else 0
+    if rem_title > 0:
+        found_end = False
+        for li, ln in enumerate(lines):
+            for col in range(offsets[li], len(ln)):
+                if not ln[col].isspace():
+                    rem_title -= 1
+                    if rem_title == 0:
+                        title_end_line = li
+                        title_end_col = col + 1
+                        found_end = True
+                        break
+            if found_end:
                 break
-            if desc_offsets:
-                li = 0
-                while li + 1 < len(line_starts) and line_starts[li + 1] <= found:
-                    li += 1
-                min_col = desc_offsets[li] if li < len(desc_offsets) else 0
-                if found - line_starts[li] < min_col:
-                    pos = line_starts[li] + min_col
-                    continue
-            pos = found + len(word)
+        if not found_end:
+            return _fallback_row()
+
+    first_suf_ch = ""
+    for li in range(title_end_line, len(lines)):
+        start_c = title_end_col if li == title_end_line else offsets[li]
+        for col in range(start_c, len(lines[li])):
+            if not lines[li][col].isspace():
+                first_suf_ch = lines[li][col]
+                break
+        if first_suf_ch:
             break
-        if pos == -1:
-            break
-    head_part = _colorize_closed_badges(rendered[:pos], base_sgr=base_sgr)
-    tail_part = rendered[pos:]
-    tail_lines = tail_part.split("\n")
-    styled_tail_lines = [_style_tag_suffix_line(tl, base_sgr=base_sgr) for tl in tail_lines]
-    combined = head_part + "\n".join(styled_tail_lines)
+    if not first_suf_ch:
+        return _fallback_row()
+
+    if tag_suffix is not None:
+        clean_tag = tag_suffix.strip()
+        if first_suf_ch == "·" and not clean_tag.startswith("·"):
+            logical_suffix = f"· {clean_tag}" if clean_tag else "·"
+        else:
+            logical_suffix = clean_tag
+    else:
+        suf_chunks: list[str] = []
+        for li in range(title_end_line, len(lines)):
+            start_c = title_end_col if li == title_end_line else offsets[li]
+            piece = lines[li][start_c:]
+            if not suf_chunks:
+                piece = piece.lstrip()
+            if piece:
+                suf_chunks.append(piece)
+        logical_suffix = " ".join(suf_chunks)
+
+    spans = _resolve_tag_suffix_spans(logical_suffix)
+    char_sgr: list[str | None] = [None] * len(logical_suffix)
+    for s, e, sgr in spans:
+        for idx in range(s, e):
+            char_sgr[idx] = sgr
+
+    styled_lines: list[str] = []
+    j = 0
+    suf_len = len(logical_suffix)
+    for li, ln in enumerate(lines):
+        desc_start = offsets[li]
+        if li < title_end_line or desc_start >= len(ln):
+            styled_lines.append(_colorize_closed_badges(ln, base_sgr=base_sgr))
+            continue
+        suf_start = title_end_col if li == title_end_line else desc_start
+        line_sgr: list[str | None] = [None] * (len(ln) - desc_start)
+        for col in range(suf_start, len(ln)):
+            ch = ln[col]
+            if not ch.isspace():
+                while j < suf_len and logical_suffix[j].isspace():
+                    j += 1
+                if j < suf_len:
+                    line_sgr[col - desc_start] = char_sgr[j]
+                    j += 1
+            elif 0 < j < suf_len:
+                if logical_suffix[j].isspace():
+                    line_sgr[col - desc_start] = char_sgr[j]
+                    j += 1
+                elif char_sgr[j - 1] is not None and char_sgr[j - 1] == char_sgr[j]:
+                    line_sgr[col - desc_start] = char_sgr[j]
+
+        line_parts = [_colorize_closed_badges(ln[:desc_start], base_sgr=base_sgr)]
+        desc_slice = ln[desc_start:]
+        run_start = 0
+        while run_start < len(desc_slice):
+            cur_tag_sgr = line_sgr[run_start]
+            run_end = run_start + 1
+            while run_end < len(desc_slice) and line_sgr[run_end] == cur_tag_sgr:
+                run_end += 1
+            seg = desc_slice[run_start:run_end]
+            if cur_tag_sgr is None:
+                line_parts.append(_colorize_closed_badges(seg, base_sgr=base_sgr))
+            else:
+                line_parts.append(_sgr_wrap(seg, cur_tag_sgr, base_sgr=base_sgr))
+            run_start = run_end
+        styled_lines.append("".join(line_parts))
+
+    combined = "\n".join(styled_lines)
+    if has_nl:
+        combined = f"{combined}\n"
     if base_sgr:
         combined = _style_ansi_lines(combined, f"\033[{base_sgr}m")
     return _highlight_search_matches(combined, search_pat, use_color=active_color)

@@ -19,6 +19,21 @@ Add dual-read parsing, structural validation, and overview/card rendering for th
 
 ---
 
+### 🔎 [REVIEW] B22: Preserve ANSI tag colors across wrapped Quest-Log continuation lines
+
+> - **Note:** preserve ANSI tag colors across wrapped Quest-Log continuation lines
+
+Preserve ANSI SGR styling for Quest-Log suffix tags (`🔒 blocked by: ...`, `🔗 also in: ...`, `🔓 unblocks: N`, `🟢 ready`, `🟢 ready: +M`, `⛓️ chain: N`, `[🧵 Lane K]`, `[⏳ repo #N]`, and RPG perks) when a tag wraps across multiple terminal lines.
+
+- Wrapped tag span projection (`src/style.py`, `src/render_chain.py`: `_ROW_TAG_TOKEN_PATTERNS`, `_style_tag_suffix_line()`, `_style_chain_task_row()`, `cmd_chain()`):
+  - Locate the end of `title` by counting non-whitespace characters within the description column (`desc_offsets`) rather than whole-word `rendered.find(word, pos)` lookups so mid-word splits on narrow terminals never drop suffix styling.
+  - Resolve non-overlapping tag and `·` separator SGR spans against the logical unwrapped tag suffix without consuming trailing whitespace before `·` (ensuring `·` separators following `🔒 blocked by: ...` and `🔗 also in: ...` also receive `ANSI_SEP_SGR`), and project those spans onto the wrapped description slices (`desc_offsets[i]:`) of each physical line.
+  - Open and reset ANSI SGR cleanly within each physical line strictly inside the description slice so continuation indentation, `--tree` vertical bars (`│   `), and wrapped left-column `<project>:<ID>` chunks remain untinted by tag colors while composing cleanly with `-F` (`is_dimmed` / `is_external`), `-s` (`_highlight_search_matches()`), and `_strip_ansi(colored) == plain`.
+- Unit tests (`tests/test_style.py`):
+  - Verify multi-line wrapped `🔒 blocked by: ...` and `🔗 also in: ...` lists keep their tag SGR across all continuation lines, mid-tag line breaks (such as `🔓` wrapping before `unblocks: N` or perks/lane badges wrapping mid-token) retain color on both lines, `·` separators after `blocked by:` / `also in:` receive `ANSI_SEP_SGR`, left indentation / `--tree` bars / wrapped outlier IDs are not colored by tag SGR, and `-F` dimming plus `-s` search highlighting compose cleanly (`PATCH` SemVer bump on release).
+
+---
+
 ### 🔎 [REVIEW] F102: Serialize canonical v2 task cards, add --format migration, and migrate repository backlog
 
 > - **Depends on:** `F101`
@@ -37,19 +52,6 @@ Switch all mutating task commands to emit canonical three-part v2 Markdown cards
   - Migrate this repository's `TODO.md` and `TODO_ARCHIVE.md` with `./todo --format` and verify `./todo --check`.
   - Sync `--help` (`src/header.py`), `agents/todo.md` (explicitly stating that `-b` takes only the Markdown task body while `--depends` and `-m` manage the metadata block, plus documenting `--format`), `README.md`, and `AGENTS.md`.
   - Update writer expectations across `tests/test_commands.py`, `tests/test_transitions.py`, `tests/test_cli.py`, `tests/test_workspace.py`, and `tests/helpers.py`, and add unit tests for `todo --format` v1-to-v2 migration, `-b` metadata deduplication, and idempotency (`MINOR` SemVer bump on release).
-
----
-
-### 🎯 [NEXT] B22: Preserve ANSI tag colors across wrapped Quest-Log continuation lines
-
-Preserve ANSI SGR styling for Quest-Log suffix tags (`🔒 blocked by: ...`, `🔗 also in: ...`, `🔓 unblocks: N`, `🟢 ready`, `🟢 ready: +M`, `⛓️ chain: N`, `[🧵 Lane K]`, `[⏳ repo #N]`, and RPG perks) when a tag wraps across multiple terminal lines.
-
-- Wrapped tag span projection (`src/style.py`, `src/render_chain.py`: `_ROW_TAG_TOKEN_PATTERNS`, `_style_tag_suffix_line()`, `_style_chain_task_row()`, `cmd_chain()`):
-  - Locate the end of `title` by counting non-whitespace characters within the description column (`desc_offsets`) rather than whole-word `rendered.find(word, pos)` lookups so mid-word splits on narrow terminals never drop suffix styling.
-  - Resolve non-overlapping tag and `·` separator SGR spans against the logical unwrapped tag suffix without consuming trailing whitespace before `·` (ensuring `·` separators following `🔒 blocked by: ...` and `🔗 also in: ...` also receive `ANSI_SEP_SGR`), and project those spans onto the wrapped description slices (`desc_offsets[i]:`) of each physical line.
-  - Open and reset ANSI SGR cleanly within each physical line strictly inside the description slice so continuation indentation, `--tree` vertical bars (`│   `), and wrapped left-column `<project>:<ID>` chunks remain untinted by tag colors while composing cleanly with `-F` (`is_dimmed` / `is_external`), `-s` (`_highlight_search_matches()`), and `_strip_ansi(colored) == plain`.
-- Unit tests (`tests/test_style.py`):
-  - Verify multi-line wrapped `🔒 blocked by: ...` and `🔗 also in: ...` lists keep their tag SGR across all continuation lines, mid-tag line breaks (such as `🔓` wrapping before `unblocks: N` or perks/lane badges wrapping mid-token) retain color on both lines, `·` separators after `blocked by:` / `also in:` receive `ANSI_SEP_SGR`, left indentation / `--tree` bars / wrapped outlier IDs are not colored by tag SGR, and `-F` dimming plus `-s` search highlighting compose cleanly (`PATCH` SemVer bump on release).
 
 ---
 
