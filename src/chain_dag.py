@@ -71,7 +71,7 @@ def build_execution_chain_dag(
     seeds: list[tuple[Path, str]] = []
     for p_res in seed_dirs:
         act_p = active_task_path(p_res)
-        for t in parse_tasks_in_text(read_if_exists(act_p), act_p.name):
+        for t in parse_task_file(act_p):
             seeds.append((p_res, str(t["id"]).upper()))
 
     nodes: dict[tuple[Path, str], dict[str, object]] = {}
@@ -320,7 +320,7 @@ def build_execution_chain_dag(
             mtime_ns = arch_path.stat().st_mtime_ns
         except OSError:
             mtime_ns = 0
-        for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
+        for t in parse_task_file(arch_path):
             if str(t["status"]) == "DONE":
                 top_done_candidates.append((mtime_ns, -s_idx, (p_res.resolve(), str(t["id"]).upper())))
                 break
@@ -337,7 +337,7 @@ def build_execution_chain_dag(
             continue
         todo_path_s, arch_path = task_file_pair_for_dir(p_res)
         if todo_path_s.is_file():
-            for t in parse_tasks_in_text(read_if_exists(todo_path_s), todo_path_s.name):
+            for t in parse_task_file(todo_path_s):
                 if str(t["status"]) == "REVIEW":
                     r_key = (p_res.resolve(), str(t["id"]).upper())
                     if r_key not in seen_scope_review:
@@ -345,7 +345,7 @@ def build_execution_chain_dag(
                         scope_review_tasks.append(t)
         if not arch_path.is_file():
             continue
-        for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
+        for t in parse_task_file(arch_path):
             if str(t["status"]) != "DONE":
                 continue
             d_key = (p_res.resolve(), str(t["id"]).upper())
@@ -360,7 +360,7 @@ def build_execution_chain_dag(
             _, arch_path = task_file_pair_for_dir(p_res)
             if not arch_path.is_file():
                 continue
-            for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
+            for t in parse_task_file(arch_path):
                 arch_key = (p_res.resolve(), str(t["id"]).upper())
                 if arch_key in seen_arch:
                     continue

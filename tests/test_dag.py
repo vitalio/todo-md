@@ -516,5 +516,86 @@ class TestDag(TodoMdTestCase):
         self.assertEqual(r_orch_after.stdout.strip(), "todo-md:F1")
 
 
+    def test_compact_archive_transitive_edges_and_per_file_parse_cache(self):
+        mod = self.todo_md_mod
+        ws = self.tmp / "ws_compact_dag"
+        orch = ws / "orch"
+        child = ws / "child"
+        for d in (orch, child):
+            d.mkdir(parents=True)
+        (orch / ".todo_projects").write_text("orch\nchild\n", encoding="utf-8")
+
+        (child / "TODO_ARCHIVE.md").write_text(
+            "- ✅ [DONE] F2: Stage two — *2026-12-18* · depends: `D1 -> F1`\n"
+            "- ✅ [DONE] F1: Stage one — *2026-12-17* · depends: `D1`\n"
+            "- ✅ [DONE] D1: Base design — *2026-12-16*\n"
+            "- ❌ [CANCELED] B1: Dropped branch — *2026-12-15* · depends: `D1`\n",
+            encoding="utf-8",
+        )
+        (child / "TODO.md").write_text(
+            "### 🎯 [NEXT] F3: Active stage three\n\n"
+            "> - **Depends on:** `F2`\n\n"
+            "Ship stage three.\n\n"
+            "---\n\n"
+            "### ⚪ [NEW] F4: Blocked by canceled compact task\n\n"
+            "> - **Depends on:** `B1`\n",
+            encoding="utf-8",
+        )
+        (orch / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        (orch / "TODO.md").write_text(
+            "### 🎯 [NEXT] F1: Workspace milestone\n\n"
+            "> - **Depends on:** `child:F3`\n",
+            encoding="utf-8",
+        )
+
+        self._run([str(SCRIPT), "--check"], cwd=str(child), check=True)
+        self._run([str(SCRIPT), "--check"], cwd=str(orch), check=True)
+
+        # build_dependency_dag and format_dependency_summary preserve transitive compact archive edges
+        dag_full = mod.build_dependency_dag(child, child, "F3", stop_at_done=True)
+        c_res = child.resolve()
+        self.assertIn((c_res, "F2"), dag_full["prereqs"][(c_res, "F3")])
+        self.assertIn((c_res, "F1"), dag_full["prereqs"][(c_res, "F2")])
+        self.assertIn((c_res, "D1"), dag_full["prereqs"][(c_res, "F1")])
+        f2_task = next(t for t in mod.collect_all_tasks(child) if t["id"] == "F2")
+        self.assertEqual(
+            mod.format_dependency_summary(child, str(f2_task["section"])),
+            "Dependencies (ready): D1 ✅ [DONE] -> F1 ✅ [DONE]",
+        )
+
+        # build_execution_chain_dag counts all 3 transitive compact DONE nodes (D1, F1, F2)
+        chain_dag = mod.build_execution_chain_dag(child, include_done=False)
+        self.assertEqual(
+            chain_dag["done_nodes"][(c_res, "F3")],
+            {(c_res, "D1"), (c_res, "F1"), (c_res, "F2")},
+        )
+        r_ql = self._run([str(SCRIPT)], cwd=str(child))
+        self.assertEqual(r_ql.returncode, 1, msg=r_ql.stderr)
+        self.assertIn("unresolved blocker B1 (CANCELED)", r_ql.stderr)
+        self.assertIn("75% · 3/4 · Chain 1 -> F3:", r_ql.stdout)
+        self.assertIn("33% · 1/3 · Chain 2 -> F4:", r_ql.stdout)
+        self.assertIn("🔒 blocked by: B1", self._flat_text(r_ql.stdout))
+
+        # Within a discovery_session(), each task file is parsed via parse_tasks_in_text at most once
+        with mock.patch.object(
+            mod, "parse_tasks_in_text", wraps=mod.parse_tasks_in_text
+        ) as spy_parse:
+            with mod.discovery_session():
+                mod.collect_all_tasks(child)
+                mod.collect_all_tasks(orch)
+                mod.build_execution_chain_dag(orch, include_done=False)
+                mod.build_execution_chain_dag(orch, include_done=True)
+                errs_c, _ = mod.validate_all(child)
+                errs_o, _ = mod.validate_all(orch)
+                self.assertEqual(errs_c, [])
+                self.assertEqual(errs_o, [])
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    mod.cmd_summary(child)
+                    mod.cmd_workspace_summary(orch)
+            # Exactly 4 non-missing task files on disk: child/{TODO,TODO_ARCHIVE}.md + orch/{TODO,TODO_ARCHIVE}.md
+            self.assertEqual(spy_parse.call_count, 4)
+
+
 if __name__ == "__main__":
     unittest.main()

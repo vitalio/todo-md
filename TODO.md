@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
+### 🔎 [REVIEW] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
+
+> - **Note:** dual-read compact archive parser, Git body recovery, and discovery_session file/blob cache
 
 - Define `ARCHIVE_FULL_CARD_LIMIT = 20` and `COMPACT_ARCHIVE_LINE_RE` in `src/header.py` for single-line archive list items (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`), ensuring `ANY_ID_RE` recognizes compact archive IDs for `highest_ids_in_use()`.
 - Extend `src/parser.py` for dual-read archive compatibility:

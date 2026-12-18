@@ -21,6 +21,10 @@ def _write_task_file(path: Path, content: str) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
     with os.fdopen(fd, "w", encoding="utf-8", closefd=True) as f:
         f.write(content)
+    if _ACTIVE_DISCOVERY is not None:
+        _ACTIVE_DISCOVERY.file_tasks.clear()
+        _ACTIVE_DISCOVERY.task_maps.clear()
+        _ACTIVE_DISCOVERY.chain_dags.clear()
 
 
 def _commit_enabled(commit: bool) -> bool:
@@ -53,6 +57,85 @@ def _git_run(base_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         check=False,
     )
+
+
+def recover_archived_task_body_from_git(base_dir: Path, task_id: str) -> str:
+    b_dir = Path(base_dir)
+    tid_up = task_id.strip().upper()
+    if not tid_up or not re.fullmatch(r"[A-Z]\d+", tid_up):
+        return ""
+    act_p, arch_p = task_file_pair_for_dir(b_dir)
+    target_dir = _project_dir_path(act_p.parent)
+    if not target_dir.is_dir() or not _has_git_dir_in_ancestors(target_dir):
+        return ""
+    cache = _ACTIVE_DISCOVERY
+    body_key = (target_dir, act_p.name, arch_p.name, tid_up)
+    if cache is not None and body_key in cache.git_recovered_bodies:
+        return cache.git_recovered_bodies[body_key]
+
+    filenames = list(dict.fromkeys((arch_p.name, act_p.name)))
+
+    def _blob_tasks(rev: str, fname: str) -> dict[str, dict[str, object]]:
+        blob_key = (target_dir, rev, fname)
+        if cache is not None and blob_key in cache.git_blob_tasks:
+            return cache.git_blob_tasks[blob_key]
+        try:
+            r_show = _git_run(target_dir, "show", f"{rev}:./{fname}")
+        except OSError:
+            r_show = None
+        if r_show is None or r_show.returncode != 0 or not r_show.stdout:
+            parsed_map: dict[str, dict[str, object]] = {}
+        else:
+            parsed_map = {
+                str(item["id"]).upper(): item
+                for item in parse_tasks_in_text(r_show.stdout, fname)
+            }
+        if cache is not None:
+            cache.git_blob_tasks[blob_key] = parsed_map
+        return parsed_map
+
+    def _body_in_rev(rev: str) -> str:
+        for fname in filenames:
+            found_t = _blob_tasks(rev, fname).get(tid_up)
+            if found_t is not None:
+                body_str = str(found_t.get("body", "")).rstrip()
+                return body_str if body_str.strip() else ""
+        return ""
+
+    recovered = _body_in_rev("HEAD")
+    if not recovered:
+        tid_esc = re.escape(tid_up)
+        heading_pat = (
+            rf"^(#|###)[[:space:]]+[^[:space:]]+[[:space:]]+"
+            rf"`?\[[A-Z]+\]`?[[:space:]]+{tid_esc}[[:space:]]*:"
+        )
+        try:
+            r_log = _git_run(
+                target_dir,
+                "log",
+                "-n",
+                "1",
+                "--extended-regexp",
+                "--format=%H %P",
+                f"-G{heading_pat}",
+                "--",
+                *filenames,
+            )
+        except OSError:
+            r_log = None
+        if r_log is not None and r_log.returncode == 0 and r_log.stdout.strip():
+            shas = r_log.stdout.strip().splitlines()[0].split()
+            commit_sha = shas[0] if shas else ""
+            parent_sha = shas[1] if len(shas) > 1 else ""
+            cand_revs = [rev for rev in (parent_sha, commit_sha) if rev]
+            for rev in cand_revs:
+                recovered = _body_in_rev(rev)
+                if recovered:
+                    break
+
+    if cache is not None:
+        cache.git_recovered_bodies[body_key] = recovered
+    return recovered
 
 
 def _is_git_tracked_file(base_dir: Path, filename: str) -> bool:
@@ -364,16 +447,71 @@ def _canonicalize_task_dict(t: dict[str, object]) -> list[str]:
     )
 
 
+def _is_compact_section(sec: str) -> bool:
+    return "\n" not in sec and bool(COMPACT_ARCHIVE_LINE_RE.match(sec))
+
+
+def _hydrate_archived_task(
+    base_dir: Path,
+    t: dict[str, object],
+    canonicalize_compact: bool = False,
+) -> dict[str, object]:
+    status = str(t.get("status", "")).upper()
+    fname = str(t.get("file", ""))
+    is_archived = (
+        is_archive_task_file(base_dir, fname)
+        or _is_archive_filename(fname)
+        or status in ("DONE", "CANCELED")
+    )
+    if not is_archived:
+        return t
+    cur_body = str(t.get("body", "")).strip()
+    if cur_body:
+        return t
+    tid = str(t["id"]).upper()
+    recovered = recover_archived_task_body_from_git(base_dir, tid)
+    sec = str(t.get("section", ""))
+    is_compact = _is_compact_section(sec)
+    if not recovered and not (canonicalize_compact and is_compact):
+        return t
+    deps, note_val, extra_meta, _ = _extract_existing_card_components(t)
+    body_lines = recovered.splitlines() if recovered else []
+    card_lines = _build_card_lines(
+        status,
+        tid,
+        str(t["title"]),
+        depends_clauses=deps,
+        note=note_val,
+        extra_meta_lines=extra_meta,
+        body_lines=body_lines,
+    )
+    hydrated = dict(t)
+    hydrated["body"] = recovered
+    hydrated["section"] = "\n".join(card_lines)
+    if card_lines:
+        hydrated["heading"] = card_lines[0]
+    return hydrated
+
+
 def _join_card_sections(sections: list[str]) -> str:
     cleaned = [s.rstrip() for s in sections if s.strip()]
     if not cleaned:
         return ""
-    return "\n\n---\n\n".join(cleaned) + "\n"
+    parts: list[str] = [cleaned[0]]
+    for prev, cur in zip(cleaned, cleaned[1:]):
+        sep = "\n" if (_is_compact_section(prev) and _is_compact_section(cur)) else "\n\n---\n\n"
+        parts.append(sep)
+        parts.append(cur)
+    return "".join(parts) + "\n"
 
 
-def _extract_and_remove_task(text: str, target_id: str) -> tuple[dict[str, object] | None, str]:
+def _extract_and_remove_task(
+    text: str,
+    target_id: str,
+    filename: str = "TODO.md",
+) -> tuple[dict[str, object] | None, str]:
     target_up = target_id.strip().upper()
-    tasks = parse_tasks_in_text(text, "TODO.md")
+    tasks = parse_tasks_in_text(text, filename)
     found_task: dict[str, object] | None = None
     remaining_sections: list[str] = []
     for t in tasks:
@@ -495,7 +633,7 @@ def cmd_transition(
         if not p.is_file():
             continue
         fname = p.name
-        info, rem = _extract_and_remove_task(read_if_exists(p), target)
+        info, rem = _extract_and_remove_task(read_if_exists(p), target, filename=fname)
         if info is not None:
             source_file = fname
             found = info
@@ -576,6 +714,10 @@ def cmd_transition(
 
     found_task = found["task"]  # type: ignore[assignment]
     old_deps, _, extra_meta, old_prose = _extract_existing_card_components(found_task)  # type: ignore[arg-type]
+    if is_archived and not old_prose:
+        recovered_body = recover_archived_task_body_from_git(base_dir, tid)
+        if recovered_body:
+            old_prose = recovered_body.splitlines()
     sec_lines = _build_card_lines(
         final_status,
         tid,

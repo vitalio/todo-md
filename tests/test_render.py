@@ -4,6 +4,7 @@
 from datetime import date
 import os
 import unittest
+from unittest import mock
 from tests.helpers import SCRIPT, TodoMdTestCase
 
 
@@ -432,6 +433,128 @@ class TestRender(TodoMdTestCase):
 
         r_show_v1 = self._run([str(SCRIPT), "api:F2"], cwd=str(orch), check=True)
         self.assertIn("Title: Child legacy v1 card\n", r_show_v1.stdout)
+
+
+    def test_compact_archive_card_and_targeted_summary_git_body_hydration(self):
+        mod = self.todo_md_mod
+        ws = self.tmp / "ws_git_hydrate"
+        orch = ws / "orch"
+        api = ws / "api"
+        for d in (orch, api):
+            d.mkdir(parents=True)
+        (orch / ".todo_projects").write_text("orch\napi\n", encoding="utf-8")
+        (orch / "TODO.md").write_text("### 🎯 [NEXT] F1: Orchestrator head\n\nBody.\n", encoding="utf-8")
+        (orch / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+
+        self._run_subprocess(["git", "init"], cwd=str(api), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(api), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(api), check=True)
+
+        (api / "TODO.md").write_text("### 🎯 [NEXT] F4: Active api task\n\nActive body.\n", encoding="utf-8")
+        (api / "TODO_ARCHIVE.md").write_text(
+            "### ✅ [DONE] F2: Historical beta feature\n\n"
+            "> - **Note:** 2026-12-17, sha222\n\n"
+            "Historical beta paragraph.\n\n"
+            "#### Details\n\n"
+            "- Beta detail bullet.\n\n"
+            "---\n\n"
+            "### ✅ [DONE] F1: Historical alpha feature\n\n"
+            "> - **Depends on:** `D1`\n"
+            "> - **Note:** 2026-12-16, sha111\n\n"
+            "Historical alpha line 1.\n"
+            "Historical alpha line 2.\n\n"
+            "---\n\n"
+            "### ✅ [DONE] D1: Foundation design\n\n"
+            "> - **Note:** 2026-12-15, sha000\n\n"
+            "Design body text.\n",
+            encoding="utf-8",
+        )
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(api), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Commit full archive cards"], cwd=str(api), check=True)
+
+        # Commit 2: compact F2, F1, D1 and add full card F3 in HEAD
+        (api / "TODO_ARCHIVE.md").write_text(
+            "### ✅ [DONE] F3: Head archived card\n\n"
+            "> - **Note:** 2026-12-18, sha333\n\n"
+            "Recovered directly from HEAD.\n\n"
+            "---\n\n"
+            "- ✅ [DONE] F2: Historical beta feature — *2026-12-17, sha222*\n"
+            "- ✅ [DONE] F1: Historical alpha feature — *2026-12-16, sha111* · depends: `D1`\n"
+            "- ✅ [DONE] D1: Foundation design — *2026-12-15, sha000*\n",
+            encoding="utf-8",
+        )
+        self._run_subprocess(["git", "add", "TODO_ARCHIVE.md"], cwd=str(api), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Compact older archive entries"], cwd=str(api), check=True)
+
+        # Uncommitted working-tree compaction of F3 (body still in HEAD)
+        (api / "TODO_ARCHIVE.md").write_text(
+            "- ✅ [DONE] F3: Head archived card — *2026-12-18, sha333*\n"
+            "- ✅ [DONE] F2: Historical beta feature — *2026-12-17, sha222*\n"
+            "- ✅ [DONE] F1: Historical alpha feature — *2026-12-16, sha111* · depends: `D1`\n"
+            "- ✅ [DONE] D1: Foundation design — *2026-12-15, sha000*\n",
+            encoding="utf-8",
+        )
+
+        # 1. Bare <ID>, --show <ID>..., cross-project <project>:<ID>, and -s search hydrate from Git
+        for args, workdir in (
+            (["F1"], api),
+            (["--show", "F1"], api),
+            (["api:F1"], orch),
+            (["F1", "-s", "alpha line 2"], api),
+        ):
+            with self.subTest(args=args):
+                r_card = self._run([str(SCRIPT), *args], cwd=str(workdir), check=True)
+                self.assertIn("Task: F1", r_card.stdout)
+                self.assertIn("Status: DONE", r_card.stdout)
+                self.assertIn("### ✅ [DONE] F1: Historical alpha feature", r_card.stdout)
+                self.assertIn("> - **Depends on:** `D1`", r_card.stdout)
+                self.assertIn("Historical alpha line 2.", r_card.stdout)
+                self.assertIn("Dependencies (ready): D1 ✅ [DONE]", r_card.stdout)
+
+        r_head_card = self._run([str(SCRIPT), "F3"], cwd=str(api), check=True)
+        self.assertIn("Recovered directly from HEAD.", r_head_card.stdout)
+
+        # 2. Multi-ID Git body lookup inside discovery_session() parses each Git snapshot at most once
+        with mock.patch.object(
+            mod, "parse_tasks_in_text", wraps=mod.parse_tasks_in_text
+        ) as spy_parse:
+            with mod.discovery_session():
+                self.assertIn("Recovered directly from HEAD.", mod.recover_archived_task_body_from_git(api, "F3"))
+                self.assertIn("Historical alpha line 2.", mod.recover_archived_task_body_from_git(api, "F1"))
+                self.assertIn("Beta detail bullet.", mod.recover_archived_task_body_from_git(api, "F2"))
+                self.assertIn("Design body text.", mod.recover_archived_task_body_from_git(api, "D1"))
+                # Repeated lookup hits per-ID recovered cache directly
+                self.assertIn("Historical alpha line 1.", mod.recover_archived_task_body_from_git(api, "F1"))
+            # 1 parse for HEAD:./TODO_ARCHIVE.md + 1 parse for HEAD^:./TODO_ARCHIVE.md = 2 total
+            self.assertEqual(spy_parse.call_count, 2)
+
+        # 3. Targeted --archive --full <ID>... and --all --full <ID>... hydrate bodies,
+        #    while untargeted --archive --full / --all --overview do not query Git
+        r_arch_full_id = self._run([str(SCRIPT), "--archive", "--full", "F1"], cwd=str(api), check=True)
+        self.assertIn("Historical alpha line 2.", r_arch_full_id.stdout)
+        self.assertIn("Dependencies (ready): D1 ✅ [DONE]", r_arch_full_id.stdout)
+
+        r_all_full_ids = self._run([str(SCRIPT), "--all", "--full", "F1", "F2"], cwd=str(api), check=True)
+        self.assertIn("Historical alpha line 2.", r_all_full_ids.stdout)
+        self.assertIn("Beta detail bullet.", r_all_full_ids.stdout)
+
+        r_ws_arch_id = self._run([str(SCRIPT), "--archive", "--full", "api:F1"], cwd=str(orch), check=True)
+        self.assertIn("### ✅ [DONE] api:F1: Historical alpha feature", r_ws_arch_id.stdout)
+        self.assertIn("Historical alpha line 2.", r_ws_arch_id.stdout)
+
+        r_ws_all_id = self._run([str(SCRIPT), "--all", "--full", "api:F2"], cwd=str(orch), check=True)
+        self.assertIn("### ✅ [DONE] api:F2: Historical beta feature", r_ws_all_id.stdout)
+        self.assertIn("Beta detail bullet.", r_ws_all_id.stdout)
+
+        with mock.patch.object(
+            mod,
+            "recover_archived_task_body_from_git",
+            wraps=mod.recover_archived_task_body_from_git,
+        ) as spy_recover:
+            self._run([str(SCRIPT), "--archive", "--full"], cwd=str(api), check=True)
+            self._run([str(SCRIPT), "--all", "--overview"], cwd=str(api), check=True)
+            self._run([str(SCRIPT), "--archive", "--full"], cwd=str(orch), check=True)
+            self.assertEqual(spy_recover.call_count, 0)
 
 
 if __name__ == "__main__":

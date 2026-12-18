@@ -49,7 +49,8 @@ rules are loaded via `.context.bundle`.
   (`> - **Depends on:**` with backticked branches and/or `> - **Note:**`), and
   a free-form Markdown body (`####`+ subheadings allowed; `#`..`###` rejected
   in bodies) separated by `---` dividers (`todo --format` migrates legacy v1 or
-  mixed files in place while `src/parser.py` retains v1 read compatibility).
+  mixed files in place while `src/parser.py` retains v1 and
+  compact single-line archive read compatibility).
 - Pure parsing vs. DAG vs. rendering separation: keep `TODO.md` /
   `TODO_ARCHIVE.md` parsing and structural validation (`todo --check` in
   `src/parser.py`) free of terminal output; keep dependency graph construction

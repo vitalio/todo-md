@@ -400,7 +400,7 @@ def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
     for name, proj_dir in projects:
         p_res = proj_dir.resolve()
         act_p = active_task_path(p_res)
-        active = parse_tasks_in_text(read_if_exists(act_p), act_p.name)
+        active = parse_task_file(act_p)
         counts: dict[str, int] = {}
         for t in active:
             st = str(t["status"])

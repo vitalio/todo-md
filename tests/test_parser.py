@@ -707,5 +707,185 @@ class TestParser(TodoMdTestCase):
         self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
 
 
+    def test_compact_archive_dual_read_escaped_notes_ids_and_validation(self):
+        mod = self.todo_md_mod
+        fence = chr(96) * 3
+        self.assertEqual(mod.ARCHIVE_FULL_CARD_LIMIT, 20)
+        self.assertIsNotNone(
+            mod.COMPACT_ARCHIVE_LINE_RE.match(
+                r"- ✅ [DONE] F12: Ship compact parser — *2026-12-18, TODO\*.md* · depends: `D1`, `B1 -> B2`"
+            )
+        )
+
+        proj = self.tmp / "compact_parse_proj"
+        proj.mkdir()
+        todo_md = (
+            "### 🎯 [NEXT] F41: Active card above compact archive\n\n"
+            "> - **Depends on:** `F40`, `D9`\n\n"
+            "Active body referencing:\n\n"
+            + fence + "markdown\n"
+            "- ✅ [DONE] F999: Fenced example must not be parsed or rejected\n"
+            + fence + "\n\n"
+            "#### F888: Subheading must not count as task ID\n"
+        )
+        arch_md = (
+            "### ✅ [DONE] F40: Recent full archive card\n\n"
+            "> - **Depends on:** `D9`\n"
+            "> - **Note:** 2026-12-18, full card\n\n"
+            "Full card body preserved.\n\n"
+            "---\n\n"
+            r"- ✅ [DONE] D9: Handle ` · depends: <clauses>` & ` — *note*` — *2026-12-17, glob TODO\*.md & D\*/L\** · depends: `B4 -> P12`" + "\n"
+            "- ❌ [CANCELED] P12: Dropped prototype — *2026-12-16, superseded*\n"
+            "- ✅ [DONE] B4: Root bugfix\n"
+        )
+        (proj / "TODO.md").write_text(todo_md, encoding="utf-8")
+        (proj / "TODO_ARCHIVE.md").write_text(arch_md, encoding="utf-8")
+
+        self.assertEqual(mod.highest_ids_in_use(proj), {"F": 41, "D": 9, "P": 12, "B": 4})
+        self.assertEqual(mod.next_free_id(proj, "P"), "P13")
+        self.assertEqual(mod.next_free_id(proj, "D"), "D10")
+
+        arch_tasks = mod.parse_tasks_in_text(arch_md, "TODO_ARCHIVE.md")
+        self.assertEqual([t["id"] for t in arch_tasks], ["F40", "D9", "P12", "B4"])
+        self.assertEqual(arch_tasks[0]["body"], "Full card body preserved.")
+        d_nine = arch_tasks[1]
+        self.assertEqual(d_nine["title"], "Handle ` · depends: <clauses>` & ` — *note*`")
+        self.assertEqual(d_nine["note"], "2026-12-17, glob TODO*.md & D*/L*")
+        self.assertEqual(d_nine["body"], "")
+        self.assertEqual(d_nine["metadata"], "")
+        clauses, dep_errs = mod.parse_dependency_clauses(str(d_nine["section"]))
+        self.assertEqual(dep_errs, [])
+        self.assertEqual(clauses, [[["B4"], ["P12"]]])
+        self.assertEqual(mod.parse_task_dependencies(str(d_nine["section"])), ["B4", "P12"])
+
+        # Active TODO.md stays strictly multi-line cards in parse_tasks_in_text
+        active_with_bullet = (
+            "- ✅ [DONE] F1: Ignored standalone compact in active\n\n"
+            "### 🎯 [NEXT] F2: Real active card\n\n"
+            "- ✅ [DONE] F3: Treated as body line by active parser\n"
+        )
+        act_parsed = mod.parse_tasks_in_text(active_with_bullet, "TODO.md")
+        self.assertEqual([t["id"] for t in act_parsed], ["F2"])
+        self.assertIn("- ✅ [DONE] F3:", str(act_parsed[0]["body"]))
+
+        # Both default TODO_ARCHIVE.md and standalone -f <stem>_ARCHIVE.md pass --check
+        self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+        custom_act = self.tmp / "roadmap.md"
+        custom_arch = self.tmp / "roadmap_ARCHIVE.md"
+        custom_act.write_text("### 🎯 [NEXT] F2: Custom active\n\n> - **Depends on:** `F1`\n", encoding="utf-8")
+        custom_arch.write_text("- ✅ [DONE] F1: Custom compact prereq — *2026-12-18*\n", encoding="utf-8")
+        self._run([str(SCRIPT), "-f", str(custom_act), "--check"], check=True)
+
+        # Validation negative cases across TODO.md and TODO_ARCHIVE.md
+        bad_dir = self.tmp / "compact_bad_proj"
+        bad_dir.mkdir()
+        clean_todo = "### 🎯 [NEXT] F10: Clean active\n\nActive body.\n"
+        bad_cases = [
+            (
+                "compact_in_todo_top",
+                "- ✅ [DONE] F1: Compact in active\n",
+                "",
+                "compact single-line task F1 is not allowed in TODO.md",
+            ),
+            (
+                "compact_in_todo_after_card",
+                clean_todo + "\n- ✅ [DONE] F1: Compact below active card\n",
+                "",
+                "compact single-line task F1 is not allowed in TODO.md",
+            ),
+            (
+                "mismatched_emoji",
+                clean_todo,
+                "- ❌ [DONE] F1: Wrong emoji — *2026-12-18*\n",
+                "mismatched emoji ❌ for status [DONE]",
+            ),
+            (
+                "non_archived_status",
+                clean_todo,
+                "- 🎯 [NEXT] F1: Active status in archive\n",
+                "non-archived status [NEXT] on task F1 in TODO_ARCHIVE.md",
+            ),
+            (
+                "duplicate_id_across_files",
+                clean_todo,
+                "- ✅ [DONE] F10: Duplicate of active ID\n",
+                "duplicate task ID F10",
+            ),
+            (
+                "duplicate_id_in_compact_archive",
+                clean_todo,
+                "- ✅ [DONE] F1: First\n- ❌ [CANCELED] F1: Second\n",
+                "duplicate task ID F1",
+            ),
+            (
+                "unbalanced_parens_title",
+                clean_todo,
+                "- ✅ [DONE] F1: Broken (paren title — *2026-12-18*\n",
+                "truncated/malformed task heading title",
+            ),
+            (
+                "unbalanced_brackets_title",
+                clean_todo,
+                "- ✅ [DONE] F1: Broken [bracket title — *2026-12-18*\n",
+                "truncated/malformed task heading title",
+            ),
+            (
+                "unclosed_note_asterisk",
+                clean_todo,
+                "- ✅ [DONE] F1: Title — *2026-12-18 unclosed\n",
+                "truncated/malformed task heading title",
+            ),
+            (
+                "unpaired_backtick_in_title",
+                clean_todo,
+                "- ✅ [DONE] F1: Title `unclosed — *2026-12-18* · depends: `F2`\n- ✅ [DONE] F2: Dep\n",
+                "unpaired inline backtick",
+            ),
+            (
+                "unpaired_backtick_in_note",
+                clean_todo,
+                "- ✅ [DONE] F1: Title — *2026-12-18 `unclosed* · depends: `F2`\n- ✅ [DONE] F2: Dep\n",
+                "unpaired inline backtick",
+            ),
+            (
+                "empty_depends_suffix",
+                clean_todo,
+                "- ✅ [DONE] F1: Title · depends:\n",
+                "dependency syntax error: empty Depends on: line",
+            ),
+            (
+                "malformed_depends_clause",
+                clean_todo,
+                "- ✅ [DONE] F1: Title · depends: `F2 ->`\n- ✅ [DONE] F2: Dep\n",
+                "dependency syntax error",
+            ),
+            (
+                "missing_depends_ref",
+                clean_todo,
+                "- ✅ [DONE] F1: Title · depends: `F99`\n",
+                "depends on missing task 'F99'",
+            ),
+            (
+                "orphan_line_after_compact_entry",
+                clean_todo,
+                "- ✅ [DONE] F1: Compact entry\nStray body line that must not be swallowed.\n",
+                "orphan line outside task entries",
+            ),
+            (
+                "orphan_line_before_first_task",
+                clean_todo,
+                "Stray preamble line\n- ✅ [DONE] F1: Compact entry\n",
+                "orphan line outside task entries",
+            ),
+        ]
+        for label, t_txt, a_txt, expected_err in bad_cases:
+            with self.subTest(label=label):
+                (bad_dir / "TODO.md").write_text(t_txt, encoding="utf-8")
+                (bad_dir / "TODO_ARCHIVE.md").write_text(a_txt, encoding="utf-8")
+                r_bad = self._run([str(SCRIPT), "--check"], cwd=str(bad_dir))
+                self.assertNotEqual(r_bad.returncode, 0, msg=r_bad.stdout)
+                self.assertIn(expected_err, r_bad.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -507,7 +507,7 @@ def find_newly_unblocked_tasks(
             if proj_has_cfg
             else _project_dir_path(proj_dir)
         )
-        for t in parse_tasks_in_text(read_if_exists(todo_path), todo_path.name):
+        for t in parse_task_file(todo_path):
             tid = str(t["id"]).upper()
             if proj_dir == comp_res and tid == comp_tid:
                 continue
@@ -545,3 +545,124 @@ def find_newly_unblocked_tasks(
                     seen_refs.add(label)
                     unblocked.append(label)
     return unblocked
+
+
+def _validate_task_dependency_graph(
+    base_dir: Path,
+    todo_path: Path,
+    arch_path: Path,
+    parsed_by_path: dict[Path, list[dict[str, object]]],
+    local_ids: set[str],
+    explicit_dir: str | None = None,
+) -> list[str]:
+    errors: list[str] = []
+    ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir)
+    is_orchestrator = has_todo_projects_config(base_dir, explicit_dir=explicit_dir)
+    shared = _ACTIVE_DISCOVERY
+    task_cache: dict[Path, dict[str, dict[str, object]]] = (
+        shared.task_maps if shared is not None else {}
+    )
+    b_res_val = base_dir.resolve()
+    if is_todo_project(b_res_val) and b_res_val not in task_cache:
+        local_map: dict[str, dict[str, object]] = {}
+        for fpath in (todo_path, arch_path):
+            for pt in parsed_by_path.get(fpath, []):
+                local_map[str(pt["id"]).upper()] = pt
+        task_cache[b_res_val] = local_map
+
+    def _proj_task_ids(proj_dir: Path) -> dict[str, dict[str, object]]:
+        p_res = proj_dir.resolve()
+        if p_res not in task_cache:
+            mapping: dict[str, dict[str, object]] = {}
+            if is_todo_project(p_res):
+                for pt in collect_all_tasks(p_res):
+                    mapping[str(pt["id"]).upper()] = pt
+            task_cache[p_res] = mapping
+        return task_cache[p_res]
+
+    for fpath in (todo_path, arch_path):
+        if fpath not in parsed_by_path:
+            continue
+        fname = fpath.name
+        is_active_file = fpath == todo_path
+        for t in parsed_by_path[fpath]:
+            sec = str(t["section"])
+            if not is_active_file and not COMPACT_ARCHIVE_LINE_RE.match(sec):
+                continue
+            tid = str(t["id"]).upper()
+            lineno = int(t["line"])
+            clauses, syntax_errs = parse_dependency_clauses(sec)
+            for serr in syntax_errs:
+                errors.append(f"{fname}:{lineno}: task {tid} has dependency syntax error: {serr}")
+            checked_refs: set[str] = set()
+            for clause in clauses:
+                for stage in clause:
+                    for ref in stage:
+                        if ref in checked_refs:
+                            continue
+                        checked_refs.add(ref)
+                        pm = PROJECT_TASK_RE.match(ref)
+                        if pm:
+                            proj_name = pm.group(1).strip().replace("\\", "/").strip("/")
+                            target_tid = pm.group(2).upper()
+                            if not proj_name or ".." in proj_name.split("/"):
+                                errors.append(f"{fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+                                continue
+                            if not is_orchestrator:
+                                errors.append(
+                                    f"{fname}:{lineno}: task {tid} has cross-project dependency {ref!r} in a "
+                                    "non-orchestrator repository (keep cross-project dependencies in the "
+                                    "workspace orchestrator repository with .todo_projects)"
+                                )
+                                continue
+                            ext_dir = lookup_external_alias(base_dir, ws_root, proj_name)
+                            target_dir = canonical_project_target(ext_dir) if ext_dir is not None else None
+                            if target_dir is None or not is_todo_project(target_dir):
+                                errors.append(f"{fname}:{lineno}: task {tid} depends on unknown project in {ref!r}")
+                                continue
+                            if target_tid not in _proj_task_ids(target_dir):
+                                errors.append(f"{fname}:{lineno}: task {tid} depends on missing task {ref!r}")
+                            elif target_dir == b_res_val and target_tid == tid:
+                                errors.append(f"{fname}:{lineno}: task {tid} cannot depend on itself")
+                        elif re.fullmatch(r"[A-Za-z]\d+", ref):
+                            target_tid = ref.upper()
+                            if target_tid == tid:
+                                errors.append(f"{fname}:{lineno}: task {tid} cannot depend on itself")
+                            elif target_tid not in local_ids:
+                                errors.append(f"{fname}:{lineno}: task {tid} depends on missing task {ref!r}")
+                        else:
+                            errors.append(f"{fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
+            if is_active_file and is_orchestrator:
+                for clause in clauses:
+                    if len(clause) < 2:
+                        continue
+                    stage_infos: list[tuple[str, bool, str]] = []
+                    for stage in clause:
+                        for ref in stage:
+                            pm = PROJECT_TASK_RE.match(ref)
+                            if pm:
+                                p_name = pm.group(1).strip().replace("\\", "/").strip("/")
+                                r_tid = pm.group(2).upper()
+                                ext_d = lookup_external_alias(base_dir, ws_root, p_name)
+                                t_dir = canonical_project_target(ext_d) if ext_d is not None else None
+                                is_local_orch = t_dir == b_res_val
+                            else:
+                                r_tid = ref.upper()
+                                is_local_orch = True
+                            stage_infos.append((ref, is_local_orch, r_tid))
+                    for i, (left_ref, left_local, left_tid) in enumerate(stage_infos):
+                        if not left_local or left_tid.startswith("D"):
+                            continue
+                        for right_ref, right_local, _ in stage_infos[i + 1 :]:
+                            if not right_local:
+                                errors.append(
+                                    f"{fname}:{lineno}: task {tid} has non-D* orchestrator coordination task "
+                                    f"{left_ref} before child task {right_ref} in '->' sequence "
+                                    "(child repositories must not be blocked by parent coordination tasks)"
+                                )
+                                break
+            if clauses:
+                dag = build_dependency_dag(base_dir, base_dir, tid, explicit_dir=explicit_dir, stop_at_done=False)
+                if dag["cycle"]:
+                    errors.append(f"{fname}:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}")
+    return errors

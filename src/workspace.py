@@ -141,6 +141,17 @@ def is_archive_task_file(directory: Path, filename: str) -> bool:
     return filename == archive_task_filename(directory)
 
 
+def _is_archive_filename(filename: str) -> bool:
+    name = Path(filename).name
+    if _ACTIVE_FILE_PAIR is not None:
+        if name == _ACTIVE_FILE_PAIR[0].name:
+            return False
+        if name == _ACTIVE_FILE_PAIR[1].name:
+            return True
+    up = name.upper()
+    return up == "TODO_ARCHIVE.MD" or up.endswith("_ARCHIVE.MD")
+
+
 def effective_config_dir(base_dir: Path) -> Path:
     b_res = _project_dir_path(base_dir)
     if (
@@ -261,8 +272,11 @@ class _DiscoveryCache:
         self.ambiguous_names = {}
         self.display_names = {}
         self.configured_entries = {}
+        self.file_tasks = {}
         self.task_maps = {}
         self.chain_dags = {}
+        self.git_blob_tasks = {}
+        self.git_recovered_bodies = {}
 
 _ACTIVE_DISCOVERY = None
 

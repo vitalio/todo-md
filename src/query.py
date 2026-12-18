@@ -348,6 +348,7 @@ def _show_tasks(
             if t is None:
                 sys.stderr.write(f"{prog_name()}: task {tid.strip().upper()!r} not found in TODO*.md under {tdir}\n")
                 return 1
+            t = _hydrate_archived_task(p_res, t, canonicalize_compact=True)
             if pat is not None and not task_matches_pattern(t, pat, p_res, project_label=plabel):
                 continue
             matched.append((p_res, t))

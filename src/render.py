@@ -53,7 +53,7 @@ def format_ids_summary(top: dict[str, int]) -> str:
 
 
 def _inject_heading_project_prefix(heading_line: str, proj_prefix: str) -> str:
-    m = HEADING_RE.match(heading_line)
+    m = HEADING_RE.match(heading_line) or COMPACT_ARCHIVE_LINE_RE.match(heading_line)
     if not m:
         return heading_line
     return f"{heading_line[:m.start(3)]}{proj_prefix}:{m.group(3)}{heading_line[m.end(3):]}"
@@ -66,7 +66,10 @@ def _format_task_for_summary(
     proj_prefix: str | None = None,
     context_dir: Path | None = None,
     explicit_dir: str | None = None,
+    hydrate_archived: bool = False,
 ) -> str:
+    if hydrate_archived and base_dir is not None:
+        task = _hydrate_archived_task(base_dir, task, canonicalize_compact=True)
     raw_sec = str(task["section"]).rstrip()
     sec = raw_sec
     tid = str(task["id"])
@@ -141,9 +144,8 @@ def cmd_summary(
     if not todo_path.is_file() and not (archive and arch_path.is_file()):
         sys.stderr.write(f"{prog_name()}: no {act_fname} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
-    todo_text = read_if_exists(todo_path).rstrip()
-    active_tasks = parse_tasks_in_text(todo_text, act_fname) if todo_path.is_file() else []
-    arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), arch_fname) if arch_path.is_file() else []
+    active_tasks = parse_task_file(todo_path) if todo_path.is_file() else []
+    arch_tasks = parse_task_file(arch_path) if arch_path.is_file() else []
     top = highest_ids_in_use(base_dir)
 
     status_set: frozenset[str] | None = None
@@ -244,6 +246,7 @@ def cmd_summary(
                 t,
                 full=(full or (not has_expanded and idx == 0)),
                 base_dir=base_dir,
+                hydrate_archived=(has_target_filter and is_m),
             )
             if search_pat is not None and is_m:
                 txt = _highlight_search_matches(txt, search_pat, use_color=use_color)
@@ -321,8 +324,8 @@ def cmd_workspace_summary(
         if not focused and proj_set is not None and p_res not in proj_set:
             continue
         p_act, p_arch = task_file_pair_for_dir(proj_dir)
-        active = parse_tasks_in_text(read_if_exists(p_act), p_act.name)
-        arch = parse_tasks_in_text(read_if_exists(p_arch), p_arch.name)
+        active = parse_task_file(p_act)
+        arch = parse_task_file(p_arch)
         if archive or only_arch_st:
             pool = arch
         elif include_done or has_arch_st:
@@ -386,6 +389,7 @@ def cmd_workspace_summary(
                 proj_prefix=name,
                 context_dir=b_res,
                 explicit_dir=explicit_dir,
+                hydrate_archived=(has_target_filter and is_m),
             )
             if search_pat is not None and is_m:
                 txt = _highlight_search_matches(txt, search_pat, use_color=use_color)
@@ -429,6 +433,7 @@ def format_task_card(
     context_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> str:
+    t = _hydrate_archived_task(base_dir, t, canonicalize_compact=True)
     tid = str(t["id"]).upper()
     prefix = _task_prefix(tid)
     status = str(t.get("status", "")).upper()
@@ -485,6 +490,7 @@ def cmd_show(
         }
     t = task_cache[p_res].get(target)
     if t is not None:
+        t = _hydrate_archived_task(base_dir, t, canonicalize_compact=True)
         pat = compile_search_pattern(search) if search is not None else None
         if pat is not None and not task_matches_pattern(t, pat, base_dir, project_label=project_label):
             sys.stderr.write(f"{prog_name()}: no tasks match {search!r}\n")
@@ -515,6 +521,89 @@ def _format_next_id_ref(
     if is_todo_project(b_res) and ndir == b_res:
         return ntid
     return f"{project_display_name(ndir, ws_root.resolve(), b_res)}:{ntid}"
+
+
+def resolve_last_task_id(
+    base_dir: Path,
+    filt: str | frozenset[str] | None = None,
+    prefix: str | None = None,
+    ready: bool = False,
+    search: str | None = None,
+    archive: bool = False,
+    include_done: bool = False,
+    task_ids: set[str] | None = None,
+    project_label: str | None = None,
+) -> str | None:
+    status_set: frozenset[str] | None = None
+    mode_archive = archive
+    mode_all = include_done
+    if isinstance(filt, (set, frozenset)):
+        status_set = frozenset(s.strip().upper() for s in filt if s.strip())
+    elif isinstance(filt, str) and filt.strip():
+        mode = filt.strip().upper()
+        if mode == "ARCHIVE":
+            mode_archive = True
+        elif mode == "ALL":
+            mode_all = True
+        elif mode not in VALID_STATUSES:
+            raise SystemExit(
+                f"{prog_name()}: unknown status or filter {filt!r}; expected {', '.join(VALID_STATUSES)}, or archive"
+            )
+        else:
+            status_set = frozenset({mode})
+    elif not mode_archive and not mode_all and prefix is None and not ready and search is None and not task_ids:
+        status_set = frozenset({"NEW"})
+
+    wanted_prefix = prefix.strip().upper() if prefix is not None else None
+    search_pat = compile_search_pattern(search) if search is not None else None
+
+    def _matches(t: dict[str, object]) -> bool:
+        tid_up = str(t["id"]).upper()
+        st_up = str(t["status"]).upper()
+        if task_ids and tid_up not in task_ids:
+            return False
+        if status_set is not None and st_up not in status_set:
+            return False
+        if wanted_prefix is not None and not _task_matches_prefix(t, wanted_prefix):
+            return False
+        if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _is_task_blocked(base_dir, t)):
+            return False
+        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir, project_label=project_label):
+            return False
+        return True
+
+    only_arch_statuses = bool(status_set and status_set <= {"DONE", "CANCELED"})
+    has_arch_statuses = bool(status_set and (status_set & {"DONE", "CANCELED"}))
+
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    act_fname, arch_fname = todo_path.name, arch_path.name
+
+    if mode_archive or only_arch_statuses:
+        if not arch_path.is_file():
+            return None
+        arch_tasks = parse_task_file(arch_path)
+        for t in arch_tasks:
+            if _matches(t):
+                return str(t["id"]).upper()
+        return None
+
+    candidates: list[dict[str, object]] = []
+    if todo_path.is_file():
+        candidates.extend(parse_task_file(todo_path))
+    if mode_all or has_arch_statuses:
+        if arch_path.is_file():
+            candidates.extend(parse_task_file(arch_path))
+
+    matching = [t for t in candidates if _matches(t)]
+    if not matching:
+        return None
+    if status_set is not None and status_set <= {"WIP", "NEXT"}:
+        return str(matching[0]["id"]).upper()
+    if status_set is None and matching[0]["file"] == act_fname and str(matching[0]["status"]) in ("WIP", "NEXT"):
+        return str(matching[0]["id"]).upper()
+    if matching[0]["file"] == arch_fname:
+        return str(matching[0]["id"]).upper()
+    return str(matching[-1]["id"]).upper()
 
 
 @_discovery_scoped

@@ -382,11 +382,11 @@ def cmd_chain(
         for p_dir in proj_filter_set:
             p_act, p_arch = task_file_pair_for_dir(p_dir)
             if p_arch.is_file():
-                for t in parse_tasks_in_text(read_if_exists(p_arch), p_arch.name):
+                for t in parse_task_file(p_arch):
                     if str(t["status"]) == "DONE" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
                         overall_done += 1
             if p_act.is_file():
-                for t in parse_tasks_in_text(read_if_exists(p_act), p_act.name):
+                for t in parse_task_file(p_act):
                     if str(t["status"]) == "REVIEW" and (wanted_prefix is None or _task_matches_prefix(t, wanted_prefix)):
                         overall_review += 1
     else:

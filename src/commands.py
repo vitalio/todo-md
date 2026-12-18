@@ -486,6 +486,10 @@ def _edit_single_task(
                 has_explicit_depends=(depends_clauses is not None),
             )
         else:
+            if (fname == arch_fname or status in ("DONE", "CANCELED")) and not old_prose:
+                recovered_body = recover_archived_task_body_from_git(base_dir, tid)
+                if recovered_body:
+                    old_prose = recovered_body.splitlines()
             final_body_lines = old_prose
 
         if depends_clauses is not None:
@@ -613,6 +617,10 @@ def _append_single_task(
         status = str(t["status"])
         base_title = str(t["title"])
         old_deps, old_note, extra_meta, old_prose = _extract_existing_card_components(t)
+        if (_is_archive_filename(fname) or status in ("DONE", "CANCELED")) and not old_prose:
+            recovered_body = recover_archived_task_body_from_git(base_dir, tid)
+            if recovered_body:
+                old_prose = recovered_body.splitlines()
         appended_lines = body_text.splitlines()
         combined_prose = [*old_prose, "", *appended_lines] if old_prose else appended_lines
         new_sec = _build_card_lines(
@@ -678,9 +686,20 @@ def _rewrite_depends_text(
         if in_fence:
             continue
         m = DEPENDS_LINE_RE.match(line)
-        if not m:
+        cm = None if m else COMPACT_ARCHIVE_LINE_RE.match(line)
+        compact_dep_start: int | None = None
+        if m:
+            raw_rhs = m.group(1)
+        elif cm:
+            tail_str = line[cm.start(4) :]
+            tail_masked = _mask_inline_code_same_length(tail_str)
+            m_dep = _COMPACT_DEPENDS_SUFFIX_RE.search(tail_masked)
+            if not m_dep:
+                continue
+            compact_dep_start = cm.start(4) + m_dep.start()
+            raw_rhs = _unwrap_single_code_span(tail_str[m_dep.start(1) :].strip())
+        else:
             continue
-        raw_rhs = m.group(1)
         sub_clauses = re.split(r"[,;\r\n]+", raw_rhs)
         parsed_branches: list[list[list[str]]] = []
         valid_line = True
@@ -717,7 +736,12 @@ def _rewrite_depends_text(
                 new_stages.append(new_stage)
             branch_strs.append(" -> ".join(", ".join(st) for st in new_stages))
         if line_changed:
-            dep_line = _format_depends_meta_line(branch_strs)
+            if compact_dep_start is not None:
+                joined_compact = ", ".join(f"`{c}`" for c in branch_strs)
+                prefix_part = line[:compact_dep_start].rstrip()
+                dep_line = f"{prefix_part} · depends: {joined_compact}"
+            else:
+                dep_line = _format_depends_meta_line(branch_strs)
             if dep_line is not None and lines[idx] != dep_line:
                 lines[idx] = dep_line
                 changed = True
@@ -761,15 +785,28 @@ def _rewrite_project_tasks_and_deps(
             )
             if id_changed or dep_changed:
                 file_changed = True
-                mut_task = dict(t)
-                mut_task["id"] = new_tid
-                mut_task["section"] = rewritten_sec
-                updated_secs.append("\n".join(_canonicalize_task_dict(mut_task)))
+                if _is_compact_section(rewritten_sec):
+                    cm_line = COMPACT_ARCHIVE_LINE_RE.match(rewritten_sec)
+                    if id_changed and cm_line:
+                        rewritten_sec = (
+                            f"{rewritten_sec[:cm_line.start(3)]}{new_tid}"
+                            f"{rewritten_sec[cm_line.end(3):]}"
+                        )
+                    updated_secs.append(rewritten_sec)
+                else:
+                    mut_task = dict(t)
+                    mut_task["id"] = new_tid
+                    mut_task["section"] = rewritten_sec
+                    updated_secs.append("\n".join(_canonicalize_task_dict(mut_task)))
             else:
                 updated_secs.append(str(t["section"]))
         if file_changed:
             final_secs = [
-                "\n".join(_canonicalize_task_dict(t))
+                (
+                    str(t["section"])
+                    if _is_compact_section(str(t["section"]))
+                    else "\n".join(_canonicalize_task_dict(t))
+                )
                 if idx_s < len(tasks) and updated_secs[idx_s] == str(tasks[idx_s]["section"])
                 else updated_secs[idx_s]
                 for idx_s, t in enumerate(tasks)
@@ -902,7 +939,7 @@ def cmd_format(
                 continue
             if in_fence:
                 continue
-            if HEADING_RE.match(line):
+            if HEADING_RE.match(line) or (p == arch_p and COMPACT_ARCHIVE_LINE_RE.match(line)):
                 break
             if line.strip():
                 errors, _ = validate_all(base_dir, explicit_dir=explicit_dir)

@@ -586,7 +586,7 @@ def plan_execution_chains(
                 mtime_ns = arch_path.stat().st_mtime_ns
             except OSError:
                 mtime_ns = 0
-            for t in parse_tasks_in_text(read_if_exists(arch_path), arch_path.name):
+            for t in parse_task_file(arch_path):
                 if str(t["status"]) == "DONE":
                     top_cands.append((mtime_ns, -s_idx, (p_res, str(t["id"]).upper())))
                     break

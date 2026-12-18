@@ -638,5 +638,100 @@ class TestTransitions(TodoMdTestCase):
         self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
 
 
+    def test_reopen_compact_archived_tasks_recovers_git_body_and_handles_missing_or_shallow_git(self):
+        mod = self.todo_md_mod
+        repo = self.tmp / "reopen_git_compact"
+        repo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+
+        # Commit 1: F2 has its full body in TODO.md; F1 has its full body in TODO_ARCHIVE.md
+        (repo / "TODO.md").write_text(
+            "### 🔎 [REVIEW] F2: Direct compact from active\n\n"
+            "Direct active body line 1.\n"
+            "Direct active body line 2.\n",
+            encoding="utf-8",
+        )
+        (repo / "TODO_ARCHIVE.md").write_text(
+            "### ✅ [DONE] F1: Compacted from archive\n\n"
+            "> - **Depends on:** `D1`\n"
+            "> - **Note:** 2026-12-17, sha111\n\n"
+            "Archived card body line 1.\n"
+            "Archived card body line 2.\n\n"
+            "---\n\n"
+            "- ✅ [DONE] D1: Base design — *2026-12-16*\n",
+            encoding="utf-8",
+        )
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Initial active and archive cards"], cwd=str(repo), check=True)
+
+        # Commit 2: both F2 and F1 are now compact single-line entries in TODO_ARCHIVE.md
+        compact_arch = (
+            "- ✅ [DONE] F2: Direct compact from active — *2026-12-18, sha222*\n"
+            "- ✅ [DONE] F1: Compacted from archive — *2026-12-17, sha111* · depends: `D1`\n"
+            "- ❌ [CANCELED] B1: Remaining compact — *2026-12-15, dropped* · depends: `D1`\n"
+            "- ✅ [DONE] D1: Base design — *2026-12-16*\n"
+        )
+        (repo / "TODO.md").write_text("", encoding="utf-8")
+        (repo / "TODO_ARCHIVE.md").write_text(compact_arch, encoding="utf-8")
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Compact archive entries"], cwd=str(repo), check=True)
+
+        # Create a shallow --depth 1 clone and a .git-less copy before mutating repo
+        shallow_repo = self.tmp / "shallow_compact_clone"
+        self._run_subprocess(
+            ["git", "clone", "--depth", "1", f"file://{repo.resolve()}", str(shallow_repo)],
+            check=True,
+        )
+        nogit_repo = self.tmp / "nogit_compact_dir"
+        nogit_repo.mkdir()
+        (nogit_repo / "TODO.md").write_text("", encoding="utf-8")
+        (nogit_repo / "TODO_ARCHIVE.md").write_text(compact_arch, encoding="utf-8")
+
+        # 1. Full Git repo: --rename updates compact IDs & depends in place without --- explosion,
+        #    and --reopen recovers bodies from both historical TODO_ARCHIVE.md (F1) and TODO.md (F2)
+        self._run([str(SCRIPT), "--rename", "D1", "D5"], cwd=str(repo), check=True)
+        renamed_arch = (repo / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertIn("- ✅ [DONE] F1: Compacted from archive — *2026-12-17, sha111* · depends: `D5`", renamed_arch)
+        self.assertIn("- ✅ [DONE] D5: Base design — *2026-12-16*", renamed_arch)
+        self.assertNotIn("---", renamed_arch)
+
+        self._run([str(SCRIPT), "--reopen", "F1"], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--reopen", "F2", "--next"], cwd=str(repo), check=True)
+        reopened_todo = (repo / "TODO.md").read_text(encoding="utf-8")
+        remaining_arch = (repo / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertIn("### 🎯 [NEXT] F2: Direct compact from active", reopened_todo)
+        self.assertIn("Direct active body line 2.", reopened_todo)
+        self.assertIn("### ⚪ [NEW] F1: Compacted from archive", reopened_todo)
+        self.assertIn("> - **Depends on:** `D5`", reopened_todo)
+        self.assertIn("Archived card body line 2.", reopened_todo)
+        self.assertNotIn("sha111", reopened_todo)
+        self.assertNotIn("sha222", reopened_todo)
+        self.assertEqual(
+            remaining_arch,
+            "- ❌ [CANCELED] B1: Remaining compact — *2026-12-15, dropped* · depends: `D5`\n"
+            "- ✅ [DONE] D5: Base design — *2026-12-16*\n",
+        )
+        self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
+
+        # 2. Missing .git fallback: zero subprocess calls, clean reopen preserving metadata
+        with mock.patch.object(mod.subprocess, "run") as mock_subproc:
+            self.assertEqual(mod.recover_archived_task_body_from_git(nogit_repo, "F1"), "")
+            self._run([str(SCRIPT), "--reopen", "F1", "--next"], cwd=str(nogit_repo), check=True)
+            self.assertEqual(mock_subproc.call_count, 0)
+        nogit_todo = (nogit_repo / "TODO.md").read_text(encoding="utf-8")
+        self.assertIn("### 🎯 [NEXT] F1: Compacted from archive", nogit_todo)
+        self.assertIn("> - **Depends on:** `D1`", nogit_todo)
+        self._run([str(SCRIPT), "--check"], cwd=str(nogit_repo), check=True)
+
+        # 3. Shallow --depth 1 clone fallback: missing parent commit falls back cleanly with empty stderr
+        self.assertEqual(mod.recover_archived_task_body_from_git(shallow_repo, "F1"), "")
+        r_shallow = self._run([str(SCRIPT), "--reopen", "F1"], cwd=str(shallow_repo), check=True)
+        self.assertEqual(r_shallow.stderr, "")
+        self.assertIn("### ⚪ [NEW] F1: Compacted from archive", (shallow_repo / "TODO.md").read_text(encoding="utf-8"))
+        self._run([str(SCRIPT), "--check"], cwd=str(shallow_repo), check=True)
+
+
 if __name__ == "__main__":
     unittest.main()

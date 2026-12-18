@@ -54,13 +54,17 @@ SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE"})
 
 TASK_FILES = ("TODO.md", "TODO_ARCHIVE.md")
 
+ARCHIVE_FULL_CARD_LIMIT = 20
 HEADING_RE = re.compile(
     r"^(?:#|###)\s+(🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
+)
+COMPACT_ARCHIVE_LINE_RE = re.compile(
+    r"^-\s+(🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
 )
 STALE_COMPLETION_NOTE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:\b|$)")
 STATUS_TOKEN_PAT = r"(?:(?:🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+)?`?\[(?:WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?"
 ANY_ID_RE = re.compile(
-    rf"^(?:(?:#|###)\s+(?:{STATUS_TOKEN_PAT}\s+|[-*o?+c]\s+)?|(?:- \[[ xX~]\]\s+(?:{STATUS_TOKEN_PAT}\s+)?|- |[*o?+c] ))([A-Z]\d+)\b"
+    rf"^(?:(?:#|###)\s+(?:{STATUS_TOKEN_PAT}\s+|[-*o?+c]\s+)?|(?:- \[[ xX~]\]\s+(?:{STATUS_TOKEN_PAT}\s+)?|-\s+(?:{STATUS_TOKEN_PAT}\s+)?|[*o?+c] ))([A-Z]\d+)\b"
 )
 PROJECT_TASK_RE = re.compile(r"^(.+?):([A-Za-z]\d+)$")
 DEPENDS_LINE_RE = re.compile(

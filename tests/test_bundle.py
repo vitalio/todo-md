@@ -674,5 +674,75 @@ class TestBundle(TodoMdTestCase):
         self.assertNotIn("\n---", body_hold)
 
 
+    def test_compact_archived_task_bundles_hydrate_git_bodies_and_fallback_without_git(self):
+        repo = self.tmp / "bundle_git_compact"
+        repo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+
+        (repo / "TODO.md").write_text("### 🎯 [NEXT] F3: Open item\n\nOpen.\n", encoding="utf-8")
+        (repo / "TODO_ARCHIVE.md").write_text(
+            "### ✅ [DONE] F2: Bundled beta\n\n"
+            "> - **Note:** 2026-12-18, b222\n\n"
+            "Recovered beta bundle prose.\n\n"
+            "---\n\n"
+            "### ✅ [DONE] F1: Bundled alpha\n\n"
+            "> - **Depends on:** `D1`\n"
+            "> - **Note:** 2026-12-17, a111\n\n"
+            "Recovered alpha bundle prose.\n\n"
+            "---\n\n"
+            "### ✅ [DONE] D1: Bundled design\n\n"
+            "> - **Note:** 2026-12-16, d000\n\n"
+            "Recovered design prose.\n",
+            encoding="utf-8",
+        )
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Full archived cards"], cwd=str(repo), check=True)
+
+        compact_arch = (
+            "- ✅ [DONE] F2: Bundled beta — *2026-12-18, b222*\n"
+            "- ✅ [DONE] F1: Bundled alpha — *2026-12-17, a111* · depends: `D1`\n"
+            "- ✅ [DONE] D1: Bundled design — *2026-12-16, d000*\n"
+        )
+        (repo / "TODO_ARCHIVE.md").write_text(compact_arch, encoding="utf-8")
+        self._run_subprocess(["git", "add", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Compact archive"], cwd=str(repo), check=True)
+
+        # Single-task bundle (-B F1) hydrates full card & body while keeping TODO_ARCHIVE.md untouched
+        r_single = self._run([str(SCRIPT), "-B", "F1"], cwd=str(repo), check=True)
+        h_single, p_single = self._parse(r_single.stdout)
+        self.assertEqual(h_single["Task"], "F1")
+        self.assertEqual(h_single["Status"], "DONE")
+        self.assertEqual(h_single["Title"], "Bundled alpha")
+        self.assertEqual(p_single[1][0]["name"], "TODO_ARCHIVE.md:F1")
+        self.assertIn("### ✅ [DONE] F1: Bundled alpha", p_single[1][1])
+        self.assertIn("Recovered alpha bundle prose.", p_single[1][1])
+        self.assertIn("Dependencies (ready): D1 ✅ [DONE]", p_single[1][1])
+        self.assertEqual((repo / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), compact_arch)
+
+        # Multi-task bundle (-B F1 F2) hydrates both cards and parses the historical Git blob once
+        r_multi = self._run([str(SCRIPT), "-B", "F1", "F2"], cwd=str(repo), check=True)
+        h_multi, p_multi = self._parse(r_multi.stdout)
+        self.assertEqual(h_multi["Task"], "F1,F2")
+        self.assertEqual(h_multi["Status"], "DONE")
+        self.assertEqual(p_multi[1][0]["name"], "TODO_ARCHIVE.md:F1,F2")
+        self.assertIn("Recovered alpha bundle prose.", p_multi[1][1])
+        self.assertIn("Recovered beta bundle prose.", p_multi[1][1])
+
+        # Fallback without .git succeeds cleanly and emits canonical card metadata & dependency footer
+        nogit = self.tmp / "bundle_nogit_compact"
+        nogit.mkdir()
+        (nogit / "TODO.md").write_text("### 🎯 [NEXT] F3: Active\n", encoding="utf-8")
+        (nogit / "TODO_ARCHIVE.md").write_text(compact_arch, encoding="utf-8")
+        r_ng = self._run([str(SCRIPT), "-B", "F1"], cwd=str(nogit), check=True)
+        h_ng, p_ng = self._parse(r_ng.stdout)
+        self.assertEqual(h_ng["Task"], "F1")
+        self.assertEqual(h_ng["Status"], "DONE")
+        self.assertIn("### ✅ [DONE] F1: Bundled alpha", p_ng[1][1])
+        self.assertIn("> - **Note:** 2026-12-17, a111", p_ng[1][1])
+        self.assertIn("Dependencies (ready): D1 ✅ [DONE]", p_ng[1][1])
+
+
 if __name__ == "__main__":
     unittest.main()

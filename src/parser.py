@@ -7,6 +7,77 @@ META_BLOCKQUOTE_LINE_RE = re.compile(r"^\s*>\s*[-*](?:\s|$)")
 HR_DIVIDER_RE = re.compile(r"^\s*---+\s*$")
 _BODY_FORBIDDEN_HEADING_RE = re.compile(r"^\s*(#{1,3})(?:\s|$)")
 _SINGLE_LINE_BLOCK_RE = re.compile(r"^\s*(?:#+(?:\s|$)|>|---+\s*$)")
+_COMPACT_DEPENDS_SUFFIX_RE = re.compile(r"(?:^|\s+)·\s+depends:(.*)$", re.IGNORECASE)
+_COMPACT_NOTE_SUFFIX_RE = re.compile(r"^(.*?)\s+—\s+\*((?:\\.|[^*\\])+)\*\s*$")
+
+
+def _mask_inline_code_same_length(text: str) -> str:
+    if "`" not in text:
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch != "`":
+            out.append(ch)
+            i += 1
+            continue
+        run_start = i
+        while i < n and text[i] == "`":
+            i += 1
+        tick_len = i - run_start
+        close_idx = _find_closing_backtick_run(text, i, tick_len)
+        if close_idx is not None:
+            span_len = close_idx + tick_len - run_start
+            out.append("`" + "C" * max(0, span_len - 2) + ("`" if span_len >= 2 else ""))
+            i = close_idx + tick_len
+        else:
+            out.append("`" * tick_len)
+    return "".join(out)
+
+
+def _split_compact_archive_tail(raw_tail: str) -> tuple[str, str | None, bool, str]:
+    s = raw_tail.strip()
+    masked = _mask_inline_code_same_length(s)
+    m_dep = _COMPACT_DEPENDS_SUFFIX_RE.search(masked)
+    if m_dep:
+        has_depends = True
+        depends_raw = s[m_dep.start(1) :].strip()
+        head_s = s[: m_dep.start()].rstrip()
+        head_masked = masked[: m_dep.start()].rstrip()
+    else:
+        has_depends = False
+        depends_raw = ""
+        head_s = s
+        head_masked = masked
+    m_note = _COMPACT_NOTE_SUFFIX_RE.match(head_masked)
+    if m_note:
+        base_title = head_s[: m_note.end(1)].strip()
+        raw_note = head_s[m_note.start(2) : m_note.end(2)]
+        note_val = raw_note.replace(r"\*", "*").strip() or None
+    else:
+        base_title = head_s.strip()
+        note_val = None
+    return base_title, note_val, has_depends, depends_raw
+
+
+def _line_depends_spec(line: str) -> tuple[bool, str]:
+    if EMPTY_DEPENDS_LINE_RE.match(line):
+        return True, ""
+    m = DEPENDS_LINE_RE.match(line)
+    if m:
+        return True, m.group(1)
+    cm = COMPACT_ARCHIVE_LINE_RE.match(line)
+    if cm:
+        _, _, has_dep, dep_raw = _split_compact_archive_tail(cm.group(4))
+        if has_dep:
+            return True, dep_raw
+    return False, ""
 
 
 def _unwrap_single_code_span(text: str) -> str:
@@ -58,13 +129,10 @@ def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], 
             continue
         if in_fence:
             continue
-        if EMPTY_DEPENDS_LINE_RE.match(line):
-            errors.append("empty Depends on: line")
+        has_dep, raw_spec = _line_depends_spec(line)
+        if not has_dep:
             continue
-        m = DEPENDS_LINE_RE.match(line)
-        if not m:
-            continue
-        spec = _unwrap_single_code_span(m.group(1))
+        spec = _unwrap_single_code_span(raw_spec)
         if not spec:
             errors.append("empty Depends on: line")
             continue
@@ -86,10 +154,10 @@ def parse_task_dependencies(section_text: str) -> list[str]:
             continue
         if in_fence:
             continue
-        m = DEPENDS_LINE_RE.match(line)
-        if not m:
+        has_dep, raw_spec = _line_depends_spec(line)
+        if not has_dep:
             continue
-        spec = _unwrap_single_code_span(m.group(1))
+        spec = _unwrap_single_code_span(raw_spec)
         if not spec:
             continue
         for sub_clause in re.split(r"[,;\r\n]+", spec):
@@ -172,6 +240,7 @@ def _split_card_parts(sec_lines: list[str]) -> tuple[str, list[str], list[str]]:
 def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
     tasks: list[dict[str, object]] = []
     in_fence = False
+    allow_compact = _is_archive_filename(filename)
     current: dict[str, object] | None = None
     card_lines: list[str] = []
     card_fences: list[bool] = []
@@ -225,17 +294,60 @@ def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
                 card_lines = [line]
                 card_fences = [False]
                 continue
+            if allow_compact:
+                cm = COMPACT_ARCHIVE_LINE_RE.match(line)
+                if cm:
+                    _finalize_current()
+                    emoji, status, tid, raw_tail = cm.groups()
+                    base_title, note_val, _, _ = _split_compact_archive_tail(raw_tail)
+                    clean_line = line.rstrip()
+                    tasks.append(
+                        {
+                            "id": tid,
+                            "status": status,
+                            "emoji": emoji,
+                            "title": base_title,
+                            "note": note_val,
+                            "metadata": "",
+                            "body": "",
+                            "file": filename,
+                            "line": lineno,
+                            "heading": clean_line,
+                            "section": clean_line,
+                        }
+                    )
+                    continue
         if current is not None:
             card_lines.append(line)
             card_fences.append(line_fenced)
     _finalize_current()
     return tasks
 
+
+def parse_task_file(path: Path) -> list[dict[str, object]]:
+    cache = _ACTIVE_DISCOVERY
+    if cache is None:
+        if not path.is_file():
+            return []
+        return parse_tasks_in_text(read_if_exists(path), path.name)
+    p_res = path.resolve()
+    key = (p_res, path.name)
+    cached = cache.file_tasks.get(key)
+    if cached is None:
+        cached = (
+            parse_tasks_in_text(read_if_exists(p_res), path.name)
+            if p_res.is_file()
+            else []
+        )
+        cache.file_tasks[key] = cached
+    return [dict(t) for t in cached]
+
+
 def collect_all_tasks(base_dir: Path) -> list[dict[str, object]]:
     all_tasks: list[dict[str, object]] = []
     for p in task_file_pair_for_dir(base_dir):
         if p.is_file():
-            all_tasks.extend(parse_tasks_in_text(read_if_exists(p), p.name))
+            all_tasks.extend(parse_task_file(p))
     return all_tasks
 
 def compile_search_pattern(query: str) -> re.Pattern[str]:
@@ -271,7 +383,7 @@ def search_tasks(
     for path in paths:
         if not path.is_file():
             continue
-        for t in parse_tasks_in_text(read_if_exists(path), path.name):
+        for t in parse_task_file(path):
             if task_matches_pattern(t, pat, base_dir, project_label=project_label):
                 matches.append(t)
     return matches
@@ -302,88 +414,6 @@ def next_free_id(base_dir: Path, prefix: str = "F") -> str:
         raise SystemExit(f"{prog_name()}: invalid ID prefix {prefix!r}; expected a single letter A-Z")
     top = highest_ids_in_use(base_dir)
     return f"{p}{top.get(p, 0) + 1}"
-
-def resolve_last_task_id(
-    base_dir: Path,
-    filt: str | frozenset[str] | None = None,
-    prefix: str | None = None,
-    ready: bool = False,
-    search: str | None = None,
-    archive: bool = False,
-    include_done: bool = False,
-    task_ids: set[str] | None = None,
-    project_label: str | None = None,
-) -> str | None:
-    status_set: frozenset[str] | None = None
-    mode_archive = archive
-    mode_all = include_done
-    if isinstance(filt, (set, frozenset)):
-        status_set = frozenset(s.strip().upper() for s in filt if s.strip())
-    elif isinstance(filt, str) and filt.strip():
-        mode = filt.strip().upper()
-        if mode == "ARCHIVE":
-            mode_archive = True
-        elif mode == "ALL":
-            mode_all = True
-        elif mode not in VALID_STATUSES:
-            raise SystemExit(
-                f"{prog_name()}: unknown status or filter {filt!r}; expected {', '.join(VALID_STATUSES)}, or archive"
-            )
-        else:
-            status_set = frozenset({mode})
-    elif not mode_archive and not mode_all and prefix is None and not ready and search is None and not task_ids:
-        status_set = frozenset({"NEW"})
-
-    wanted_prefix = prefix.strip().upper() if prefix is not None else None
-    search_pat = compile_search_pattern(search) if search is not None else None
-
-    def _matches(t: dict[str, object]) -> bool:
-        tid_up = str(t["id"]).upper()
-        st_up = str(t["status"]).upper()
-        if task_ids and tid_up not in task_ids:
-            return False
-        if status_set is not None and st_up not in status_set:
-            return False
-        if wanted_prefix is not None and not _task_matches_prefix(t, wanted_prefix):
-            return False
-        if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _is_task_blocked(base_dir, t)):
-            return False
-        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir, project_label=project_label):
-            return False
-        return True
-
-    only_arch_statuses = bool(status_set and status_set <= {"DONE", "CANCELED"})
-    has_arch_statuses = bool(status_set and (status_set & {"DONE", "CANCELED"}))
-
-    todo_path, arch_path = task_file_pair_for_dir(base_dir)
-    act_fname, arch_fname = todo_path.name, arch_path.name
-
-    if mode_archive or only_arch_statuses:
-        if not arch_path.is_file():
-            return None
-        arch_tasks = parse_tasks_in_text(read_if_exists(arch_path), arch_fname)
-        for t in arch_tasks:
-            if _matches(t):
-                return str(t["id"]).upper()
-        return None
-
-    candidates: list[dict[str, object]] = []
-    if todo_path.is_file():
-        candidates.extend(parse_tasks_in_text(read_if_exists(todo_path), act_fname))
-    if mode_all or has_arch_statuses:
-        if arch_path.is_file():
-            candidates.extend(parse_tasks_in_text(read_if_exists(arch_path), arch_fname))
-
-    matching = [t for t in candidates if _matches(t)]
-    if not matching:
-        return None
-    if status_set is not None and status_set <= {"WIP", "NEXT"}:
-        return str(matching[0]["id"]).upper()
-    if status_set is None and matching[0]["file"] == act_fname and str(matching[0]["status"]) in ("WIP", "NEXT"):
-        return str(matching[0]["id"]).upper()
-    if matching[0]["file"] == arch_fname:
-        return str(matching[0]["id"]).upper()
-    return str(matching[-1]["id"]).upper()
 
 def _strip_heading_note(title: str) -> tuple[str, str | None]:
     m = re.match(r"^(.*?)\s+—\s+\*(.*)\*\s*$", title.strip())
@@ -693,7 +723,7 @@ def _mask_section_inline_code(
             else:
                 span_chars += 1
                 i += 1
-        if open_tick_len > 0 and (offset == 0 or _SINGLE_LINE_BLOCK_RE.match(text)):
+        if open_tick_len > 0 and (offset <= 0 or _SINGLE_LINE_BLOCK_RE.match(text)):
             errors.append((open_lineno, _EMPTY_CODE_SPAN_ERR if (open_tick_len == 2 and span_chars == 0) else _UNPAIRED_BACKTICK_ERR))
             open_tick_len = span_chars = 0
         elif open_tick_len > 0:
@@ -715,34 +745,47 @@ def validate_task_section_markdown(
     fence_open_lineno = start_lineno
     non_fence_lines: list[tuple[int, int, str]] = []
 
-    for offset, line in enumerate(sec_lines):
-        lineno = start_lineno + offset
-        stripped = line.lstrip()
-        if stripped.startswith(FENCE):
-            if not in_fence:
-                in_fence = True
-                fence_open_lineno = lineno
+    if len(sec_lines) == 1 and COMPACT_ARCHIVE_LINE_RE.match(sec_lines[0]):
+        cm = COMPACT_ARCHIVE_LINE_RE.match(sec_lines[0])
+        assert cm is not None
+        base_title, note_text, has_depends, depends_raw = _split_compact_archive_tail(cm.group(4))
+        non_fence_lines.append((0, start_lineno, base_title))
+        if note_text is not None:
+            non_fence_lines.append((-1, start_lineno, note_text))
+        if has_depends and depends_raw:
+            non_fence_lines.append((-2, start_lineno, depends_raw))
+    else:
+        for offset, line in enumerate(sec_lines):
+            lineno = start_lineno + offset
+            stripped = line.lstrip()
+            if stripped.startswith(FENCE):
+                if not in_fence:
+                    in_fence = True
+                    fence_open_lineno = lineno
+                else:
+                    in_fence = False
+                continue
+            if in_fence:
+                continue
+            if offset == 0 and line.startswith(("# ", "### ")):
+                m = HEADING_RE.match(line)
+                if m:
+                    raw_title = m.group(4)
+                    base_title, note_text = _strip_heading_note(raw_title)
+                    check_text = base_title if note_text is None else f"{base_title} — {note_text}"
+                else:
+                    check_text = line
             else:
-                in_fence = False
-            continue
-        if in_fence:
-            continue
-        if offset == 0 and line.startswith(("# ", "### ")):
-            m = HEADING_RE.match(line)
-            if m:
-                raw_title = m.group(4)
-                base_title, note_text = _strip_heading_note(raw_title)
-                check_text = base_title if note_text is None else f"{base_title} — {note_text}"
-            else:
+                if offset > 0:
+                    hm = _BODY_FORBIDDEN_HEADING_RE.match(line)
+                    if hm:
+                        errors.append(
+                            f"{fname}:{lineno}: task {tid} has disallowed '{hm.group(1)}' heading in task body "
+                            f"(use '####' or deeper for body subheadings): {line.strip()}"
+                        )
+                        continue
                 check_text = line
-        else:
-            if offset > 0:
-                hm = _BODY_FORBIDDEN_HEADING_RE.match(line)
-                if hm:
-                    errors.append(f"{fname}:{lineno}: task {tid} has disallowed '{hm.group(1)}' heading in task body (use '####' or deeper for body subheadings): {line.strip()}")
-                    continue
-            check_text = line
-        non_fence_lines.append((offset, lineno, check_text))
+            non_fence_lines.append((offset, lineno, check_text))
 
     if in_fence:
         errors.append(
@@ -757,47 +800,40 @@ def validate_task_section_markdown(
         err_lines.add(err_lineno)
 
     for offset, lineno, orig_text in non_fence_lines:
-        if lineno in err_lines:
+        if offset == -2 or lineno in err_lines:
             continue
         loc = f"{fname}:{lineno}"
-        stripped = orig_text.lstrip()
-        if stripped.startswith("|"):
+        if orig_text.lstrip().startswith("|"):
             continue
         masked = masked_map.get(offset, "")
         pm = _EMPTY_PARENS_BRACKETS_RE.search(masked)
         if pm:
-            tok = pm.group(1)
             errors.append(
-                f"{loc}: task {tid} has empty '{tok}' outside inline code "
+                f"{loc}: task {tid} has empty '{pm.group(1)}' outside inline code "
                 f"(possible swallowed shell expansion); {SHELL_QUOTE_HINT}"
             )
             continue
-
-        if offset == 0:
+        if offset <= 0:
             prose = masked
         else:
             bm = _BULLET_PREFIX_RE.match(masked)
             prose = bm.group(2) if bm else masked
-
         prose_core = prose.strip()
         if not prose_core:
             continue
-
         if "  " in prose_core:
             errors.append(
                 f"{loc}: task {tid} has consecutive spaces in prose outside inline code "
                 f"(possible swallowed shell expansion); {SHELL_QUOTE_HINT}"
             )
             continue
-
         if _SPACE_BEFORE_PUNCT_RE.search(prose_core):
             errors.append(
                 f"{loc}: task {tid} has space before punctuation outside inline code "
                 f"(possible swallowed shell expansion); {SHELL_QUOTE_HINT}"
             )
-            continue
 
-    return errors
+    return list(dict.fromkeys(errors))
 
 
 @_discovery_scoped
@@ -809,15 +845,49 @@ def validate_all(
     seen_ids: dict[str, str] = {}
     todo_path, arch_path = task_file_pair_for_dir(base_dir)
     act_fname, arch_fname = todo_path.name, arch_path.name
-    has_archive = arch_path.is_file()
+
+    def _record_header(
+        fname: str,
+        lineno: int,
+        emoji: str,
+        status: str,
+        tid: str,
+        raw_title: str,
+        base_title: str,
+        note_val: str | None,
+        is_compact: bool,
+    ) -> None:
+        loc = f"{fname}:{lineno}"
+        masked_bt = _mask_inline_code_same_length(base_title)
+        norm_emoji = "⏸️" if emoji.startswith("⏸") else emoji
+        if VALID_STATUSES.get(status) != norm_emoji:
+            errors.append(f"{loc}: mismatched emoji {emoji} for status [{status}]")
+        unclosed_note = is_compact and note_val is None and bool(re.search(r"(?:^|\s)—\s+\*", masked_bt))
+        bad_brackets = is_compact and masked_bt.count("[") != masked_bt.count("]")
+        if not base_title or base_title.endswith(",") or masked_bt.count("(") != masked_bt.count(")") or bad_brackets or unclosed_note:
+            errors.append(f"{loc}: truncated/malformed task heading title: {raw_title!r}")
+        if tid in seen_ids:
+            errors.append(f"{loc}: duplicate task ID {tid} (first seen at {seen_ids[tid]})")
+        else:
+            seen_ids[tid] = loc
+        if fname == act_fname and status in ("DONE", "CANCELED"):
+            errors.append(f"{loc}: {status} task {tid} should be moved to {arch_fname}")
+        elif fname == act_fname and note_val and STALE_COMPLETION_NOTE_RE.match(note_val):
+            errors.append(
+                f"{loc}: active task {tid} [{status}] retains completion date note "
+                f"'— *{note_val}*' (move it back to {arch_fname} or clear the stale note)"
+            )
+        elif fname == arch_fname and status not in ("DONE", "CANCELED"):
+            errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
+
     for p in (todo_path, arch_path):
         if not p.is_file():
             continue
         fname = p.name
-        text = read_if_exists(p)
         in_fence = False
         seen_valid_task = False
-        for lineno, line in enumerate(text.splitlines(), start=1):
+        in_multiline_card = False
+        for lineno, line in enumerate(read_if_exists(p).splitlines(), start=1):
             if line.lstrip().startswith(FENCE):
                 in_fence = not in_fence
                 continue
@@ -826,37 +896,41 @@ def validate_all(
             m = HEADING_RE.match(line)
             if m:
                 seen_valid_task = True
+                in_multiline_card = True
                 emoji, status, tid, raw_title = m.groups()
                 base_title, heading_note = _strip_heading_note(raw_title)
-                norm_emoji = "⏸️" if emoji.startswith("⏸") else emoji
-                if VALID_STATUSES.get(status) != norm_emoji:
-                    errors.append(f"{fname}:{lineno}: mismatched emoji {emoji} for status [{status}]")
-                if base_title.endswith(",") or base_title.count("(") != base_title.count(")"):
-                    errors.append(f"{fname}:{lineno}: truncated/malformed task heading title: {raw_title!r}")
-                loc = f"{fname}:{lineno}"
-                if tid in seen_ids:
-                    errors.append(f"{loc}: duplicate task ID {tid} (first seen at {seen_ids[tid]})")
-                else:
-                    seen_ids[tid] = loc
-                if fname == act_fname and status in ("DONE", "CANCELED"):
-                    errors.append(f"{loc}: {status} task {tid} should be moved to {arch_fname}")
-                if fname == act_fname and status not in ("DONE", "CANCELED"):
-                    if heading_note and STALE_COMPLETION_NOTE_RE.match(heading_note):
-                        errors.append(
-                            f"{loc}: active task {tid} [{status}] retains completion date note "
-                            f"'— *{heading_note}*' (move it back to {arch_fname} or clear the stale note)"
-                        )
-                if fname == arch_fname and status not in ("DONE", "CANCELED"):
-                    errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
+                _record_header(fname, lineno, emoji, status, tid, raw_title, base_title, heading_note, False)
                 continue
-            if not seen_valid_task and line.lstrip().startswith("#"):
-                errors.append(f"{fname}:{lineno}: invalid task heading format: {line}")
+            cm = COMPACT_ARCHIVE_LINE_RE.match(line)
+            if cm:
+                emoji, status, tid, raw_tail = cm.groups()
+                if fname == act_fname:
+                    errors.append(
+                        f"{fname}:{lineno}: compact single-line task {tid} is not allowed in {act_fname} "
+                        f"(use multi-line task cards in {act_fname})"
+                    )
+                    continue
+                seen_valid_task = True
+                in_multiline_card = False
+                base_title, note_val, _, _ = _split_compact_archive_tail(raw_tail)
+                _record_header(fname, lineno, emoji, status, tid, raw_tail, base_title, note_val, True)
+                continue
+            if not line.strip() or (seen_valid_task and HR_DIVIDER_RE.match(line)):
+                continue
+            if not in_multiline_card:
+                if not seen_valid_task and line.lstrip().startswith("#"):
+                    errors.append(f"{fname}:{lineno}: invalid task heading format: {line}")
+                else:
+                    errors.append(f"{fname}:{lineno}: orphan line outside task entries: {line.strip()}")
 
+    parsed_by_path: dict[Path, list[dict[str, object]]] = {}
     for fpath in (todo_path, arch_path):
         if not fpath.is_file():
             continue
         fname = fpath.name
-        for t in parse_tasks_in_text(read_if_exists(fpath), fname):
+        ftasks = parse_task_file(fpath)
+        parsed_by_path[fpath] = ftasks
+        for t in ftasks:
             tid = str(t["id"]).upper()
             t_status = str(t["status"]).upper()
             lineno = int(t["line"])
@@ -882,105 +956,20 @@ def validate_all(
                     nm = NOTE_META_LINE_RE.match(sline)
                     meta_note = nm.group(1).strip() if nm else ""
                     if meta_note and STALE_COMPLETION_NOTE_RE.match(meta_note):
-                        errors.append(f"{fname}:{lineno + offset}: active task {tid} [{t_status}] retains completion date note '> - **Note:** {meta_note}' (move it back to {arch_fname} or clear the stale note)")
+                        errors.append(
+                            f"{fname}:{lineno + offset}: active task {tid} [{t_status}] retains completion date note "
+                            f"'> - **Note:** {meta_note}' (move it back to {arch_fname} or clear the stale note)"
+                        )
             errors.extend(validate_task_section_markdown(sec.splitlines(), tid=tid, fname=fname, start_lineno=lineno))
 
-    ws_root = _workspace_root_cached(base_dir, explicit_dir=explicit_dir)
-    is_orchestrator = has_todo_projects_config(base_dir, explicit_dir=explicit_dir)
-    local_ids = set(seen_ids.keys())
-    shared = _ACTIVE_DISCOVERY
-    task_cache: dict[Path, dict[str, dict[str, object]]] = (
-        shared.task_maps if shared is not None else {}
+    errors.extend(
+        _validate_task_dependency_graph(
+            base_dir,
+            todo_path,
+            arch_path,
+            parsed_by_path,
+            set(seen_ids.keys()),
+            explicit_dir=explicit_dir,
+        )
     )
-
-    def _proj_task_ids(proj_dir: Path) -> dict[str, dict[str, object]]:
-        p_res = proj_dir.resolve()
-        if p_res not in task_cache:
-            mapping: dict[str, dict[str, object]] = {}
-            if is_todo_project(p_res):
-                for pt in collect_all_tasks(p_res):
-                    mapping[str(pt["id"]).upper()] = pt
-            task_cache[p_res] = mapping
-        return task_cache[p_res]
-    if todo_path.is_file():
-        for t in parse_tasks_in_text(read_if_exists(todo_path), act_fname):
-            tid = str(t["id"]).upper()
-            lineno = int(t["line"])
-            sec = str(t["section"])
-            clauses, syntax_errs = parse_dependency_clauses(sec)
-            for serr in syntax_errs:
-                errors.append(f"{act_fname}:{lineno}: task {tid} has dependency syntax error: {serr}")
-            checked_refs: set[str] = set()
-            for clause in clauses:
-                for stage in clause:
-                    for ref in stage:
-                        if ref in checked_refs:
-                            continue
-                        checked_refs.add(ref)
-                        pm = PROJECT_TASK_RE.match(ref)
-                        if pm:
-                            proj_name = pm.group(1).strip().replace("\\", "/").strip("/")
-                            target_tid = pm.group(2).upper()
-                            if not proj_name or ".." in proj_name.split("/"):
-                                errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
-                                continue
-                            if not is_orchestrator:
-                                errors.append(
-                                    f"{act_fname}:{lineno}: task {tid} has cross-project dependency {ref!r} in a "
-                                    "non-orchestrator repository (keep cross-project dependencies in the "
-                                    "workspace orchestrator repository with .todo_projects)"
-                                )
-                                continue
-                            ext_dir = lookup_external_alias(base_dir, ws_root, proj_name)
-                            target_dir = canonical_project_target(ext_dir) if ext_dir is not None else None
-                            if target_dir is None or not is_todo_project(target_dir):
-                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on unknown project in {ref!r}")
-                                continue
-                            if target_tid not in _proj_task_ids(target_dir):
-                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
-                            elif target_dir == base_dir.resolve() and target_tid == tid:
-                                errors.append(f"{act_fname}:{lineno}: task {tid} cannot depend on itself")
-                        elif re.fullmatch(r"[A-Za-z]\d+", ref):
-                            target_tid = ref.upper()
-                            if target_tid == tid:
-                                errors.append(f"{act_fname}:{lineno}: task {tid} cannot depend on itself")
-                            elif target_tid not in local_ids:
-                                errors.append(f"{act_fname}:{lineno}: task {tid} depends on missing task {ref!r}")
-                        else:
-                            errors.append(f"{act_fname}:{lineno}: task {tid} has invalid dependency reference {ref!r}")
-            if is_orchestrator:
-                b_res_val = base_dir.resolve()
-                for clause in clauses:
-                    if len(clause) < 2:
-                        continue
-                    stage_infos: list[tuple[str, bool, str]] = []
-                    for stage in clause:
-                        for ref in stage:
-                            pm = PROJECT_TASK_RE.match(ref)
-                            if pm:
-                                p_name = pm.group(1).strip().replace("\\", "/").strip("/")
-                                r_tid = pm.group(2).upper()
-                                ext_d = lookup_external_alias(base_dir, ws_root, p_name)
-                                t_dir = canonical_project_target(ext_d) if ext_d is not None else None
-                                is_local_orch = t_dir == b_res_val
-                            else:
-                                r_tid = ref.upper()
-                                is_local_orch = True
-                            stage_infos.append((ref, is_local_orch, r_tid))
-                    for i, (left_ref, left_local, left_tid) in enumerate(stage_infos):
-                        if not left_local or left_tid.startswith("D"):
-                            continue
-                        for right_ref, right_local, _ in stage_infos[i + 1 :]:
-                            if not right_local:
-                                errors.append(
-                                    f"{act_fname}:{lineno}: task {tid} has non-D* orchestrator coordination task "
-                                    f"{left_ref} before child task {right_ref} in '->' sequence "
-                                    "(child repositories must not be blocked by parent coordination tasks)"
-                                )
-                                break
-            if clauses:
-                dag = build_dependency_dag(base_dir, base_dir, tid, explicit_dir=explicit_dir, stop_at_done=False)
-                if dag["cycle"]:
-                    errors.append(f"{act_fname}:{lineno}: task {tid} has dependency cycle: {' -> '.join(dag['cycle'])}")
-
     return errors, len(seen_ids)
