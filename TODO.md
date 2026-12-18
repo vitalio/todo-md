@@ -1,6 +1,32 @@
+### 🎯 [NEXT] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
+
+- Define `ARCHIVE_FULL_CARD_LIMIT = 20` and `COMPACT_ARCHIVE_LINE_RE` in `src/header.py` for single-line archive list items (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`), ensuring `ANY_ID_RE` recognizes compact archive IDs for `highest_ids_in_use()`.
+- Extend `src/parser.py` for dual-read archive compatibility:
+  - Update `parse_tasks_in_text()` so archive files (`TODO_ARCHIVE.md` and `<stem>_ARCHIVE.md`) parse both multi-line v1/v2 cards and self-contained single-line bullet entries (`body = ""`, unescaping `\*` inside `*<note>*` without swallowing subsequent lines), while keeping active `TODO.md` strictly multi-line cards.
+  - Extend `parse_dependency_clauses()` and `parse_task_dependencies()` to parse trailing ` · depends: ` backticked clauses on compact archive lines so DAG construction (`src/dag.py`, `src/chain_dag.py`) and `format_dependency_summary()` preserve transitive archive edges.
+  - Update `validate_all()` and `validate_task_section_markdown()` (`todo --check`) to validate compact archive lines in archive files (emoji/status alignment, `DONE`/`CANCELED`-only enforcement, duplicate IDs, balanced titles and inline code, dependency syntax/refs, and rejection of orphan lines outside tasks) and reject compact single-line tasks in `TODO.md`.
+- Cache parsed per-file task lists in `_DiscoveryCache` (`src/workspace.py`, `src/parser.py`, `src/chain_dag.py`) within `discovery_session()` so `collect_all_tasks()`, `build_execution_chain_dag()`, and `validate_all()` parse each task file at most once per read-only pass.
+- Add `recover_archived_task_body_from_git()` (`src/transitions.py` / `src/parser.py`) querying `HEAD` and `git log -n 1 -G` via `_git_run()` and `parse_tasks_in_text()` (falling back cleanly when `.git` is absent or shallow), and hydrate empty archived bodies on demand in `format_task_card()` (`src/render.py`, covering `todo <ID>` and `-B`/`--bundle` in `src/bundle.py`) and `cmd_transition()` (`todo --reopen <ID>`).
+- Add unit tests in `tests/test_parser.py`, `tests/test_dag.py`, `tests/test_render.py`, `tests/test_bundle.py`, and `tests/test_transitions.py`.
+
+---
+
+### 🎯 [NEXT] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
+
+> - **Depends on:** `F103`
+
+- Implement canonical two-zone archive serialization in `src/transitions.py` and `src/commands.py`:
+  - Keep indices `0 .. ARCHIVE_FULL_CARD_LIMIT - 1` (top 20 archived tasks) as canonical three-part v2 cards separated by `---`, and serialize indices `>= ARCHIVE_FULL_CARD_LIMIT` as a contiguous single-line Markdown bullet list (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`, escaping bare `*` outside inline code spans in notes) separated from the top cards by a single `---` divider.
+  - Apply canonical two-zone archive serialization across `_insert_task_section()`, `_extract_and_remove_task()`, `cmd_transition()` (`todo --done`, `todo --cancel`, `todo --reopen`), `_rewrite_project_tasks_and_deps()` (`todo --rename`, updating both task IDs and ` · depends: ` clauses), and `cmd_format()` (`todo --format`, guaranteeing idempotent `already formatted` status after archive mutations).
+- Rebuild `./todo` (`python3 build.py`), run `./todo --format` to migrate the repository `TODO_ARCHIVE.md` to the two-zone layout, and verify `./todo --check`.
+- Sync `src/header.py` (`--help`), `README.md`, and `AGENTS.md` with the two-zone rolling archive contract (`ARCHIVE_FULL_CARD_LIMIT = 20` full v2 cards + compact single-line history with transparent Git body recovery on `todo <ID>` and `--reopen`).
+- Add unit tests in `tests/test_transitions.py`, `tests/test_commands.py`, and `tests/test_cli.py` covering rolling compaction past 20 tasks, `--format` migration and idempotency, `--rename`, `--reopen`, and doc sync.
+
+---
+
 ### ⏸️ [HOLD] P1: JSON output mode (`--json`)
 
-> - **Depends on:** `F62 -> F71 -> F72`, `F78`, `F101 -> F102`
+> - **Depends on:** `F62 -> F71 -> F72`, `F78`, `F101 -> F102 -> F103 -> F104`
 > - **Note:** Defer machine-readable JSON output until an external client or dashboard is needed
 
 - Add a global `--json` output flag (`HELP_GLOBAL_OPTIONS` in `src/header.py`, extracted in `src/cli.py:main()` and `_parse_quest_log_args()`) to export machine-readable JSON (`json.dumps(..., ensure_ascii=False, indent=2) + "\n"`) across read-only inspection and query commands:
