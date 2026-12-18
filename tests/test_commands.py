@@ -945,5 +945,107 @@ class TestCommands(TodoMdTestCase):
                 self.assertIn(exp_msg, r_err.stderr)
 
 
+    def test_two_zone_archive_format_migration_idempotency_rename_and_edit(self):
+        proj = self.tmp / "two_zone_cmd"
+        proj.mkdir()
+        (proj / "TODO.md").write_text(
+            "# 🎯 [NEXT] F30: Active consumer — *ready*\n"
+            "- Depends on: F24, D1\n\n"
+            "Active body.\n",
+            encoding="utf-8",
+        )
+        legacy_entries: list[str] = []
+        for idx in range(24, 1, -1):
+            if idx == 22:
+                # Out-of-zone compact line inside top 20 migrates back to canonical v2 card
+                legacy_entries.append(f"- ✅ [DONE] F{idx}: Compact inside top zone — *2026-12-18* · depends: `D1`")
+            elif idx % 2 == 0:
+                legacy_entries.append(
+                    f"# ✅ [DONE] F{idx}: Legacy card {idx} — *2026-12-10, glob TODO*.md & `src/*.py`*\n"
+                    f"- Depends on: D1\n\n"
+                    f"Legacy body {idx}."
+                )
+            else:
+                legacy_entries.append(
+                    f"### ❌ [CANCELED] F{idx}: Mixed v2 card {idx}\n\n"
+                    f"> - **Note:** 2026-12-09, dropped *item*\n\n"
+                    f"Mixed body {idx}."
+                )
+        legacy_entries.append(
+            "# ✅ [DONE] D1: Root legacy design — *2026-12-01, initial *spec* in `docs/*.md`*\n\n"
+            "Old root body."
+        )
+        (proj / "TODO_ARCHIVE.md").write_text("\n\n".join(legacy_entries) + "\n", encoding="utf-8")
+
+        # 1. --format migrates TODO.md to v2 cards and TODO_ARCHIVE.md to 20 v2 cards + 4 compact lines
+        r_fmt = self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True)
+        self.assertIn("formatted TODO.md, TODO_ARCHIVE.md (25 task(s) verified)", r_fmt.stdout)
+        arch_txt = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertEqual(sum(1 for ln in arch_txt.splitlines() if ln.startswith("### ")), 20)
+        self.assertEqual(sum(1 for ln in arch_txt.splitlines() if ln.startswith("- ")), 4)
+        self.assertEqual(arch_txt.count("\n\n---\n\n"), 20)
+        self.assertIn("### ✅ [DONE] F22: Compact inside top zone\n\n> - **Depends on:** `D1`", arch_txt)
+        compact_block = arch_txt.split("\n\n---\n\n")[-1].splitlines()
+        self.assertEqual(
+            compact_block,
+            [
+                r"- ✅ [DONE] F4: Legacy card 4 — *2026-12-10, glob TODO\*.md & `src/*.py`* · depends: `D1`",
+                r"- ❌ [CANCELED] F3: Mixed v2 card 3 — *2026-12-09, dropped \*item\**",
+                r"- ✅ [DONE] F2: Legacy card 2 — *2026-12-10, glob TODO\*.md & `src/*.py`* · depends: `D1`",
+                r"- ✅ [DONE] D1: Root legacy design — *2026-12-01, initial \*spec\* in `docs/*.md`*",
+            ],
+        )
+
+        # Second --format pass is byte-for-byte idempotent
+        r_idem = self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True)
+        self.assertIn("TODO.md, TODO_ARCHIVE.md already formatted (25 task(s) verified)", r_idem.stdout)
+        self.assertEqual((proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), arch_txt)
+
+        # 2. --rename updates IDs and both v2 Depends on and compact ' · depends: ' clauses idempotently
+        self._run([str(SCRIPT), "-C", str(proj), "--rename", "D1=D9", "F4=B1"], check=True)
+        arch_after_ren = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertIn("> - **Depends on:** `D9`", arch_after_ren)
+        self.assertIn("> - **Depends on:** `F24`, `D9`", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertEqual(
+            arch_after_ren.split("\n\n---\n\n")[-1].splitlines(),
+            [
+                r"- ✅ [DONE] B1: Legacy card 4 — *2026-12-10, glob TODO\*.md & `src/*.py`* · depends: `D9`",
+                r"- ❌ [CANCELED] F3: Mixed v2 card 3 — *2026-12-09, dropped \*item\**",
+                r"- ✅ [DONE] F2: Legacy card 2 — *2026-12-10, glob TODO\*.md & `src/*.py`* · depends: `D9`",
+                r"- ✅ [DONE] D9: Root legacy design — *2026-12-01, initial \*spec\* in `docs/*.md`*",
+            ],
+        )
+        r_idem_ren = self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True)
+        self.assertIn("already formatted", r_idem_ren.stdout)
+
+        # 3. --edit on a compact-zone archived task keeps it compact at index >= 20 and preserves idempotency
+        self._run(
+            [str(SCRIPT), "-C", str(proj), "--edit", "F3", "-t", "Edited compact three", "-m", "2026-12-11, note *star*", "--depends", "D9"],
+            check=True,
+        )
+        arch_after_edit = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        self.assertIn(
+            r"- ❌ [CANCELED] F3: Edited compact three — *2026-12-11, note \*star\** · depends: `D9`",
+            arch_after_edit.split("\n\n---\n\n")[-1].splitlines(),
+        )
+        self.assertEqual(arch_after_edit.count("\n\n---\n\n"), 20)
+        r_idem_edit = self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True)
+        self.assertIn("already formatted", r_idem_edit.stdout)
+
+        # 4. Negative rollback: broken dependency syntax or missing ref in compact zone rolls back --format
+        bad_proj = self.tmp / "two_zone_bad_fmt"
+        bad_proj.mkdir()
+        (bad_proj / "TODO.md").write_text("### 🎯 [NEXT] F99: Clean active\n", encoding="utf-8")
+        bad_arch_orig = "\n\n".join(
+            [f"# ✅ [DONE] F{i}: Card {i} — *2026-12-18*" for i in range(21, 1, -1)]
+            + ["# ✅ [DONE] F1: Broken tail dep — *2026-12-18*\n- Depends on: F999\n"]
+        ) + "\n"
+        (bad_proj / "TODO_ARCHIVE.md").write_text(bad_arch_orig, encoding="utf-8")
+        r_bad = self._run([str(SCRIPT), "-C", str(bad_proj), "--format"])
+        self.assertEqual(r_bad.returncode, 1)
+        self.assertIn("missing task 'F999'", r_bad.stderr)
+        self.assertEqual((bad_proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), bad_arch_orig)
+
+
 if __name__ == "__main__":
     unittest.main()

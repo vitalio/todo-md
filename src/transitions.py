@@ -111,15 +111,8 @@ def recover_archived_task_body_from_git(base_dir: Path, task_id: str) -> str:
         )
         try:
             r_log = _git_run(
-                target_dir,
-                "log",
-                "-n",
-                "1",
-                "--extended-regexp",
-                "--format=%H %P",
-                f"-G{heading_pat}",
-                "--",
-                *filenames,
+                target_dir, "log", "-n", "1", "--extended-regexp", "--format=%H %P",
+                f"-G{heading_pat}", "--", *filenames,
             )
         except OSError:
             r_log = None
@@ -226,20 +219,11 @@ def _sort_todo_file(
     tasks = parse_tasks_in_text(raw, todo_path.name)
     if not tasks:
         return
-    eff_base = (
-        base_dir
-        if base_dir is not None
-        else (
-            canonical_project_target(todo_path.parent)
-            if todo_path.name.lower() == "todo.md"
-            else todo_path.parent
-        )
+    eff_base = base_dir if base_dir is not None else (
+        canonical_project_target(todo_path.parent) if todo_path.name.lower() == "todo.md" else todo_path.parent
     )
     ordered = _order_active_tasks(
-        tasks,
-        base_dir=eff_base,
-        promote_id=promote_id,
-        ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
+        tasks, base_dir=eff_base, promote_id=promote_id, ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
     )
     sections = ["\n".join(_canonicalize_task_dict(t)) for t in ordered]
     new_text = _join_card_sections(sections)
@@ -289,17 +273,11 @@ def cmd_init(
     todo_content = ""
     if idea_text:
         init_lines = _build_card_lines(
-            "NEXT",
-            "F1",
-            "Project concept and initial design",
-            body_lines=idea_text.splitlines(),
+            "NEXT", "F1", "Project concept and initial design", body_lines=idea_text.splitlines(),
         )
         todo_content = "\n".join(init_lines) + "\n"
     act_p, arch_p = task_file_pair_for_dir(base_dir)
-    templates = (
-        (act_p, todo_content),
-        (arch_p, ""),
-    )
+    templates = ((act_p, todo_content), (arch_p, ""))
     created: list[str] = []
     for p, content in templates:
         if p.exists() and not force:
@@ -332,7 +310,7 @@ def _format_heading(status: str, tid: str, title: str) -> str:
     return f"### {emoji} [{status}] {tid}: {base_title}"
 
 
-def _format_depends_meta_line(depends_clauses: list[str]) -> str | None:
+def _format_depends_clauses_inline(depends_clauses: list[str]) -> str | None:
     deduped: list[str] = []
     seen: set[str] = set()
     for raw_c in depends_clauses:
@@ -340,10 +318,12 @@ def _format_depends_meta_line(depends_clauses: list[str]) -> str | None:
         if c and c not in seen:
             seen.add(c)
             deduped.append(c)
-    if not deduped:
-        return None
-    joined = ", ".join(f"`{c}`" for c in deduped)
-    return f"> - **Depends on:** {joined}"
+    return ", ".join(f"`{c}`" for c in deduped) if deduped else None
+
+
+def _format_depends_meta_line(depends_clauses: list[str]) -> str | None:
+    joined = _format_depends_clauses_inline(depends_clauses)
+    return f"> - **Depends on:** {joined}" if joined is not None else None
 
 
 def _clean_note_value(note: str | None) -> str | None:
@@ -437,18 +417,92 @@ def _extract_existing_card_components(
 def _canonicalize_task_dict(t: dict[str, object]) -> list[str]:
     deps, note_val, extra_meta, prose = _extract_existing_card_components(t)
     return _build_card_lines(
-        str(t["status"]).upper(),
-        str(t["id"]).upper(),
-        str(t["title"]),
-        depends_clauses=deps,
-        note=note_val,
-        extra_meta_lines=extra_meta,
-        body_lines=prose,
+        str(t["status"]).upper(), str(t["id"]).upper(), str(t["title"]),
+        depends_clauses=deps, note=note_val, extra_meta_lines=extra_meta, body_lines=prose,
     )
 
 
 def _is_compact_section(sec: str) -> bool:
     return "\n" not in sec and bool(COMPACT_ARCHIVE_LINE_RE.match(sec))
+
+
+def _escape_compact_note(note: str) -> str:
+    out: list[str] = []
+    i, n = 0, len(note)
+    while i < n:
+        ch = note[i]
+        if ch == "\\":
+            bs_start = i
+            while i < n and note[i] == "\\":
+                i += 1
+            bs_count = i - bs_start
+            if i < n and note[i] == "*":
+                out.append("\\" * (bs_count if bs_count % 2 == 1 else bs_count + 1) + "*")
+                i += 1
+            elif i < n and note[i] == "`" and bs_count % 2 == 1:
+                out.append("\\" * bs_count + "`")
+                i += 1
+            elif i == n and bs_count % 2 == 1:
+                out.append("\\" * (bs_count + 1))
+            else:
+                out.append("\\" * bs_count)
+            continue
+        if ch == "`":
+            run_start = i
+            while i < n and note[i] == "`":
+                i += 1
+            tick_len = i - run_start
+            close_idx = _find_closing_backtick_run(note, i, tick_len)
+            if close_idx is not None:
+                out.append(note[run_start : close_idx + tick_len])
+                i = close_idx + tick_len
+            else:
+                out.append("`" * tick_len)
+            continue
+        out.append(r"\*" if ch == "*" else ch)
+        i += 1
+    return "".join(out)
+
+
+def _build_compact_archive_line(
+    status: str,
+    tid: str,
+    title: str,
+    *,
+    depends_clauses: list[str] | None = None,
+    note: str | None = None,
+    raw_depends_fallback: str | None = None,
+) -> str:
+    st_up = status.strip().upper()
+    tid_up = tid.strip().upper()
+    base_title, _ = _strip_heading_note(re.sub(r"\s*[\r\n]+\s*", " ", title))
+    line = f"- {VALID_STATUSES[st_up]} [{st_up}] {tid_up}: {_normalize_prose_block(base_title, collapse_spaces=True)}"
+    clean_note = _clean_note_value(note)
+    if clean_note is not None:
+        norm_note = _normalize_prose_block(clean_note, collapse_spaces=True)
+        line += f" — *{_escape_compact_note(norm_note)}*"
+    if depends_clauses:
+        joined = _format_depends_clauses_inline(depends_clauses)
+        if joined is not None:
+            line += f" · depends: {joined}"
+    elif raw_depends_fallback is not None:
+        line += f" · depends: {raw_depends_fallback}" if raw_depends_fallback else " · depends:"
+    return line
+
+
+def _canonicalize_compact_task_dict(t: dict[str, object]) -> str:
+    sec = str(t["section"])
+    deps, note_val, _, _ = _extract_existing_card_components(t)
+    raw_fallback: str | None = None
+    if not deps:
+        _, dep_errs = parse_dependency_clauses(sec)
+        if dep_errs:
+            raw_specs = [sp.strip() for ln in sec.splitlines() for hd, sp in (_line_depends_spec(ln),) if hd]
+            raw_fallback = ", ".join(s for s in raw_specs if s)
+    return _build_compact_archive_line(
+        str(t["status"]), str(t["id"]), str(t["title"]),
+        depends_clauses=deps, note=note_val, raw_depends_fallback=raw_fallback,
+    )
 
 
 def _hydrate_archived_task(
@@ -458,32 +512,21 @@ def _hydrate_archived_task(
 ) -> dict[str, object]:
     status = str(t.get("status", "")).upper()
     fname = str(t.get("file", ""))
-    is_archived = (
-        is_archive_task_file(base_dir, fname)
-        or _is_archive_filename(fname)
-        or status in ("DONE", "CANCELED")
-    )
-    if not is_archived:
+    if not (is_archive_task_file(base_dir, fname) or _is_archive_filename(fname) or status in ("DONE", "CANCELED")):
         return t
-    cur_body = str(t.get("body", "")).strip()
-    if cur_body:
+    if str(t.get("body", "")).strip():
         return t
     tid = str(t["id"]).upper()
-    recovered = recover_archived_task_body_from_git(base_dir, tid)
-    sec = str(t.get("section", ""))
-    is_compact = _is_compact_section(sec)
+    git_tid = str(t.get("_git_id") or tid).upper()
+    recovered = recover_archived_task_body_from_git(base_dir, git_tid)
+    is_compact = _is_compact_section(str(t.get("section", "")))
     if not recovered and not (canonicalize_compact and is_compact):
         return t
     deps, note_val, extra_meta, _ = _extract_existing_card_components(t)
-    body_lines = recovered.splitlines() if recovered else []
     card_lines = _build_card_lines(
-        status,
-        tid,
-        str(t["title"]),
-        depends_clauses=deps,
-        note=note_val,
-        extra_meta_lines=extra_meta,
-        body_lines=body_lines,
+        status, tid, str(t["title"]),
+        depends_clauses=deps, note=note_val, extra_meta_lines=extra_meta,
+        body_lines=(recovered.splitlines() if recovered else []),
     )
     hydrated = dict(t)
     hydrated["body"] = recovered
@@ -505,42 +548,71 @@ def _join_card_sections(sections: list[str]) -> str:
     return "".join(parts) + "\n"
 
 
+def _serialize_archive_tasks(tasks: list[dict[str, object]], base_dir: Path | None = None) -> str:
+    if not tasks:
+        return ""
+    sections: list[str] = []
+    for idx, item in enumerate(tasks):
+        if idx < ARCHIVE_FULL_CARD_LIMIT:
+            cur = (
+                _hydrate_archived_task(base_dir, item, canonicalize_compact=True)
+                if base_dir is not None and _is_compact_section(str(item.get("section", "")))
+                else item
+            )
+            sections.append("\n".join(_canonicalize_task_dict(cur)))
+        else:
+            sections.append(_canonicalize_compact_task_dict(item))
+    return _join_card_sections(sections)
+
+
 def _extract_and_remove_task(
     text: str,
     target_id: str,
     filename: str = "TODO.md",
+    base_dir: Path | None = None,
 ) -> tuple[dict[str, object] | None, str]:
     target_up = target_id.strip().upper()
     tasks = parse_tasks_in_text(text, filename)
     found_task: dict[str, object] | None = None
-    remaining_sections: list[str] = []
+    remaining_tasks: list[dict[str, object]] = []
     for t in tasks:
         if found_task is None and str(t["id"]).upper() == target_up:
             found_task = t
         else:
-            remaining_sections.append(str(t["section"]))
+            remaining_tasks.append(t)
     if found_task is None:
         return None, text
+    is_arch = (base_dir is not None and is_archive_task_file(base_dir, filename)) or _is_archive_filename(filename)
+    if is_arch and base_dir is not None:
+        found_task = _hydrate_archived_task(base_dir, found_task, canonicalize_compact=True)
     canon_lines = _canonicalize_task_dict(found_task)
     found_info: dict[str, object] = {
-        "id": str(found_task["id"]),
-        "status": str(found_task["status"]),
-        "emoji": str(found_task["emoji"]),
-        "title": str(found_task["title"]),
-        "note": found_task.get("note"),
-        "line": int(found_task["line"]),
-        "task": found_task,
-        "lines": canon_lines,
+        "id": str(found_task["id"]), "status": str(found_task["status"]),
+        "emoji": str(found_task["emoji"]), "title": str(found_task["title"]),
+        "note": found_task.get("note"), "line": int(found_task["line"]),
+        "task": found_task, "lines": canon_lines,
     }
-    return found_info, _join_card_sections(remaining_sections)
+    rem_text = (
+        _serialize_archive_tasks(remaining_tasks, base_dir=base_dir)
+        if is_arch
+        else _join_card_sections([str(t["section"]) for t in remaining_tasks])
+    )
+    return found_info, rem_text
 
 
 def _insert_task_section(file_path: Path, section_lines: list[str], prepend: bool = False) -> None:
     new_sec = "\n".join(section_lines).rstrip()
-    if not file_path.is_file():
-        _write_task_file(file_path, f"{new_sec}\n" if new_sec else "")
+    is_arch = is_archive_task_file(file_path.parent, file_path.name) or _is_archive_filename(file_path.name)
+    existing = file_path.read_text(encoding="utf-8") if file_path.is_file() else ""
+    if is_arch:
+        if not new_sec and not existing.strip():
+            _write_task_file(file_path, "")
+            return
+        new_tasks = parse_tasks_in_text(new_sec, file_path.name) if new_sec else []
+        old_tasks = parse_tasks_in_text(existing, file_path.name) if existing.strip() else []
+        combined = [*new_tasks, *old_tasks] if prepend else [*old_tasks, *new_tasks]
+        _write_task_file(file_path, _serialize_archive_tasks(combined, base_dir=file_path.parent))
         return
-    existing = file_path.read_text(encoding="utf-8")
     if not existing.strip():
         _write_task_file(file_path, f"{new_sec}\n" if new_sec else "")
         return
@@ -548,9 +620,6 @@ def _insert_task_section(file_path: Path, section_lines: list[str], prepend: boo
     existing_secs = [str(t["section"]).rstrip() for t in tasks]
     if not prepend:
         _write_task_file(file_path, _join_card_sections([*existing_secs, new_sec]))
-        return
-    if is_archive_task_file(file_path.parent, file_path.name):
-        _write_task_file(file_path, _join_card_sections([new_sec, *existing_secs]))
         return
     insert_pos = len(existing_secs)
     for idx, t in enumerate(tasks):
@@ -601,18 +670,10 @@ def _dedup_targets(targets: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
 
 
 def cmd_transition(
-    base_dir: Path,
-    task_id: str,
-    new_status: str | None = None,
-    dest_file: str | None = None,
-    note: str | None = None,
-    promote_top: bool = False,
-    reopen: bool = False,
-    require_reopenable: bool = False,
-    commit: bool = False,
-    sync: bool = True,
-    context_dir: Path | None = None,
-    explicit_dir: str | None = None,
+    base_dir: Path, task_id: str, new_status: str | None = None, dest_file: str | None = None,
+    note: str | None = None, promote_top: bool = False, reopen: bool = False,
+    require_reopenable: bool = False, commit: bool = False, sync: bool = True,
+    context_dir: Path | None = None, explicit_dir: str | None = None,
 ) -> int:
     prog = prog_name()
     target = task_id.strip().upper()
@@ -633,7 +694,7 @@ def cmd_transition(
         if not p.is_file():
             continue
         fname = p.name
-        info, rem = _extract_and_remove_task(read_if_exists(p), target, filename=fname)
+        info, rem = _extract_and_remove_task(read_if_exists(p), target, filename=fname, base_dir=base_dir)
         if info is not None:
             source_file = fname
             found = info
@@ -719,19 +780,11 @@ def cmd_transition(
         if recovered_body:
             old_prose = recovered_body.splitlines()
     sec_lines = _build_card_lines(
-        final_status,
-        tid,
-        base_title,
-        depends_clauses=old_deps,
-        note=final_note,
-        extra_meta_lines=extra_meta,
-        body_lines=old_prose,
+        final_status, tid, base_title,
+        depends_clauses=old_deps, note=final_note, extra_meta_lines=extra_meta, body_lines=old_prose,
     )
     if _reject_invalid_section_markdown(
-        sec_lines,
-        tid=tid,
-        fname=source_file,
-        start_lineno=int(found.get("line", 1)),  # type: ignore[arg-type]
+        sec_lines, tid=tid, fname=source_file, start_lineno=int(found.get("line", 1)),  # type: ignore[arg-type]
     ):
         return 1
 
@@ -750,20 +803,17 @@ def cmd_transition(
         src_path = act_p.parent / source_file
         src_tasks = parse_tasks_in_text(read_if_exists(src_path), source_file)
         new_sec_str = "\n".join(sec_lines)
-        replaced_secs = [
-            new_sec_str if str(st["id"]).upper() == target else str(st["section"])
-            for st in src_tasks
-        ]
-        _write_task_file(src_path, _join_card_sections(replaced_secs))
+        if source_file == arch_fname:
+            new_parsed = parse_tasks_in_text(new_sec_str, source_file)
+            rep_tasks = [(new_parsed[0] if new_parsed else st) if str(st["id"]).upper() == target else st for st in src_tasks]
+            _write_task_file(src_path, _serialize_archive_tasks(rep_tasks, base_dir=base_dir))
+        else:
+            replaced_secs = [new_sec_str if str(st["id"]).upper() == target else str(st["section"]) for st in src_tasks]
+            _write_task_file(src_path, _join_card_sections(replaced_secs))
         sys.stdout.write(f"{prog}: updated {target} -> [{final_status}] in {source_file}\n")
         rc = _finalize_mutation(base_dir, commit_msg, commit=commit)
         if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
-            unblocked = find_newly_unblocked_tasks(
-                base_dir,
-                tid,
-                base_dir=context_dir,
-                explicit_dir=explicit_dir,
-            )
+            unblocked = find_newly_unblocked_tasks(base_dir, tid, base_dir=context_dir, explicit_dir=explicit_dir)
             if unblocked:
                 sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
         return rc
@@ -782,18 +832,11 @@ def cmd_transition(
     else:
         sys.stdout.write(f"{prog}: moved {target} ([{final_status}]) from {source_file} -> {dest_file}\n")
     rc = _finalize_mutation(
-        base_dir,
-        commit_msg,
-        commit=commit,
+        base_dir, commit_msg, commit=commit,
         promote_id=(target if effective_promote_top and dest_file == act_fname else None),
     )
     if rc == 0 and cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
-        unblocked = find_newly_unblocked_tasks(
-            base_dir,
-            tid,
-            base_dir=context_dir,
-            explicit_dir=explicit_dir,
-        )
+        unblocked = find_newly_unblocked_tasks(base_dir, tid, base_dir=context_dir, explicit_dir=explicit_dir)
         if unblocked:
             sys.stdout.write(f"Unblocked: {', '.join(unblocked)}\n")
     return rc
@@ -822,18 +865,9 @@ def cmd_transition_batch(
             _sync_upstream(tdir)
     for tdir, tid in targets:
         rc = cmd_transition(
-            tdir,
-            tid,
-            new_status=new_status,
-            dest_file=dest_file,
-            note=note,
-            promote_top=promote_top,
-            reopen=reopen,
-            require_reopenable=require_reopenable,
-            commit=commit,
-            sync=False,
-            context_dir=base_dir,
-            explicit_dir=explicit_dir,
+            tdir, tid, new_status=new_status, dest_file=dest_file, note=note,
+            promote_top=promote_top, reopen=reopen, require_reopenable=require_reopenable,
+            commit=commit, sync=False, context_dir=base_dir, explicit_dir=explicit_dir,
         )
         if rc != 0:
             return rc
@@ -884,15 +918,8 @@ def cmd_done_batch(
     for tdir, tid in targets:
         new_st, dest_f = _resolve_done_target_status(tdir, tid, force_archive=force_archive)
         rc = cmd_transition(
-            tdir,
-            tid,
-            new_status=new_st,
-            dest_file=dest_f,
-            note=note,
-            commit=commit,
-            sync=False,
-            context_dir=base_dir,
-            explicit_dir=explicit_dir,
+            tdir, tid, new_status=new_st, dest_file=dest_f, note=note,
+            commit=commit, sync=False, context_dir=base_dir, explicit_dir=explicit_dir,
         )
         if rc != 0:
             return rc
@@ -957,14 +984,7 @@ def cmd_reopen(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     )
     return cmd_transition_batch(
-        targets,
-        new_status=explicit_status,
-        dest_file="TODO.md",
-        note=note,
-        promote_top=(explicit_status in ("WIP", "NEXT")),
-        reopen=True,
-        require_reopenable=True,
-        commit=commit,
-        base_dir=base_dir,
-        explicit_dir=explicit_dir,
+        targets, new_status=explicit_status, dest_file="TODO.md", note=note,
+        promote_top=(explicit_status in ("WIP", "NEXT")), reopen=True, require_reopenable=True,
+        commit=commit, base_dir=base_dir, explicit_dir=explicit_dir,
     )

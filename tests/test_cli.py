@@ -154,6 +154,17 @@ class TestCli(TodoMdTestCase):
         self.assertIn("todo HOLD -B", agents_doc)
         self.assertIn("Lane 1..K", agents_doc)
         self.assertIn("Blocks: ...", agents_doc)
+        self.assertIn("ARCHIVE_FULL_CARD_LIMIT = 20", agents_doc)
+        self.assertIn("two-zone rolling archive", agents_doc)
+        self.assertIn("transparent Git body recovery", agents_doc)
+        for archive_help_frag in (
+            "top 20 full v2 cards + compact single-line history in TODO_ARCHIVE.md",
+            "recovering compact archive bodies from Git",
+            "recovers compact archive bodies from Git",
+            "TODO_ARCHIVE.md keeps the top 20 archived tasks as full v2 cards separated by ---",
+        ):
+            with self.subTest(archive_help_frag=archive_help_frag):
+                self.assertIn(archive_help_frag, flat)
         self.assertIn("-B, --bundle", rh.stdout)
         self.assertFalse((ROOT / "install.ps1").exists())
 
@@ -260,6 +271,10 @@ class TestCli(TodoMdTestCase):
         self.assertIn("`todo --reopen <ID>... [--next] [-s\\|--status S] [-m NOTE]`", readme)
         self.assertIn("`NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`", readme)
         self.assertIn("use `--status <ID> WIP` or `--promote <ID>` on other active tasks", readme)
+        self.assertIn("`ARCHIVE_FULL_CARD_LIMIT = 20`", readme)
+        self.assertIn("two-zone rolling archive", readme)
+        self.assertIn("transparent Git body recovery", readme)
+        self.assertIn("compact ` · depends: ` references", readme)
 
     def test_help_structured_sections_and_alignment(self):
         rh = self._run([str(SCRIPT), "--help"], check=True)

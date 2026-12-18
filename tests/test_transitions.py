@@ -646,6 +646,12 @@ class TestTransitions(TodoMdTestCase):
         self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(repo), check=True)
         self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
 
+        top_cards = [
+            f"### ✅ [DONE] H{idx}: Top zone card {idx}\n\n> - **Note:** 2026-12-18\n\nTop card body {idx}."
+            for idx in range(20, 0, -1)
+        ]
+        top_zone_prefix = "\n\n---\n\n".join(top_cards) + "\n\n---\n\n"
+
         # Commit 1: F2 has its full body in TODO.md; F1 has its full body in TODO_ARCHIVE.md
         (repo / "TODO.md").write_text(
             "### 🔎 [REVIEW] F2: Direct compact from active\n\n"
@@ -666,17 +672,18 @@ class TestTransitions(TodoMdTestCase):
         self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
         self._run_subprocess(["git", "commit", "-m", "Initial active and archive cards"], cwd=str(repo), check=True)
 
-        # Commit 2: both F2 and F1 are now compact single-line entries in TODO_ARCHIVE.md
-        compact_arch = (
+        # Commit 2: top 20 full v2 cards + 4 compact single-line entries at indices 20..23
+        compact_tail = (
             "- ✅ [DONE] F2: Direct compact from active — *2026-12-18, sha222*\n"
             "- ✅ [DONE] F1: Compacted from archive — *2026-12-17, sha111* · depends: `D1`\n"
             "- ❌ [CANCELED] B1: Remaining compact — *2026-12-15, dropped* · depends: `D1`\n"
             "- ✅ [DONE] D1: Base design — *2026-12-16*\n"
         )
+        two_zone_arch = top_zone_prefix + compact_tail
         (repo / "TODO.md").write_text("", encoding="utf-8")
-        (repo / "TODO_ARCHIVE.md").write_text(compact_arch, encoding="utf-8")
+        (repo / "TODO_ARCHIVE.md").write_text(two_zone_arch, encoding="utf-8")
         self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
-        self._run_subprocess(["git", "commit", "-m", "Compact archive entries"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Two-zone archive entries"], cwd=str(repo), check=True)
 
         # Create a shallow --depth 1 clone and a .git-less copy before mutating repo
         shallow_repo = self.tmp / "shallow_compact_clone"
@@ -687,7 +694,7 @@ class TestTransitions(TodoMdTestCase):
         nogit_repo = self.tmp / "nogit_compact_dir"
         nogit_repo.mkdir()
         (nogit_repo / "TODO.md").write_text("", encoding="utf-8")
-        (nogit_repo / "TODO_ARCHIVE.md").write_text(compact_arch, encoding="utf-8")
+        (nogit_repo / "TODO_ARCHIVE.md").write_text(two_zone_arch, encoding="utf-8")
 
         # 1. Full Git repo: --rename updates compact IDs & depends in place without --- explosion,
         #    and --reopen recovers bodies from both historical TODO_ARCHIVE.md (F1) and TODO.md (F2)
@@ -695,7 +702,9 @@ class TestTransitions(TodoMdTestCase):
         renamed_arch = (repo / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
         self.assertIn("- ✅ [DONE] F1: Compacted from archive — *2026-12-17, sha111* · depends: `D5`", renamed_arch)
         self.assertIn("- ✅ [DONE] D5: Base design — *2026-12-16*", renamed_arch)
-        self.assertNotIn("---", renamed_arch)
+        self.assertEqual(renamed_arch.count("\n\n---\n\n"), 20)
+        r_fmt_after_ren = self._run([str(SCRIPT), "--format"], cwd=str(repo), check=True)
+        self.assertIn("already formatted", r_fmt_after_ren.stdout)
 
         self._run([str(SCRIPT), "--reopen", "F1"], cwd=str(repo), check=True)
         self._run([str(SCRIPT), "--reopen", "F2", "--next"], cwd=str(repo), check=True)
@@ -710,9 +719,12 @@ class TestTransitions(TodoMdTestCase):
         self.assertNotIn("sha222", reopened_todo)
         self.assertEqual(
             remaining_arch,
-            "- ❌ [CANCELED] B1: Remaining compact — *2026-12-15, dropped* · depends: `D5`\n"
-            "- ✅ [DONE] D5: Base design — *2026-12-16*\n",
+            top_zone_prefix
+            + "- ❌ [CANCELED] B1: Remaining compact — *2026-12-15, dropped* · depends: `D5`\n"
+            + "- ✅ [DONE] D5: Base design — *2026-12-16*\n",
         )
+        r_fmt_after_reopen = self._run([str(SCRIPT), "--format"], cwd=str(repo), check=True)
+        self.assertIn("already formatted", r_fmt_after_reopen.stdout)
         self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
 
         # 2. Missing .git fallback: zero subprocess calls, clean reopen preserving metadata
@@ -731,6 +743,131 @@ class TestTransitions(TodoMdTestCase):
         self.assertEqual(r_shallow.stderr, "")
         self.assertIn("### ⚪ [NEW] F1: Compacted from archive", (shallow_repo / "TODO.md").read_text(encoding="utf-8"))
         self._run([str(SCRIPT), "--check"], cwd=str(shallow_repo), check=True)
+
+    def test_two_zone_rolling_archive_compaction_escaping_and_reopen_promotion(self):
+        mod = self.todo_md_mod
+        repo = self.tmp / "rolling_two_zone"
+        repo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--init"], cwd=str(repo), check=True)
+
+        # Add base prerequisite D1 and F1..F21 with bodies and dependencies
+        self._run(
+            [str(SCRIPT), "--add", "D", "Root design spec", "-b", "Design body preserved in Git."],
+            cwd=str(repo),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--done", "D1", "-m", "glob `src/*.py` and tests/test_*.py & D*/L*"],
+            cwd=str(repo),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--add", "F", "Early feature one", "--depends", "D1", "-b", "Feature F1 historical body."],
+            cwd=str(repo),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--cancel", "F1", "-m", r"superseded by `TODO*.md` and \*escaped\* & B* rules"],
+            cwd=str(repo),
+            check=True,
+        )
+
+        # Archive 18 more tasks (F2..F19) so TODO_ARCHIVE.md reaches exactly 20 tasks (indices 0..19)
+        for idx in range(2, 20):
+            self._run(
+                [str(SCRIPT), "--add", "F", f"Batch feature {idx}", "--depends", "D1", "-b", f"Body for F{idx}."],
+                cwd=str(repo),
+                check=True,
+            )
+            self._run([str(SCRIPT), "--done", "--archive", f"F{idx}", "-m", f"sha{idx:03d}"], cwd=str(repo), check=True)
+
+        arch_at_20 = (repo / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        tasks_at_20 = mod.parse_tasks_in_text(arch_at_20, "TODO_ARCHIVE.md")
+        self.assertEqual(len(tasks_at_20), 20)
+        self.assertEqual(sum(1 for ln in arch_at_20.splitlines() if ln.startswith("### ")), 20)
+        self.assertEqual(sum(1 for ln in arch_at_20.splitlines() if ln.startswith("- ")), 0)
+        self.assertEqual(arch_at_20.count("\n\n---\n\n"), 19)
+        # Commit full-card state of F1 and D1 in Git before rolling them past index 20
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Archive at 20 full cards"], cwd=str(repo), check=True)
+
+        # Archiving task #21 (F20) pushes D1 (index 20) into the compact single-line zone;
+        # archiving task #22 (F21 via --cancel) pushes F1 (index 20) into the compact zone above D1 (index 21)
+        self._run([str(SCRIPT), "--add", "F", "Rollover twenty", "-b", "Body 20."], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--done", "--archive", "F20", "-m", "roll20"], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Rollover twenty-one", "-b", "Body 21."], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--cancel", "F21", "-m", "roll21"], cwd=str(repo), check=True)
+
+        arch_at_22 = (repo / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        tasks_at_22 = mod.parse_tasks_in_text(arch_at_22, "TODO_ARCHIVE.md")
+        self.assertEqual(len(tasks_at_22), 22)
+        self.assertEqual([t["id"] for t in tasks_at_22[:2]], ["F21", "F20"])
+        self.assertEqual([t["id"] for t in tasks_at_22[20:]], ["F1", "D1"])
+        self.assertEqual(sum(1 for ln in arch_at_22.splitlines() if ln.startswith("### ")), 20)
+        self.assertEqual(arch_at_22.count("\n\n---\n\n"), 20)
+
+        tail_lines = arch_at_22.split("\n\n---\n\n")[-1].splitlines()
+        self.assertEqual(len(tail_lines), 2)
+        today = mod.date.today().isoformat()
+        self.assertEqual(
+            tail_lines,
+            [
+                f"- ❌ [CANCELED] F1: Early feature one — *{today}, "
+                + r"superseded by `TODO*.md` and \*escaped\* & B\* rules* · depends: `D1`",
+                f"- ✅ [DONE] D1: Root design spec — *{today}, "
+                + r"glob `src/*.py` and tests/test_\*.py & D\*/L\**",
+            ],
+        )
+        # Parsed notes round-trip unescaped while inline code spans remain untouched
+        self.assertIn("superseded by `TODO*.md` and *escaped* & B* rules", str(tasks_at_22[20]["note"]))
+        self.assertIn("glob `src/*.py` and tests/test_*.py & D*/L*", str(tasks_at_22[21]["note"]))
+
+        # Immediately running --format reports already formatted
+        r_idem = self._run([str(SCRIPT), "--format"], cwd=str(repo), check=True)
+        self.assertIn("already formatted", r_idem.stdout)
+
+        # Reopening top-zone F21 shifts F1 from index 20 -> 19, promoting F1 back to a full v2 card
+        # with its historical Git body hydrated automatically, while D1 remains compact at index 20
+        self._run([str(SCRIPT), "--reopen", "F21"], cwd=str(repo), check=True)
+        arch_at_21 = (repo / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        tasks_at_21 = mod.parse_tasks_in_text(arch_at_21, "TODO_ARCHIVE.md")
+        self.assertEqual(len(tasks_at_21), 21)
+        self.assertEqual(tasks_at_21[19]["id"], "F1")
+        self.assertTrue(str(tasks_at_21[19]["section"]).startswith("### ❌ [CANCELED] F1: Early feature one"))
+        self.assertEqual(tasks_at_21[19]["body"], "Feature F1 historical body.")
+        self.assertEqual(tasks_at_21[20]["id"], "D1")
+        self.assertTrue(mod._is_compact_section(str(tasks_at_21[20]["section"])))
+        r_idem_reopen = self._run([str(SCRIPT), "--format"], cwd=str(repo), check=True)
+        self.assertIn("already formatted", r_idem_reopen.stdout)
+        self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
+
+        # Direct _insert_task_section (append) and _extract_and_remove_task on standalone <stem>_ARCHIVE.md
+        standalone_arch = self.tmp / "custom_ARCHIVE.md"
+        for idx in range(1, 21):
+            sec = mod._build_card_lines("DONE", f"F{idx}", f"Standalone {idx}", note="2026-12-18")
+            mod._insert_task_section(standalone_arch, sec, prepend=False)
+        mod._insert_task_section(
+            standalone_arch,
+            mod._build_card_lines("CANCELED", "F21", "Appended 21", depends_clauses=["F1"], note="2026-12-18, x*y"),
+            prepend=False,
+        )
+        st_parsed = mod.parse_tasks_in_text(standalone_arch.read_text(encoding="utf-8"), standalone_arch.name)
+        self.assertEqual(len(st_parsed), 21)
+        self.assertTrue(str(st_parsed[19]["section"]).startswith("### ✅ [DONE] F20:"))
+        self.assertEqual(
+            st_parsed[20]["section"],
+            r"- ❌ [CANCELED] F21: Appended 21 — *2026-12-18, x\*y* · depends: `F1`",
+        )
+        extracted, rem_txt = mod._extract_and_remove_task(
+            standalone_arch.read_text(encoding="utf-8"), "F1", filename=standalone_arch.name
+        )
+        self.assertIsNotNone(extracted)
+        rem_parsed = mod.parse_tasks_in_text(rem_txt, standalone_arch.name)
+        self.assertEqual(len(rem_parsed), 20)
+        self.assertTrue(all(str(item["section"]).startswith("### ") for item in rem_parsed))
 
 
 if __name__ == "__main__":

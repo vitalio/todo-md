@@ -44,13 +44,18 @@ rules are loaded via `.context.bundle`.
   definitions in `src/header.py` for `build.py` single-file assembly. Keep
   `agents/todo.md`, `-h`/`--help` (`src/header.py`), and `README.md` in sync
   whenever commands, flags, or prefix definitions change.
-- Canonical three-part v2 cards & dual-read parser: serialize task cards as
-  `### <emoji> [<STATUS>] <ID>: <title>`, an optional `> -` metadata block
+- Canonical v2 cards, two-zone rolling archive & dual-read parser: serialize
+  active `TODO.md` tasks (and top `ARCHIVE_FULL_CARD_LIMIT = 20` archive tasks)
+  as `### <emoji> [<STATUS>] <ID>: <title>`, an optional `> -` metadata block
   (`> - **Depends on:**` with backticked branches and/or `> - **Note:**`), and
-  a free-form Markdown body (`####`+ subheadings allowed; `#`..`###` rejected
-  in bodies) separated by `---` dividers (`todo --format` migrates legacy v1 or
-  mixed files in place while `src/parser.py` retains v1 and
-  compact single-line archive read compatibility).
+  a free-form Markdown body (`####`+ subheadings allowed; `#`..`###` rejected)
+  separated by `---` dividers. Serialize `TODO_ARCHIVE.md` tasks at indices
+  `>= 20` as a contiguous single-line bullet list
+  (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`,
+  escaping bare `*` outside inline code in notes) below a single `---` divider,
+  with transparent Git body recovery on `todo <ID>` and `todo --reopen`
+  (`todo --format` migrates legacy/mixed files idempotently while
+  `src/parser.py` retains legacy v1 read compatibility).
 - Pure parsing vs. DAG vs. rendering separation: keep `TODO.md` /
   `TODO_ARCHIVE.md` parsing and structural validation (`todo --check` in
   `src/parser.py`) free of terminal output; keep dependency graph construction

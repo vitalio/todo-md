@@ -78,7 +78,7 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | Command | Description |
 | :--- | :--- |
 | `todo [PROJECT\|ID\|STATUS...] [opts]` | Print the Quest-Log view for active filters (flat root-anchored chains by default, tree with `-t`/`--tree`, or task card for bare `<ID>...`) |
-| `todo <ID>...` / `todo --show <ID>...` | Show `Task:`, `Prefix:`, `Status:`, `Title:`, and `Workdir:` headers plus full Markdown task cards (space- or comma-separated, `<project>:<ID>` and `-s <QUERY>` supported), ready for `todo -B <ID> \| context \| run` |
+| `todo <ID>...` / `todo --show <ID>...` | Show `Task:`, `Prefix:`, `Status:`, `Title:`, and `Workdir:` headers plus full Markdown task cards (space- or comma-separated, `<project>:<ID>` and `-s <QUERY>` supported; transparently recovers compacted archive task bodies from Git), ready for `todo -B <ID> \| context \| run` |
 | `todo -l` / `todo --list [FILTER...] [opts]` | List tasks in a flat status table in dependency order with dynamically sized ID/status/file columns (wrapping outlier `project:ID` cells cleanly) and `[blocked: ...]` chains (auto-selected when filtering `REVIEW`, `DONE`, `CANCELED`, or `--archive` without `--overview`) |
 | `todo --overview [--full]` | Print the Markdown `TODO.md` or workspace overview (full `WIP`/`NEXT`/`QUESTION` or first task, plus compact backlog; bare `todo --full` prints it expanded) |
 | `todo [FILTER...] --next-id` | Print the #1 ready `WIP`/`REVIEW`/`NEXT` task ref in chain order within the active filter (`<ID>` locally or `<project>:<ID>` across `.todo_projects`), or the top ready ref in `<ID>`'s queue |
@@ -90,14 +90,14 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `todo --add [<PROJ>] [<PREFIX>] <TITLE> [opts]` | Add a task with an auto-assigned ID; `-b`/`--body` (repeatable, joined with `\n`; use single quotes `-b '...'` or `-b - <<'EOF'` when body contains backticks or `$`) or `stdin` sets the Markdown task body while `--depends` and `-m` manage the `> -` metadata block (`-p PREFIX` default `F`, `-q`/`--quiet`, `--next`, `--status STATUS`, `-m NOTE`, `-b`/`--body 'BODY'\|-`, `--depends SPEC`) |
 | `todo --edit <ID>... [opts]` | Update status, title, note, body, or dependencies (`--next`, `--status STATUS`, `-t`/`--title TITLE`, `-m NOTE`, `-b`/`--body 'BODY'\|-` repeatable, `--depends SPEC`; `-b` replaces the Markdown task body while preserving existing `Depends on` and `Note` metadata unless updated or cleared via `--depends ""` or `-m ""`) |
 | `todo --append <ID>... [-b\|--body 'TEXT'\|-]` | Append text to the body of task(s) `<ID>...` below any metadata block (from repeatable `-b`/`--body 'TEXT'\|-` or `stdin`) |
-| `todo --rename <OLD> <NEW\|P> \| <OLD>=<NEW\|P>...` | Atomically rename task ID(s) across `TODO*.md` (explicit `<NEW_ID>`, allowing swaps/cycles, or single-letter prefix `A-Z` for next free ID) and rewrite `Depends on` references |
+| `todo --rename <OLD> <NEW\|P> \| <OLD>=<NEW\|P>...` | Atomically rename task ID(s) across `TODO*.md` (explicit `<NEW_ID>`, allowing swaps/cycles, or single-letter prefix `A-Z` for next free ID) and rewrite `Depends on` and compact ` · depends: ` references |
 | `todo --status <ID>... <STATUS> [-m NOTE] [--reopen]` | Set task status (`WIP`, `NEXT`, `QUESTION`, `NEW`, `HOLD`, `REVIEW`, `DONE`, `CANCELED`; `--reopen` if archived) |
 | `todo --promote <ID>... [-m NOTE] [--reopen]` | Promote task(s) `<ID>...` to `🎯 [NEXT]` at the top of `TODO.md` (`--reopen` if archived) |
-| `todo --reopen <ID>... [--next] [-s\|--status S] [-m NOTE]` | Move archived (`DONE`/`CANCELED`) or `🔎 [REVIEW]` task(s) `<ID>...` into active work in `TODO.md` (default: `NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`, clearing any prior `Note` metadata unless `-m` is given; use `--status <ID> WIP` or `--promote <ID>` on other active tasks) |
+| `todo --reopen <ID>... [--next] [-s\|--status S] [-m NOTE]` | Move archived (`DONE`/`CANCELED`) or `🔎 [REVIEW]` task(s) `<ID>...` into active work in `TODO.md` (default: `NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`, clearing any prior `Note` metadata unless `-m` is given and transparently recovering compacted archive bodies from Git; use `--status <ID> WIP` or `--promote <ID>` on other active tasks) |
 | `todo --done <ID\|REVIEW>... [-m SHA_OR_NOTE] [--archive]` | Transition active non-`D*`/`L*` task(s) to `🔎 [REVIEW]` in `TODO.md`, or archive `REVIEW`/`D*`/`L*` task(s) (or with `--archive`) to `TODO_ARCHIVE.md` as `✅ [DONE]`, and print any newly `Unblocked:` tasks |
 | `todo --cancel <ID>... [-m REASON]` | Mark `<ID>...` as `❌ [CANCELED]` and move to `TODO_ARCHIVE.md` with `YYYY-MM-DD` archive date |
 | `todo --check` | Validate layout, task headings, status badges, unique IDs, dependency syntax/cycles, cross-project refs, forbidden `- Role:` / `- Target files:` lines, and stale completion notes |
-| `todo --format` | Migrate or normalize `TODO.md` and `TODO_ARCHIVE.md` (or `-f` standalone file pair) in place from legacy v1 or mixed layout into canonical three-part v2 cards separated by `---` |
+| `todo --format` | Migrate or normalize `TODO.md` and `TODO_ARCHIVE.md` (or `-f` standalone file pair) in place into canonical v2 layout (three-part v2 cards separated by `---` in `TODO.md`, and the two-zone rolling archive of top 20 full v2 cards + compact single-line history in `TODO_ARCHIVE.md`) |
 | `todo --init [TEXT] [--force]` | Create starter `TODO.md` (with optional project idea from `TEXT` or `stdin`) and `TODO_ARCHIVE.md` |
 | `todo --update [--check \| --force]` | Check if a newer version is available (`--check`) or self-update `todo` from GitHub (`vitalio/todo-md`); makes a network call |
 | `todo --uninstall` | Remove the installed `todo` binary |
@@ -129,8 +129,13 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `--numbered[=left\|right]` | Add period-free row numbers padded to the widest number (default: no numbers; side default: `left`) |
 
 Mutating commands (`--init`, `--add`, `--edit`, `--append`, `--rename`, `--status`,
-`--promote`, `--reopen`, `--done`, `--cancel`, `--format`) serialize canonical three-part
-v2 cards separated by `---`, first run
+`--promote`, `--reopen`, `--done`, `--cancel`, `--format`) serialize `TODO.md` as canonical
+three-part v2 cards separated by `---` and maintain a two-zone rolling archive in
+`TODO_ARCHIVE.md`: the top 20 archived tasks (`ARCHIVE_FULL_CARD_LIMIT = 20`) remain full
+v2 cards separated by `---`, while older archived entries (`>= 20`) compact into a
+contiguous single-line Markdown bullet list (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`)
+below a single `---` divider, with transparent Git body recovery on `todo <ID>` (`--show`,
+`-B`) and `todo --reopen`. Before writing, mutating commands run
 `git pull --ff-only --no-rebase --quiet` when the repository has a configured git upstream
 (skipped outside a git repository, without an upstream, when `TODO_MD_NO_GIT_PULL=1` is set,
 or when tracked files have uncommitted changes), auto-normalize recoverable Markdown quirks

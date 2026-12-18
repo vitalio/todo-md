@@ -139,7 +139,8 @@ HELP_VIEW_COMMANDS: tuple[tuple[str, str], ...] = (
      "default, tree with -t/--tree)"),
     ("<ID>... | --show <ID>...",
      "Show task card(s) <ID>... (space- or comma-separated, <project>:<ID> and -s QUERY "
-     "supported) with Task/Prefix/Status/Title/Workdir headers"),
+     "supported) with Task/Prefix/Status/Title/Workdir headers (recovering compact archive "
+     "bodies from Git)"),
     ("-l, --list [FILTER...]",
      "List tasks in a flat status table (auto-selected for REVIEW, DONE, CANCELED, and "
      "--archive). Options: --prefix PREFIX, --status STATUS, -r/--ready, -s/--search QUERY, "
@@ -186,7 +187,7 @@ HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--reopen <ID>... [opts]",
      "Reopen archived (DONE/CANCELED) or REVIEW task(s) <ID>... in TODO.md (use --status or "
      "--promote on active tasks). Options: --next, -s/--status STATUS (default: NEW from "
-     "archive, WIP from REVIEW), -m NOTE"),
+     "archive, WIP from REVIEW), -m NOTE (recovers compact archive bodies from Git)"),
     ("--done <ID|REVIEW>... [opts]",
      "Transition active non-D*/L* task(s) to 🔎 [REVIEW] in TODO.md, or archive "
      "REVIEW/D*/L* task(s) (or with --archive) to TODO_ARCHIVE.md as ✅ [DONE]. "
@@ -199,7 +200,8 @@ HELP_SYSTEM_COMMANDS: tuple[tuple[str, str], ...] = (
     ("--check",
      "Validate layout, headings, status badges, unique IDs, dependencies, and Markdown"),
     ("--format",
-     "Migrate/normalize TODO*.md in place to canonical three-part v2 cards separated by ---"),
+     "Migrate/normalize TODO*.md in place (v2 cards in TODO.md; top 20 full v2 cards + "
+     "compact single-line history in TODO_ARCHIVE.md)"),
     ("--init [TEXT] [--force]",
      "Create starter TODO.md (with optional project idea from TEXT/stdin) and "
      "TODO_ARCHIVE.md"),
@@ -286,8 +288,10 @@ HELP_NOTES = (
     "keeping line-1 status and titles aligned) and wrap long descriptions by terminal width "
     "(falling back to a 4-space indent on narrow terminals).",
     "Mutating commands first run git pull --ff-only when an upstream is configured, then "
-    "automatically validate and status-order TODO.md; pass -c / --commit to also "
-    "git-commit TODO*.md when inside a Git repository.",
+    "automatically validate and status-order TODO.md; TODO_ARCHIVE.md keeps the top 20 "
+    "archived tasks as full v2 cards separated by --- and compacts older entries into "
+    "single-line bullets (transparently recovering bodies from Git on {prog} <ID> and "
+    "--reopen). Pass -c / --commit to also git-commit TODO*.md inside a Git repository.",
 )
 
 HELP_ENV: tuple[tuple[str, str], ...] = (

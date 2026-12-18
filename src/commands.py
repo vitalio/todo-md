@@ -412,16 +412,9 @@ def cmd_edit(
             _sync_upstream(tdir)
     for tdir, resolved_id in targets:
         rc = _edit_single_task(
-            tdir,
-            resolved_id.upper(),
-            new_title=new_title,
-            note=note,
-            clear_note=clear_note,
-            body=body,
-            depends_clauses=depends_clauses,
-            new_status=new_status,
-            promote_top=promote_top,
-            commit=commit,
+            tdir, resolved_id.upper(), new_title=new_title, note=note, clear_note=clear_note,
+            body=body, depends_clauses=depends_clauses, new_status=new_status,
+            promote_top=promote_top, commit=commit,
         )
         if rc != 0:
             return rc
@@ -511,28 +504,21 @@ def _edit_single_task(
             final_note = old_note
 
         new_sec = _build_card_lines(
-            final_status,
-            tid,
-            final_title,
-            depends_clauses=final_depends,
-            note=final_note,
-            extra_meta_lines=extra_meta,
-            body_lines=final_body_lines,
+            final_status, tid, final_title,
+            depends_clauses=final_depends, note=final_note,
+            extra_meta_lines=extra_meta, body_lines=final_body_lines,
         )
-        if _reject_invalid_section_markdown(
-            new_sec,
-            tid=tid,
-            fname=fname,
-            start_lineno=int(t["line"]),
-        ):
+        if _reject_invalid_section_markdown(new_sec, tid=tid, fname=fname, start_lineno=int(t["line"])):
             return 1
 
         new_sec_str = "\n".join(new_sec)
-        updated_secs = [
-            new_sec_str if idx == target_idx else str(item["section"])
-            for idx, item in enumerate(tasks)
-        ]
-        _write_task_file(p, _join_card_sections(updated_secs))
+        if fname == arch_fname or _is_archive_filename(fname):
+            new_parsed = parse_tasks_in_text(new_sec_str, fname)
+            updated_tasks = [(new_parsed[0] if new_parsed else item) if idx == target_idx else item for idx, item in enumerate(tasks)]
+            _write_task_file(p, _serialize_archive_tasks(updated_tasks, base_dir=base_dir))
+        else:
+            updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
+            _write_task_file(p, _join_card_sections(updated_secs))
         sys.stdout.write(f"{prog}: updated task {tid} in {fname}\n")
         return _finalize_mutation(
             base_dir,
@@ -624,27 +610,20 @@ def _append_single_task(
         appended_lines = body_text.splitlines()
         combined_prose = [*old_prose, "", *appended_lines] if old_prose else appended_lines
         new_sec = _build_card_lines(
-            status,
-            tid,
-            base_title,
-            depends_clauses=old_deps,
-            note=old_note,
-            extra_meta_lines=extra_meta,
-            body_lines=combined_prose,
+            status, tid, base_title,
+            depends_clauses=old_deps, note=old_note,
+            extra_meta_lines=extra_meta, body_lines=combined_prose,
         )
-        if _reject_invalid_section_markdown(
-            new_sec,
-            tid=tid,
-            fname=fname,
-            start_lineno=int(t["line"]),
-        ):
+        if _reject_invalid_section_markdown(new_sec, tid=tid, fname=fname, start_lineno=int(t["line"])):
             return 1
         new_sec_str = "\n".join(new_sec)
-        updated_secs = [
-            new_sec_str if idx == target_idx else str(item["section"])
-            for idx, item in enumerate(tasks)
-        ]
-        _write_task_file(p, _join_card_sections(updated_secs))
+        if is_archive_task_file(base_dir, fname) or _is_archive_filename(fname):
+            new_parsed = parse_tasks_in_text(new_sec_str, fname)
+            updated_tasks = [(new_parsed[0] if new_parsed else item) if idx == target_idx else item for idx, item in enumerate(tasks)]
+            _write_task_file(p, _serialize_archive_tasks(updated_tasks, base_dir=base_dir))
+        else:
+            updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
+            _write_task_file(p, _join_card_sections(updated_secs))
         sys.stdout.write(f"{prog}: appended to {target} in {fname}\n")
         return _finalize_mutation(base_dir, f"Append to task {target}: {base_title}", commit=commit)
 
@@ -763,7 +742,8 @@ def _rewrite_project_tasks_and_deps(
         r_proj = lookup_external_alias(t_res, ws_root, proj_part)
         return rename_map[tid_up] if r_proj == t_res else None
 
-    for p in task_file_pair_for_dir(tdir):
+    act_p, arch_p = task_file_pair_for_dir(tdir)
+    for p in (act_p, arch_p):
         if not p.is_file():
             continue
         raw = read_if_exists(p)
@@ -773,45 +753,32 @@ def _rewrite_project_tasks_and_deps(
         if not tasks:
             continue
         file_changed = False
-        updated_secs: list[str] = []
+        mut_tasks: list[dict[str, object]] = []
         for t in tasks:
             old_tid = str(t["id"]).upper()
             new_tid = rename_map.get(old_tid, str(t["id"]))
             id_changed = new_tid.upper() != old_tid
             rewritten_sec, dep_changed = _rewrite_depends_text(
-                str(t["section"]),
-                local_map=rename_map,
-                qualified_checker=_qual_self,
+                str(t["section"]), local_map=rename_map, qualified_checker=_qual_self,
             )
             if id_changed or dep_changed:
                 file_changed = True
-                if _is_compact_section(rewritten_sec):
+                if id_changed and _is_compact_section(rewritten_sec):
                     cm_line = COMPACT_ARCHIVE_LINE_RE.match(rewritten_sec)
-                    if id_changed and cm_line:
-                        rewritten_sec = (
-                            f"{rewritten_sec[:cm_line.start(3)]}{new_tid}"
-                            f"{rewritten_sec[cm_line.end(3):]}"
-                        )
-                    updated_secs.append(rewritten_sec)
-                else:
-                    mut_task = dict(t)
-                    mut_task["id"] = new_tid
-                    mut_task["section"] = rewritten_sec
-                    updated_secs.append("\n".join(_canonicalize_task_dict(mut_task)))
+                    if cm_line:
+                        rewritten_sec = f"{rewritten_sec[:cm_line.start(3)]}{new_tid}{rewritten_sec[cm_line.end(3):]}"
+                mut_task = dict(t)
+                mut_task["_git_id"] = old_tid
+                mut_task["id"] = new_tid
+                mut_task["section"] = rewritten_sec
+                mut_tasks.append(mut_task)
             else:
-                updated_secs.append(str(t["section"]))
+                mut_tasks.append(t)
         if file_changed:
-            final_secs = [
-                (
-                    str(t["section"])
-                    if _is_compact_section(str(t["section"]))
-                    else "\n".join(_canonicalize_task_dict(t))
-                )
-                if idx_s < len(tasks) and updated_secs[idx_s] == str(tasks[idx_s]["section"])
-                else updated_secs[idx_s]
-                for idx_s, t in enumerate(tasks)
-            ]
-            _write_task_file(p, _join_card_sections(final_secs))
+            if p == arch_p:
+                _write_task_file(p, _serialize_archive_tasks(mut_tasks, base_dir=tdir))
+            else:
+                _write_task_file(p, _join_card_sections(["\n".join(_canonicalize_task_dict(mt)) for mt in mut_tasks]))
 
 
 def cmd_rename(
@@ -961,13 +928,11 @@ def cmd_format(
         tasks = parse_tasks_in_text(raw, p.name)
         if p == act_p:
             tasks = _order_active_tasks(
-                tasks,
-                base_dir=base_dir,
-                promote_id=None,
-                ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
+                tasks, base_dir=base_dir, promote_id=None, ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
             )
-        sections = ["\n".join(_canonicalize_task_dict(t)) for t in tasks]
-        new_texts[p] = _join_card_sections(sections)
+            new_texts[p] = _join_card_sections(["\n".join(_canonicalize_task_dict(t)) for t in tasks])
+        else:
+            new_texts[p] = _serialize_archive_tasks(tasks, base_dir=base_dir)
 
     changed_paths = [p for p in target_paths if new_texts[p] != orig_texts[p]]
     for p in changed_paths:

@@ -13,9 +13,10 @@
 
 ---
 
-### 🎯 [NEXT] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
+### 🔎 [REVIEW] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
 
 > - **Depends on:** `F103`
+> - **Note:** two-zone rolling archive serialization, --format migration, docs, and tests
 
 - Implement canonical two-zone archive serialization in `src/transitions.py` and `src/commands.py`:
   - Keep indices `0 .. ARCHIVE_FULL_CARD_LIMIT - 1` (top 20 archived tasks) as canonical three-part v2 cards separated by `---`, and serialize indices `>= ARCHIVE_FULL_CARD_LIMIT` as a contiguous single-line Markdown bullet list (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`, escaping bare `*` outside inline code spans in notes) separated from the top cards by a single `---` divider.
