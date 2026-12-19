@@ -1,6 +1,6 @@
-### 🎯 [NEXT] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
+### 🔎 [REVIEW] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
 
-> - **Note:** changes requested: fix compact tail · depends: disambiguation, note-less em-dash title validation, search matching/hydration, and merge-parent Git recovery
+> - **Note:** Disambiguate compact · depends: tails, fix note-less em-dash validation, hydrate targeted -s searches, and check all merge parents
 
 - Define `ARCHIVE_FULL_CARD_LIMIT = 20` and `COMPACT_ARCHIVE_LINE_RE` in `src/header.py` for single-line archive list items (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`), ensuring `ANY_ID_RE` recognizes compact archive IDs for `highest_ids_in_use()`.
 - Extend `src/parser.py` for dual-read archive compatibility:
@@ -24,10 +24,10 @@
 
 ---
 
-### 🎯 [NEXT] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
+### 🔎 [REVIEW] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
 
 > - **Depends on:** `F103`
-> - **Note:** changes requested: preserve round-trip safety for literal · depends: and trailing backslashes in compact archive serialization and deduplicate --rename compact tail rewriting
+> - **Note:** Preserve lossless compact round-trip for literal · depends: and trailing backslashes and deduplicate --rename compact tail rewriting
 
 - Implement canonical two-zone archive serialization in `src/transitions.py` and `src/commands.py`:
   - Keep indices `0 .. ARCHIVE_FULL_CARD_LIMIT - 1` (top 20 archived tasks) as canonical three-part v2 cards separated by `---`, and serialize indices `>= ARCHIVE_FULL_CARD_LIMIT` as a contiguous single-line Markdown bullet list (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`, escaping bare `*` outside inline code spans in notes) separated from the top cards by a single `---` divider.

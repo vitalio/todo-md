@@ -250,6 +250,7 @@ def _collect_filtered_tasks(
             t_map = {str(t["id"]).upper(): t for t in collect_all_tasks(p_res)}
             t = t_map.get(tid.strip().upper())
             if t is not None:
+                t = _hydrate_archived_task(p_res, t, canonicalize_compact=True)
                 if search_pat is not None and not task_matches_pattern(t, search_pat, p_res, project_label=plabel):
                     continue
                 results.append((p_res, t))
@@ -297,8 +298,10 @@ def _collect_filtered_tasks(
                 continue
             if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _is_task_blocked(p_res, t)):
                 continue
-            if has_task_filter and not ((p_res, tid_up) in target_set or tid_up in unscoped_ids):
-                continue
+            if has_task_filter:
+                if not ((p_res, tid_up) in target_set or tid_up in unscoped_ids):
+                    continue
+                t = _hydrate_archived_task(p_res, t, canonicalize_compact=True)
             if search_pat is not None and not task_matches_pattern(t, search_pat, p_res, project_label=plabel):
                 continue
             matched.append((p_res, t))

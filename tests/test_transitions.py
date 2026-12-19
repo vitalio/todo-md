@@ -869,6 +869,137 @@ class TestTransitions(TodoMdTestCase):
         self.assertEqual(len(rem_parsed), 20)
         self.assertTrue(all(str(item["section"]).startswith("### ") for item in rem_parsed))
 
+    def test_merge_parent_git_recovery_and_compact_literal_depends_backslash_roundtrip(self):
+        mod = self.todo_md_mod
+        bs = chr(92)
+
+        # 1. Multi-parent merge commit: parent 1 (main) lacks F1, parent 2 (feature) updated F1's body
+        #    without touching its heading, and merge commit M compacts F1 directly to single-line bullet.
+        mrepo = self.tmp / "merge_parent_repo"
+        mrepo.mkdir()
+        self._run_subprocess(["git", "init", "-b", "main"], cwd=str(mrepo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(mrepo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(mrepo), check=True)
+        (mrepo / "TODO.md").write_text("### 🎯 [NEXT] F9: Seed main\n\nMain body.\n", encoding="utf-8")
+        (mrepo / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(mrepo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Base commit"], cwd=str(mrepo), check=True)
+
+        self._run_subprocess(["git", "checkout", "-b", "feature"], cwd=str(mrepo), check=True)
+        (mrepo / "TODO_ARCHIVE.md").write_text(
+            "### ✅ [DONE] F1: Feature branch card\n\n> - **Note:** 2026-12-18\n\n",
+            encoding="utf-8",
+        )
+        self._run_subprocess(["git", "commit", "-am", "Add F1 with empty body on feature"], cwd=str(mrepo), check=True)
+        (mrepo / "TODO_ARCHIVE.md").write_text(
+            "### ✅ [DONE] F1: Feature branch card\n\n> - **Note:** 2026-12-18\n\n"
+            "Recovered from second merge parent.\n",
+            encoding="utf-8",
+        )
+        self._run_subprocess(["git", "commit", "-am", "Populate F1 body on feature without heading change"], cwd=str(mrepo), check=True)
+
+        self._run_subprocess(["git", "checkout", "main"], cwd=str(mrepo), check=True)
+        main_cards = "\n\n---\n\n".join(
+            f"### ✅ [DONE] H{idx}: Main card {idx}\n\n> - **Note:** 2026-12-19\n\nBody {idx}."
+            for idx in range(20, 0, -1)
+        )
+        (mrepo / "TODO_ARCHIVE.md").write_text(main_cards + "\n", encoding="utf-8")
+        self._run_subprocess(["git", "commit", "-am", "Add 20 main archive cards"], cwd=str(mrepo), check=True)
+
+        self._run_subprocess(["git", "merge", "--no-commit", "--no-ff", "feature"], cwd=str(mrepo))
+        (mrepo / "TODO_ARCHIVE.md").write_text(
+            main_cards + "\n\n---\n\n- ✅ [DONE] F1: Feature branch card — *2026-12-18*\n",
+            encoding="utf-8",
+        )
+        self._run_subprocess(["git", "add", "TODO_ARCHIVE.md"], cwd=str(mrepo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Merge feature and compact F1"], cwd=str(mrepo), check=True)
+
+        parents_line = self._run_subprocess(
+            ["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=str(mrepo), check=True
+        ).stdout.strip()
+        self.assertEqual(len(parents_line.split()), 3)
+        self.assertEqual(
+            mod.recover_archived_task_body_from_git(mrepo, "F1"),
+            "Recovered from second merge parent.",
+        )
+        self._run([str(SCRIPT), "--reopen", "F1"], cwd=str(mrepo), check=True)
+        self.assertIn("Recovered from second merge parent.", (mrepo / "TODO.md").read_text(encoding="utf-8"))
+
+        # 2. Rolling compaction, --format, promotion (20 -> 19), and --reopen round-trip for literal
+        #    '· depends:', '— *...', and trailing single/double backslashes in titles and notes.
+        rrepo = self.tmp / "roundtrip_special_repo"
+        rrepo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(rrepo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(rrepo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(rrepo), check=True)
+        self._run([str(SCRIPT), "--init"], cwd=str(rrepo), check=True)
+
+        self._run([str(SCRIPT), "--add", "D", "Ignore temp files — *.pyc and *.tmp", "-b", "D1 body."], cwd=str(rrepo), check=True)
+        self._run([str(SCRIPT), "--done", "D1", "-m", "verified · depends: rewrite at C:" + bs], cwd=str(rrepo), check=True)
+
+        self._run([str(SCRIPT), "--add", "D", "Support · depends: clause without note", "-b", "D2 body."], cwd=str(rrepo), check=True)
+        self._run([str(SCRIPT), "--done", "D2"], cwd=str(rrepo), check=True)
+        self._run([str(SCRIPT), "--edit", "D2", "-m", ""], cwd=str(rrepo), check=True)
+
+        self._run(
+            [str(SCRIPT), "--add", "F", "Support · depends: clause — *italic* check", "--depends", "D1", "-b", "F1 body."],
+            cwd=str(rrepo),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--cancel", "F1", "-m", "verified · depends: rewrite at C:" + bs * 2],
+            cwd=str(rrepo),
+            check=True,
+        )
+        # Restore title containing mid-sentence '— *italic* check' via --edit (not trailing note)
+        self._run(
+            [str(SCRIPT), "--edit", "F1", "-t", "Support · depends: clause and — *italic* check"],
+            cwd=str(rrepo),
+            check=True,
+        )
+
+        for idx in range(2, 22):
+            self._run([str(SCRIPT), "--add", "F", f"Filler {idx}", "-b", f"Filler body {idx}."], cwd=str(rrepo), check=True)
+            self._run([str(SCRIPT), "--done", "--archive", f"F{idx}", "-m", f"fill{idx}"], cwd=str(rrepo), check=True)
+            if idx == 19:
+                self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(rrepo), check=True)
+                self._run_subprocess(["git", "commit", "-m", "Snapshot full cards before compaction"], cwd=str(rrepo), check=True)
+
+        self._run([str(SCRIPT), "--check"], cwd=str(rrepo), check=True)
+        r_fmt = self._run([str(SCRIPT), "--format"], cwd=str(rrepo), check=True)
+        self.assertIn("already formatted", r_fmt.stdout)
+
+        parsed_arch = {
+            t["id"]: t
+            for t in mod.parse_tasks_in_text((rrepo / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), "TODO_ARCHIVE.md")
+        }
+        self.assertTrue(mod._is_compact_section(str(parsed_arch["F1"]["section"])))
+        self.assertTrue(mod._is_compact_section(str(parsed_arch["D2"]["section"])))
+        self.assertTrue(mod._is_compact_section(str(parsed_arch["D1"]["section"])))
+        self.assertEqual(parsed_arch["F1"]["title"], "Support · depends: clause and — *italic* check")
+        self.assertTrue(str(parsed_arch["F1"]["note"]).endswith("verified · depends: rewrite at C:" + bs * 2))
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_arch["F1"]["section"])), ["D1"])
+        self.assertEqual(parsed_arch["D2"]["title"], "Support · depends: clause without note")
+        self.assertIsNone(parsed_arch["D2"]["note"])
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_arch["D2"]["section"])), [])
+        self.assertEqual(parsed_arch["D1"]["title"], "Ignore temp files — *.pyc and *.tmp")
+        self.assertTrue(str(parsed_arch["D1"]["note"]).endswith("verified · depends: rewrite at C:" + bs))
+
+        # Reopening top-zone F21 & F20 promotes F1 and D2 back to v2 cards without mutating notes or titles
+        self._run([str(SCRIPT), "--reopen", "F21", "F20"], cwd=str(rrepo), check=True)
+        promoted = {
+            t["id"]: t
+            for t in mod.parse_tasks_in_text((rrepo / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), "TODO_ARCHIVE.md")
+        }
+        self.assertTrue(str(promoted["F1"]["section"]).startswith("### ❌ [CANCELED] F1: Support · depends: clause and — *italic* check"))
+        self.assertTrue(str(promoted["F1"]["note"]).endswith("verified · depends: rewrite at C:" + bs * 2))
+        self.assertEqual(promoted["F1"]["body"], "F1 body.")
+        self.assertTrue(str(promoted["D2"]["section"]).startswith("### ✅ [DONE] D2: Support · depends: clause without note"))
+        self.assertIsNone(promoted["D2"]["note"])
+        self.assertEqual(promoted["D2"]["body"], "D2 body.")
+        self._run([str(SCRIPT), "--check"], cwd=str(rrepo), check=True)
+        self.assertIn("already formatted", self._run([str(SCRIPT), "--format"], cwd=str(rrepo), check=True).stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,24 +7,36 @@ META_BLOCKQUOTE_LINE_RE = re.compile(r"^\s*>\s*[-*](?:\s|$)")
 HR_DIVIDER_RE = re.compile(r"^\s*---+\s*$")
 _BODY_FORBIDDEN_HEADING_RE = re.compile(r"^\s*(#{1,3})(?:\s|$)")
 _SINGLE_LINE_BLOCK_RE = re.compile(r"^\s*(?:#+(?:\s|$)|>|---+\s*$)")
-_COMPACT_DEPENDS_SUFFIX_RE = re.compile(r"(?:^|\s+)·\s+depends:(.*)$", re.IGNORECASE)
-_COMPACT_NOTE_SUFFIX_RE = re.compile(r"^(.*?)\s+—\s+\*((?:\\.|[^*\\])+)\*\s*$")
+_COMPACT_NOTE_AND_DEPS_RE = re.compile(
+    r"^(.*)\s+—\s+\*((?:\\.|[^*\\])+)\*(?:\s+·\s+depends:(.*))?$",
+    re.IGNORECASE,
+)
+_COMPACT_RIGHTMOST_DEPENDS_RE = re.compile(
+    r"^(?:(.*\s)|())·\s+depends:(.*)$",
+    re.IGNORECASE,
+)
+_COMPACT_LITERAL_DEPENDS_AT_RE = re.compile(r"^·\s+depends:", re.IGNORECASE)
+_ESCAPED_TITLE_DEP_RE = re.compile(r"(\\*)·(?=\s+depends:)", re.IGNORECASE)
+_ESCAPED_NOTE_BS_RE = re.compile(r"(\\+)(\*?)")
+_ESCAPE_NOTE_SEQ_RE = re.compile(r"(\\*)\*|(\\+)")
 
 
-def _mask_inline_code_same_length(text: str) -> str:
+def _map_outside_inline_code(text: str, prose_fn, code_fn=None) -> str:
     if "`" not in text:
-        return text
+        return prose_fn(text, 0)
     out: list[str] = []
-    i = 0
-    n = len(text)
+    prose_start = 0
+    i, n = 0, len(text)
     while i < n:
         ch = text[i]
-        if ch == "\\" and i + 1 < n:
-            out.append(text[i : i + 2])
-            i += 2
+        if ch == "\\":
+            bs_start = i
+            while i < n and text[i] == "\\":
+                i += 1
+            if i < n and text[i] == "`" and (i - bs_start) % 2 == 1:
+                i += 1
             continue
         if ch != "`":
-            out.append(ch)
             i += 1
             continue
         run_start = i
@@ -32,38 +44,101 @@ def _mask_inline_code_same_length(text: str) -> str:
             i += 1
         tick_len = i - run_start
         close_idx = _find_closing_backtick_run(text, i, tick_len)
-        if close_idx is not None:
-            span_len = close_idx + tick_len - run_start
-            out.append("`" + "C" * max(0, span_len - 2) + ("`" if span_len >= 2 else ""))
-            i = close_idx + tick_len
-        else:
-            out.append("`" * tick_len)
+        if close_idx is None:
+            continue
+        if run_start > prose_start:
+            out.append(prose_fn(text[prose_start:run_start], prose_start))
+        span_end = close_idx + tick_len
+        span = text[run_start:span_end]
+        out.append(code_fn(span) if code_fn is not None else span)
+        i = prose_start = span_end
+    if prose_start < n:
+        out.append(prose_fn(text[prose_start:n], prose_start))
     return "".join(out)
 
 
-def _split_compact_archive_tail(raw_tail: str) -> tuple[str, str | None, bool, str]:
+def _mask_inline_code_same_length(text: str) -> str:
+    return _map_outside_inline_code(
+        text,
+        lambda seg, _: seg,
+        code_fn=lambda span: "`" + "C" * max(0, len(span) - 2) + ("`" if len(span) >= 2 else ""),
+    )
+
+
+def _unescape_compact_title(raw_title: str) -> str:
+    if "\\" not in raw_title:
+        return raw_title
+
+    def _xf(seg: str, seg_start: int) -> str:
+        return _ESCAPED_TITLE_DEP_RE.sub(
+            lambda m: (
+                "\\" * (len(m.group(1)) // 2) + "·"
+                if m.group(1) and ((seg_start == 0 and m.start() == 0) or (m.start() > 0 and seg[m.start() - 1].isspace()))
+                else m.group(0)
+            ),
+            seg,
+        )
+
+    return _map_outside_inline_code(raw_title, _xf)
+
+
+def _unescape_compact_note(raw_note: str) -> str:
+    if "\\" not in raw_note:
+        return raw_note
+    n_full = len(raw_note)
+
+    def _xf(seg: str, seg_start: int) -> str:
+        def _rep(m: re.Match[str]) -> str:
+            bs, star = m.group(1), m.group(2)
+            if star:
+                return ("\\" * (len(bs) - 1) + "*") if len(bs) % 2 == 1 else m.group(0)
+            if seg_start + m.end() == n_full and len(bs) % 2 == 0:
+                return "\\" * (len(bs) // 2)
+            return m.group(0)
+
+        return _ESCAPED_NOTE_BS_RE.sub(_rep, seg)
+
+    return _map_outside_inline_code(raw_note, _xf)
+
+
+def _split_compact_tail_parts(raw_tail: str) -> tuple[str, str, str | None, bool, str]:
     s = raw_tail.strip()
     masked = _mask_inline_code_same_length(s)
-    m_dep = _COMPACT_DEPENDS_SUFFIX_RE.search(masked)
+    m_nd = _COMPACT_NOTE_AND_DEPS_RE.match(masked)
+    if m_nd:
+        raw_note = s[m_nd.start(2) : m_nd.end(2)]
+        if raw_note == raw_note.strip():
+            head_without_depends = s[: m_nd.end(2) + 1].rstrip()
+            base_title = _unescape_compact_title(s[: m_nd.end(1)].strip())
+            note_val = _unescape_compact_note(raw_note).strip() or None
+            if m_nd.group(3) is not None:
+                return head_without_depends, base_title, note_val, True, s[m_nd.start(3) :].strip()
+            return head_without_depends, base_title, note_val, False, ""
+    m_dep = _COMPACT_RIGHTMOST_DEPENDS_RE.match(masked)
     if m_dep:
-        has_depends = True
-        depends_raw = s[m_dep.start(1) :].strip()
-        head_s = s[: m_dep.start()].rstrip()
-        head_masked = masked[: m_dep.start()].rstrip()
-    else:
-        has_depends = False
-        depends_raw = ""
-        head_s = s
-        head_masked = masked
-    m_note = _COMPACT_NOTE_SUFFIX_RE.match(head_masked)
-    if m_note:
-        base_title = head_s[: m_note.end(1)].strip()
-        raw_note = head_s[m_note.start(2) : m_note.end(2)]
-        note_val = raw_note.replace(r"\*", "*").strip() or None
-    else:
-        base_title = head_s.strip()
-        note_val = None
+        prefix_end = m_dep.end(1) if m_dep.group(1) is not None else 0
+        head_without_depends = s[:prefix_end].rstrip()
+        return head_without_depends, _unescape_compact_title(head_without_depends), None, True, s[m_dep.start(3) :].strip()
+    return s, _unescape_compact_title(s), None, False, ""
+
+
+def _split_compact_archive_tail(raw_tail: str) -> tuple[str, str | None, bool, str]:
+    _, base_title, note_val, has_depends, depends_raw = _split_compact_tail_parts(raw_tail)
     return base_title, note_val, has_depends, depends_raw
+
+
+def _has_unclosed_compact_note(masked_bt: str) -> bool:
+    matches = list(re.finditer(r"(?:^|\s)—\s+(\*+)", masked_bt))
+    if not matches:
+        return False
+    last_m = matches[-1]
+    open_stars = len(last_m.group(1))
+    rest_unesc = re.sub(r"\\.", "XX", masked_bt[last_m.end(1) :])
+    if not rest_unesc:
+        return True
+    if open_stars == 1 and (rest_unesc[0].isspace() or bool(re.match(r"^(?:\.[A-Za-z0-9_-]+|/\S*)", rest_unesc))):
+        return False
+    return ("*" * open_stars) not in rest_unesc
 
 
 def _line_depends_spec(line: str) -> tuple[bool, str]:
@@ -78,7 +153,6 @@ def _line_depends_spec(line: str) -> tuple[bool, str]:
         if has_dep:
             return True, dep_raw
     return False, ""
-
 
 def _unwrap_single_code_span(text: str) -> str:
     s = text.strip()
@@ -119,20 +193,23 @@ def parse_depends_clause(raw_clause: str) -> tuple[list[list[str]], str | None]:
         stages.append([norm])
     return stages, None
 
-def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], list[str]]:
-    clauses: list[list[list[str]]] = []
-    errors: list[str] = []
+def _iter_section_depends_specs(section_text: str) -> list[str]:
+    specs: list[str] = []
     in_fence = False
     for line in section_text.splitlines():
         if line.lstrip().startswith(FENCE):
             in_fence = not in_fence
             continue
-        if in_fence:
-            continue
-        has_dep, raw_spec = _line_depends_spec(line)
-        if not has_dep:
-            continue
-        spec = _unwrap_single_code_span(raw_spec)
+        if not in_fence:
+            has_dep, raw_spec = _line_depends_spec(line)
+            if has_dep:
+                specs.append(_unwrap_single_code_span(raw_spec))
+    return specs
+
+def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], list[str]]:
+    clauses: list[list[list[str]]] = []
+    errors: list[str] = []
+    for spec in _iter_section_depends_specs(section_text):
         if not spec:
             errors.append("empty Depends on: line")
             continue
@@ -147,22 +224,11 @@ def parse_dependency_clauses(section_text: str) -> tuple[list[list[list[str]]], 
 def parse_task_dependencies(section_text: str) -> list[str]:
     refs: list[str] = []
     seen: set[str] = set()
-    in_fence = False
-    for line in section_text.splitlines():
-        if line.lstrip().startswith(FENCE):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        has_dep, raw_spec = _line_depends_spec(line)
-        if not has_dep:
-            continue
-        spec = _unwrap_single_code_span(raw_spec)
+    for spec in _iter_section_depends_specs(section_text):
         if not spec:
             continue
         for sub_clause in re.split(r"[,;\r\n]+", spec):
-            clause = _unwrap_single_code_span(sub_clause)
-            for raw_stage in clause.split("->"):
+            for raw_stage in _unwrap_single_code_span(sub_clause).split("->"):
                 tok = _unwrap_single_code_span(raw_stage)
                 if not tok:
                     continue
@@ -282,14 +348,8 @@ def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
                 emoji, status, tid, raw_title = m.groups()
                 base_title, heading_note = _strip_heading_note(raw_title)
                 current = {
-                    "id": tid,
-                    "status": status,
-                    "emoji": emoji,
-                    "title": base_title,
-                    "_heading_note": heading_note or None,
-                    "file": filename,
-                    "line": lineno,
-                    "heading": line,
+                    "id": tid, "status": status, "emoji": emoji, "title": base_title,
+                    "_heading_note": heading_note or None, "file": filename, "line": lineno, "heading": line,
                 }
                 card_lines = [line]
                 card_fences = [False]
@@ -301,21 +361,11 @@ def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
                     emoji, status, tid, raw_tail = cm.groups()
                     base_title, note_val, _, _ = _split_compact_archive_tail(raw_tail)
                     clean_line = line.rstrip()
-                    tasks.append(
-                        {
-                            "id": tid,
-                            "status": status,
-                            "emoji": emoji,
-                            "title": base_title,
-                            "note": note_val,
-                            "metadata": "",
-                            "body": "",
-                            "file": filename,
-                            "line": lineno,
-                            "heading": clean_line,
-                            "section": clean_line,
-                        }
-                    )
+                    tasks.append({
+                        "id": tid, "status": status, "emoji": emoji, "title": base_title,
+                        "note": note_val, "metadata": "", "body": "",
+                        "file": filename, "line": lineno, "heading": clean_line, "section": clean_line,
+                    })
                     continue
         if current is not None:
             card_lines.append(line)
@@ -334,11 +384,7 @@ def parse_task_file(path: Path) -> list[dict[str, object]]:
     key = (p_res, path.name)
     cached = cache.file_tasks.get(key)
     if cached is None:
-        cached = (
-            parse_tasks_in_text(read_if_exists(p_res), path.name)
-            if p_res.is_file()
-            else []
-        )
+        cached = parse_tasks_in_text(read_if_exists(p_res), path.name) if p_res.is_file() else []
         cache.file_tasks[key] = cached
     return [dict(t) for t in cached]
 
@@ -367,7 +413,12 @@ def task_matches_pattern(
     id_tokens = [tid, f"{b_name}:{tid}"]
     if project_label and project_label != b_name:
         id_tokens.append(f"{project_label}:{tid}")
-    haystack = "\n".join([*id_tokens, str(t["title"]), str(t.get("section", ""))])
+    parts = [*id_tokens, str(t["title"])]
+    note = t.get("note")
+    if note:
+        parts.append(str(note))
+    parts.append(str(t.get("section", "")))
+    haystack = "\n".join(parts)
     return bool(pat.search(haystack))
 
 def search_tasks(
@@ -554,32 +605,12 @@ def _collapse_sentence_double_spaces_outside_code(text: str) -> str:
     if "  " not in text:
         return text
     spans: list[str] = []
-    masked_parts: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "\\" and i + 1 < n and text[i + 1] == "`":
-            masked_parts.append(text[i : i + 2])
-            i += 2
-            continue
-        if ch != "`":
-            masked_parts.append(ch)
-            i += 1
-            continue
-        run_start = i
-        while i < n and text[i] == "`":
-            i += 1
-        tick_len = i - run_start
-        close_idx = _find_closing_backtick_run(text, i, tick_len)
-        if close_idx is not None and close_idx > i:
-            span_idx = len(spans)
-            spans.append(text[run_start : close_idx + tick_len])
-            masked_parts.append(f"`\x00{span_idx}\x00`")
-            i = close_idx + tick_len
-        else:
-            masked_parts.append(text[run_start:i])
-    masked = "".join(masked_parts)
+
+    def _stash(span: str) -> str:
+        spans.append(span)
+        return f"`\x00{len(spans) - 1}\x00`"
+
+    masked = _map_outside_inline_code(text, lambda seg, _: seg, code_fn=_stash)
     collapsed = _SENTENCE_DOUBLE_SPACE_RE.sub(r"\1 ", masked)
     for idx, orig_span in enumerate(spans):
         collapsed = collapsed.replace(f"`\x00{idx}\x00`", orig_span, 1)
@@ -847,22 +878,15 @@ def validate_all(
     act_fname, arch_fname = todo_path.name, arch_path.name
 
     def _record_header(
-        fname: str,
-        lineno: int,
-        emoji: str,
-        status: str,
-        tid: str,
-        raw_title: str,
-        base_title: str,
-        note_val: str | None,
-        is_compact: bool,
+        fname: str, lineno: int, emoji: str, status: str, tid: str,
+        raw_title: str, base_title: str, note_val: str | None, is_compact: bool,
     ) -> None:
         loc = f"{fname}:{lineno}"
         masked_bt = _mask_inline_code_same_length(base_title)
         norm_emoji = "⏸️" if emoji.startswith("⏸") else emoji
         if VALID_STATUSES.get(status) != norm_emoji:
             errors.append(f"{loc}: mismatched emoji {emoji} for status [{status}]")
-        unclosed_note = is_compact and note_val is None and bool(re.search(r"(?:^|\s)—\s+\*", masked_bt))
+        unclosed_note = is_compact and note_val is None and _has_unclosed_compact_note(masked_bt)
         bad_brackets = is_compact and masked_bt.count("[") != masked_bt.count("]")
         if not base_title or base_title.endswith(",") or masked_bt.count("(") != masked_bt.count(")") or bad_brackets or unclosed_note:
             errors.append(f"{loc}: truncated/malformed task heading title: {raw_title!r}")
@@ -962,14 +986,7 @@ def validate_all(
                         )
             errors.extend(validate_task_section_markdown(sec.splitlines(), tid=tid, fname=fname, start_lineno=lineno))
 
-    errors.extend(
-        _validate_task_dependency_graph(
-            base_dir,
-            todo_path,
-            arch_path,
-            parsed_by_path,
-            set(seen_ids.keys()),
-            explicit_dir=explicit_dir,
-        )
-    )
+    errors.extend(_validate_task_dependency_graph(
+        base_dir, todo_path, arch_path, parsed_by_path, set(seen_ids.keys()), explicit_dir=explicit_dir,
+    ))
     return errors, len(seen_ids)

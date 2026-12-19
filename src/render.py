@@ -212,6 +212,14 @@ def cmd_summary(
             )
         ]
 
+    if has_target_filter:
+        pool = [
+            _hydrate_archived_task(base_dir, t, canonicalize_compact=True)
+            if ((b_res, str(t["id"]).upper()) in target_set or str(t["id"]).upper() in unscoped_ids)
+            else t
+            for t in pool
+        ]
+
     def _matches(t: dict[str, object]) -> bool:
         tid_up = str(t["id"]).upper()
         st_up = str(t["status"]).upper()
@@ -346,6 +354,14 @@ def cmd_workspace_summary(
         if not pool:
             empty_projects.append(name)
             continue
+
+        if has_target_filter and (proj_set is None or p_res in proj_set):
+            pool = [
+                _hydrate_archived_task(proj_dir, t, canonicalize_compact=True)
+                if ((p_res, str(t["id"]).upper()) in target_set or str(t["id"]).upper() in unscoped_ids)
+                else t
+                for t in pool
+            ]
 
         def _matches_ws(t: dict[str, object]) -> bool:
             tid_up = str(t["id"]).upper()
@@ -568,8 +584,10 @@ def resolve_last_task_id(
             return False
         if ready and (st_up not in ACTIVE_STATUS_ORDER or st_up in SATISFIED_STATUSES or _is_task_blocked(base_dir, t)):
             return False
-        if search_pat is not None and not task_matches_pattern(t, search_pat, base_dir, project_label=project_label):
-            return False
+        if search_pat is not None:
+            cand = _hydrate_archived_task(base_dir, t, canonicalize_compact=True) if task_ids else t
+            if not task_matches_pattern(cand, search_pat, base_dir, project_label=project_label):
+                return False
         return True
 
     only_arch_statuses = bool(status_set and status_set <= {"DONE", "CANCELED"})

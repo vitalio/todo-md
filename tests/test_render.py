@@ -546,6 +546,46 @@ class TestRender(TodoMdTestCase):
         self.assertIn("### ✅ [DONE] api:F2: Historical beta feature", r_ws_all_id.stdout)
         self.assertIn("Beta detail bullet.", r_ws_all_id.stdout)
 
+        # 4. Targeted <ID>... with -s <body_query> hydrates before search filtering across --full, --overview, --list, and -B
+        for search_args, workdir in (
+            (["--full", "F1", "-s", "alpha line 2"], api),
+            (["--archive", "--full", "F1", "-s", "alpha line 2"], api),
+            (["--all", "--full", "F1", "-s", "alpha line 2"], api),
+            (["--archive", "--overview", "F1", "-s", "alpha line 2"], api),
+            (["--all", "--overview", "F1", "-s", "alpha line 2"], api),
+            (["--archive", "--full", "api:F1", "-s", "alpha line 2"], orch),
+            (["--archive", "--overview", "api:F1", "-s", "alpha line 2"], orch),
+            (["--full", "F1", "-B", "-s", "alpha line 2"], api),
+            (["-l", "--archive", "--full", "F1", "-s", "alpha line 2"], api),
+        ):
+            with self.subTest(search_args=search_args):
+                r_hit = self._run([str(SCRIPT), *search_args], cwd=str(workdir), check=True)
+                self.assertIn("Historical alpha line 2.", r_hit.stdout)
+
+        for miss_args in (
+            ["--full", "F1", "-s", "nonexistent_body_phrase"],
+            ["--archive", "--full", "F1", "-s", "nonexistent_body_phrase"],
+            ["--archive", "--overview", "F1", "-s", "nonexistent_body_phrase"],
+        ):
+            with self.subTest(miss_args=miss_args):
+                r_miss = self._run([str(SCRIPT), *miss_args], cwd=str(api))
+                self.assertEqual(r_miss.returncode, 1)
+                self.assertIn("no tasks match", r_miss.stderr)
+
+        # Compact escaped note (TODO\*.md) matches unescaped regex query (-s 'TODO\*\.md') across CLI views
+        (api / "TODO_ARCHIVE.md").write_text(
+            (api / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+            + r"- ✅ [DONE] D2: Escaped note search — *2026-12-14, sync TODO\*.md & D\*/L\**" + "\n",
+            encoding="utf-8",
+        )
+        for note_args in (
+            ["--archive", "-s", r"TODO\*\.md"],
+            ["--all", "--overview", "-s", r"D\*/L\*"],
+        ):
+            with self.subTest(note_args=note_args):
+                r_note = self._run([str(SCRIPT), *note_args], cwd=str(api), check=True)
+                self.assertIn("D2", r_note.stdout)
+
         with mock.patch.object(
             mod,
             "recover_archived_task_body_from_git",

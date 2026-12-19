@@ -1046,6 +1046,30 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("missing task 'F999'", r_bad.stderr)
         self.assertEqual((bad_proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), bad_arch_orig)
 
+        # 5. --format, --rename, and --reopen on compact tasks with literal '· depends:', '— *...', and trailing '\'
+        bs = chr(92)
+        (proj / "TODO_ARCHIVE.md").write_text(
+            (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8").rstrip()
+            + "\n"
+            + "### ✅ [DONE] F1: Support · depends: clause — *.pyc\n\n"
+            + "> - **Depends on:** `D9`\n"
+            + f"> - **Note:** 2026-12-12, verified · depends: D9 rewrite at C:{bs}\n\n"
+            + "### ✅ [DONE] P1: Note-less · depends: title and — *italic* prose\n",
+            encoding="utf-8",
+        )
+        self.assertIn("formatted TODO_ARCHIVE.md", self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True).stdout)
+        self.assertIn("already formatted", self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True).stdout)
+        self._run([str(SCRIPT), "-C", str(proj), "--rename", "D9=D15"], check=True)
+        tail_after = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8").split("\n\n---\n\n")[-1].splitlines()
+        self.assertIn(
+            f"- ✅ [DONE] F1: Support · depends: clause — *.pyc — *2026-12-12, verified · depends: D9 rewrite at C:{bs * 2}* · depends: `D15`",
+            tail_after,
+        )
+        self.assertIn(r"- ✅ [DONE] P1: Note-less \· depends: title and — *italic* prose", tail_after)
+        self.assertIn("already formatted", self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True).stdout)
+        self._run([str(SCRIPT), "-C", str(proj), "--reopen", "P1"], check=True)
+        self.assertIn("### ⚪ [NEW] P1: Note-less · depends: title and — *italic* prose", (proj / "TODO.md").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

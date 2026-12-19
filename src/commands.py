@@ -666,17 +666,15 @@ def _rewrite_depends_text(
             continue
         m = DEPENDS_LINE_RE.match(line)
         cm = None if m else COMPACT_ARCHIVE_LINE_RE.match(line)
-        compact_dep_start: int | None = None
+        compact_prefix: str | None = None
         if m:
             raw_rhs = m.group(1)
         elif cm:
-            tail_str = line[cm.start(4) :]
-            tail_masked = _mask_inline_code_same_length(tail_str)
-            m_dep = _COMPACT_DEPENDS_SUFFIX_RE.search(tail_masked)
-            if not m_dep:
+            compact_head, _, _, has_dep, dep_raw = _split_compact_tail_parts(cm.group(4))
+            if not has_dep:
                 continue
-            compact_dep_start = cm.start(4) + m_dep.start()
-            raw_rhs = _unwrap_single_code_span(tail_str[m_dep.start(1) :].strip())
+            compact_prefix = f"{line[:cm.start(4)]}{compact_head}"
+            raw_rhs = _unwrap_single_code_span(dep_raw)
         else:
             continue
         sub_clauses = re.split(r"[,;\r\n]+", raw_rhs)
@@ -715,10 +713,9 @@ def _rewrite_depends_text(
                 new_stages.append(new_stage)
             branch_strs.append(" -> ".join(", ".join(st) for st in new_stages))
         if line_changed:
-            if compact_dep_start is not None:
+            if compact_prefix is not None:
                 joined_compact = ", ".join(f"`{c}`" for c in branch_strs)
-                prefix_part = line[:compact_dep_start].rstrip()
-                dep_line = f"{prefix_part} · depends: {joined_compact}"
+                dep_line = f"{compact_prefix} · depends: {joined_compact}"
             else:
                 dep_line = _format_depends_meta_line(branch_strs)
             if dep_line is not None and lines[idx] != dep_line:

@@ -89,6 +89,14 @@ def cmd_list(
     wanted_prefix = prefix.strip().upper() if prefix is not None else None
     search_pat = compile_search_pattern(search) if search is not None else None
 
+    if has_target_filter and (full or search_pat is not None):
+        shown = [
+            _hydrate_archived_task(base_dir, t, canonicalize_compact=True)
+            if ((b_res, str(t["id"]).upper()) in target_set or str(t["id"]).upper() in unscoped_ids)
+            else t
+            for t in shown
+        ]
+
     def _item_matches(t: dict[str, object]) -> bool:
         tid_up = str(t["id"]).upper()
         st_up = str(t["status"]).upper()
@@ -273,6 +281,21 @@ def cmd_workspace_list(
     wanted_prefix = prefix.strip().upper() if prefix is not None else None
     search_pat = compile_search_pattern(search) if search is not None else None
     proj_filter_set = {p.resolve() for p in project_filters} if project_filters else None
+
+    if has_target_filter and (full or search_pat is not None):
+        items = [
+            (
+                name,
+                proj_dir,
+                _hydrate_archived_task(proj_dir, t, canonicalize_compact=True)
+                if (
+                    (proj_filter_set is None or proj_dir.resolve() in proj_filter_set)
+                    and ((proj_dir.resolve(), str(t["id"]).upper()) in target_set or str(t["id"]).upper() in unscoped_ids)
+                )
+                else t,
+            )
+            for name, proj_dir, t in items
+        ]
 
     def _ws_item_matches(name: str, proj_dir: Path, t: dict[str, object]) -> bool:
         p_res = proj_dir.resolve()

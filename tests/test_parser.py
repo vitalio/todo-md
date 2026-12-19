@@ -877,6 +877,18 @@ class TestParser(TodoMdTestCase):
                 "Stray preamble line\n- ✅ [DONE] F1: Compact entry\n",
                 "orphan line outside task entries",
             ),
+            (
+                "unclosed_note_with_escaped_glob",
+                clean_todo,
+                r"- ✅ [DONE] F1: Title — *2026-12-18, glob TODO\*.md unclosed" + "\n",
+                "truncated/malformed task heading title",
+            ),
+            (
+                "unclosed_trailing_note_after_closed_emphasis",
+                clean_todo,
+                "- ✅ [DONE] F1: Fix — *italic* — *2026-12-18 unclosed · depends: `F2`\n- ✅ [DONE] F2: Dep\n",
+                "truncated/malformed task heading title",
+            ),
         ]
         for label, t_txt, a_txt, expected_err in bad_cases:
             with self.subTest(label=label):
@@ -885,6 +897,62 @@ class TestParser(TodoMdTestCase):
                 r_bad = self._run([str(SCRIPT), "--check"], cwd=str(bad_dir))
                 self.assertNotEqual(r_bad.returncode, 0, msg=r_bad.stdout)
                 self.assertIn(expected_err, r_bad.stderr)
+
+        # Disambiguate trailing ' · depends:' from literal '· depends:' in titles/notes,
+        # accept note-less titles with closed emphasis/globs after '— *', and match unescaped notes in search
+        edge_proj = self.tmp / "compact_disambig_proj"
+        edge_proj.mkdir()
+        (edge_proj / "TODO.md").write_text(clean_todo, encoding="utf-8")
+        edge_arch = "\n".join([
+            "- ✅ [DONE] D1: Base prerequisite",
+            "- ✅ [DONE] F1: Clean title — *2026-12-19, verified · depends: parsing* · depends: `D1`",
+            "- ✅ [DONE] F2: Clean title — *2026-12-19, verified · depends: `D99` in note only*",
+            "- ✅ [DONE] F3: Support · depends: clause — *2026-12-19* · depends: `D1`",
+            "- ✅ [DONE] F4: Support · depends: clause · depends: `D1`",
+            r"- ✅ [DONE] F5: Support \· depends: clause in parser",
+            r"- ✅ [DONE] F6: Trailing backslash note — *2026-12-19, path C:\\*",
+            r"- ✅ [DONE] F7: Double backslash note — *2026-12-19, path C:\\\\*",
+            "- ✅ [DONE] F8: Fix — *italic* handling in parser",
+            "- ✅ [DONE] F9: Ignore temp files — *.pyc and *.tmp",
+            "- ✅ [DONE] F11: Ignore single glob — *.pyc",
+            "- ✅ [DONE] F12: Document multiplication — * and / operators",
+            r"- ✅ [DONE] F13: Glob search note — *2026-12-19, touch TODO\*.md and D\*/L\**",
+        ]) + "\n"
+        (edge_proj / "TODO_ARCHIVE.md").write_text(edge_arch, encoding="utf-8")
+        self._run([str(SCRIPT), "--check"], cwd=str(edge_proj), check=True)
+
+        parsed_edge = {t["id"]: t for t in mod.parse_tasks_in_text(edge_arch, "TODO_ARCHIVE.md")}
+        self.assertEqual(parsed_edge["F1"]["title"], "Clean title")
+        self.assertEqual(parsed_edge["F1"]["note"], "2026-12-19, verified · depends: parsing")
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_edge["F1"]["section"])), ["D1"])
+        self.assertEqual(parsed_edge["F2"]["note"], "2026-12-19, verified · depends: `D99` in note only")
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_edge["F2"]["section"])), [])
+        self.assertEqual(parsed_edge["F3"]["title"], "Support · depends: clause")
+        self.assertEqual(parsed_edge["F3"]["note"], "2026-12-19")
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_edge["F3"]["section"])), ["D1"])
+        self.assertEqual(parsed_edge["F4"]["title"], "Support · depends: clause")
+        self.assertIsNone(parsed_edge["F4"]["note"])
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_edge["F4"]["section"])), ["D1"])
+        self.assertEqual(parsed_edge["F5"]["title"], "Support · depends: clause in parser")
+        self.assertIsNone(parsed_edge["F5"]["note"])
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_edge["F5"]["section"])), [])
+        self.assertEqual(parsed_edge["F6"]["note"], "2026-12-19, path C:\\")
+        self.assertEqual(parsed_edge["F7"]["note"], "2026-12-19, path C:\\\\")
+        self.assertEqual(parsed_edge["F8"]["title"], "Fix — *italic* handling in parser")
+        self.assertIsNone(parsed_edge["F8"]["note"])
+        self.assertEqual(parsed_edge["F9"]["title"], "Ignore temp files — *.pyc and *.tmp")
+        self.assertIsNone(parsed_edge["F9"]["note"])
+
+        # Unescaped note and unescaped title match -s / search_tasks patterns
+        for pat_str, expected_id in (
+            (r"TODO\*\.md", "F13"),
+            (r"D\*/L\*", "F13"),
+            (r"path C:\\$", "F6"),
+            (r"Support · depends: clause in parser", "F5"),
+        ):
+            with self.subTest(pat=pat_str):
+                found_ids = [t["id"] for t in mod.search_tasks(edge_proj, pat_str, include_archive=True)]
+                self.assertIn(expected_id, found_ids)
 
 
 if __name__ == "__main__":

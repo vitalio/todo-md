@@ -111,20 +111,19 @@ def recover_archived_task_body_from_git(base_dir: Path, task_id: str) -> str:
         )
         try:
             r_log = _git_run(
-                target_dir, "log", "-n", "1", "--extended-regexp", "--format=%H %P",
+                target_dir, "log", "-m", "-n", "1", "--extended-regexp", "--format=%H %P",
                 f"-G{heading_pat}", "--", *filenames,
             )
         except OSError:
             r_log = None
         if r_log is not None and r_log.returncode == 0 and r_log.stdout.strip():
             shas = r_log.stdout.strip().splitlines()[0].split()
-            commit_sha = shas[0] if shas else ""
-            parent_sha = shas[1] if len(shas) > 1 else ""
-            cand_revs = [rev for rev in (parent_sha, commit_sha) if rev]
-            for rev in cand_revs:
-                recovered = _body_in_rev(rev)
-                if recovered:
-                    break
+            if shas:
+                cand_revs = list(dict.fromkeys([*shas[1:], shas[0]]))
+                for rev in cand_revs:
+                    recovered = _body_in_rev(rev)
+                    if recovered:
+                        break
 
     if cache is not None:
         cache.git_recovered_bodies[body_key] = recovered
@@ -426,43 +425,38 @@ def _is_compact_section(sec: str) -> bool:
     return "\n" not in sec and bool(COMPACT_ARCHIVE_LINE_RE.match(sec))
 
 
-def _escape_compact_note(note: str) -> str:
-    out: list[str] = []
-    i, n = 0, len(note)
-    while i < n:
-        ch = note[i]
-        if ch == "\\":
-            bs_start = i
-            while i < n and note[i] == "\\":
-                i += 1
-            bs_count = i - bs_start
-            if i < n and note[i] == "*":
-                out.append("\\" * (bs_count if bs_count % 2 == 1 else bs_count + 1) + "*")
-                i += 1
-            elif i < n and note[i] == "`" and bs_count % 2 == 1:
-                out.append("\\" * bs_count + "`")
-                i += 1
-            elif i == n and bs_count % 2 == 1:
-                out.append("\\" * (bs_count + 1))
-            else:
-                out.append("\\" * bs_count)
-            continue
-        if ch == "`":
-            run_start = i
-            while i < n and note[i] == "`":
-                i += 1
-            tick_len = i - run_start
-            close_idx = _find_closing_backtick_run(note, i, tick_len)
-            if close_idx is not None:
-                out.append(note[run_start : close_idx + tick_len])
-                i = close_idx + tick_len
-            else:
-                out.append("`" * tick_len)
-            continue
-        out.append(r"\*" if ch == "*" else ch)
-        i += 1
-    return "".join(out)
+def _escape_compact_title(title: str, *, escape_plain_depends: bool) -> str:
+    if "·" not in title and "\\" not in title:
+        return title
 
+    def _xf(seg: str, seg_start: int) -> str:
+        def _rep(m: re.Match[str]) -> str:
+            if not ((seg_start == 0 and m.start() == 0) or (m.start() > 0 and seg[m.start() - 1].isspace())):
+                return m.group(0)
+            bs_n = len(m.group(1))
+            if bs_n == 0 and not escape_plain_depends:
+                return m.group(0)
+            return "\\" * (2 * bs_n + (1 if escape_plain_depends else 0)) + "·"
+
+        return _ESCAPED_TITLE_DEP_RE.sub(_rep, seg)
+
+    return _map_outside_inline_code(title, _xf)
+
+
+def _escape_compact_note(note: str) -> str:
+    n_full = len(note)
+
+    def _xf(seg: str, seg_start: int) -> str:
+        def _rep(m: re.Match[str]) -> str:
+            if m.group(1) is not None:
+                bs_n = len(m.group(1))
+                return "\\" * (bs_n if bs_n % 2 == 1 else bs_n + 1) + "*"
+            bs = m.group(2) or ""
+            return ("\\" * (2 * len(bs))) if seg_start + m.end() == n_full else bs
+
+        return _ESCAPE_NOTE_SEQ_RE.sub(_rep, seg)
+
+    return _map_outside_inline_code(note, _xf)
 
 def _build_compact_archive_line(
     status: str,
@@ -476,15 +470,20 @@ def _build_compact_archive_line(
     st_up = status.strip().upper()
     tid_up = tid.strip().upper()
     base_title, _ = _strip_heading_note(re.sub(r"\s*[\r\n]+\s*", " ", title))
-    line = f"- {VALID_STATUSES[st_up]} [{st_up}] {tid_up}: {_normalize_prose_block(base_title, collapse_spaces=True)}"
+    norm_title = _normalize_prose_block(base_title, collapse_spaces=True)
     clean_note = _clean_note_value(note)
+    joined_deps = _format_depends_clauses_inline(depends_clauses) if depends_clauses else None
+    has_trailing_deps = joined_deps is not None or raw_depends_fallback is not None
+    esc_title = _escape_compact_title(
+        norm_title,
+        escape_plain_depends=(clean_note is None and not has_trailing_deps),
+    )
+    line = f"- {VALID_STATUSES[st_up]} [{st_up}] {tid_up}: {esc_title}"
     if clean_note is not None:
         norm_note = _normalize_prose_block(clean_note, collapse_spaces=True)
         line += f" — *{_escape_compact_note(norm_note)}*"
-    if depends_clauses:
-        joined = _format_depends_clauses_inline(depends_clauses)
-        if joined is not None:
-            line += f" · depends: {joined}"
+    if joined_deps is not None:
+        line += f" · depends: {joined_deps}"
     elif raw_depends_fallback is not None:
         line += f" · depends: {raw_depends_fallback}" if raw_depends_fallback else " · depends:"
     return line
