@@ -1,3 +1,15 @@
+### ⚪ [NEW] F106: Run validation on every write and reject/diagnose malformed headers cleanly
+
+- **Bug report:** Editing `TODO.md` with composite/non-standard IDs such as `F27 (Phase 1a)` / `F27 (Phase 2)` silently skips those headers in the parser and attaches their `> - **Depends on:**` lines to the preceding valid task (`F28`), producing confusing repeated errors:
+  - `ERROR: F28: invalid dependency reference 'F27 (Phase 1a)'`
+  - `ERROR: F28: invalid dependency reference 'F27 (Phase 1a)'`
+- **Requested improvements:**
+  1. Run `todo --check` (or equivalent `validate_all()`) automatically on every mutating command so invalid state is caught immediately rather than only when `todo` / `todo --check` is later invoked.
+  2. Warn or fail clearly when a `### ...` heading looks like a task card with an unsupported/malformed ID instead of silently attaching its metadata (`Depends on:`, notes, body) to the previous valid task.
+  3. Add regression tests covering malformed/composite `###` headings with `> - **Depends on:**` lines and automatic validation on mutating commands.
+
+---
+
 ### ⏸️ [HOLD] P1: JSON output mode (`--json`)
 
 > - **Depends on:** `F62 -> F71 -> F72`, `F78`, `F101 -> F102 -> F103 -> F104`
