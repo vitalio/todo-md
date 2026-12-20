@@ -1,3 +1,71 @@
+### ✅ [DONE] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
+
+> - **Depends on:** `F103`
+> - **Note:** 2026-12-20, verified 4f1c8c4: lossless two-zone rolling archive serialization, --format migration, and synced docs
+
+- Implement canonical two-zone archive serialization in `src/transitions.py` and `src/commands.py`:
+  - Keep indices `0 .. ARCHIVE_FULL_CARD_LIMIT - 1` (top 20 archived tasks) as canonical three-part v2 cards separated by `---`, and serialize indices `>= ARCHIVE_FULL_CARD_LIMIT` as a contiguous single-line Markdown bullet list (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`, escaping bare `*` outside inline code spans in notes) separated from the top cards by a single `---` divider.
+  - Apply canonical two-zone archive serialization across `_insert_task_section()`, `_extract_and_remove_task()`, `cmd_transition()` (`todo --done`, `todo --cancel`, `todo --reopen`), `_rewrite_project_tasks_and_deps()` (`todo --rename`, updating both task IDs and ` · depends: ` clauses), and `cmd_format()` (`todo --format`, guaranteeing idempotent `already formatted` status after archive mutations).
+- Rebuild `./todo` (`python3 build.py`), run `./todo --format` to migrate the repository `TODO_ARCHIVE.md` to the two-zone layout, and verify `./todo --check`.
+- Sync `src/header.py` (`--help`), `README.md`, and `AGENTS.md` with the two-zone rolling archive contract (`ARCHIVE_FULL_CARD_LIMIT = 20` full v2 cards + compact single-line history with transparent Git body recovery on `todo <ID>` and `--reopen`).
+- Add unit tests in `tests/test_transitions.py`, `tests/test_commands.py`, and `tests/test_cli.py` covering rolling compaction past 20 tasks, `--format` migration and idempotency, `--rename`, `--reopen`, and doc sync.
+
+- Review (3704152 — changes requested):
+  - Delivered & verified:
+    - Two-zone archive serialization (`_serialize_archive_tasks()`, `_join_card_sections()`, `_canonicalize_compact_task_dict()`, `_build_compact_archive_line()`) in `src/transitions.py` keeping top `ARCHIVE_FULL_CARD_LIMIT = 20` entries as v2 cards separated by `---` and indices `>= 20` as a contiguous compact bullet list, with automatic Git hydration when top-zone removal promotes index `20 -> 19`.
+    - Two-zone archive integration across `cmd_transition()`, `_insert_task_section()`, `_extract_and_remove_task()`, `_edit_single_task()`, `_append_single_task()`, `_rewrite_project_tasks_and_deps()`, and `cmd_format()` (including repository `TODO_ARCHIVE.md` migration), plus synced `--help` (`src/header.py`), `README.md`, and `AGENTS.md`.
+  - To fix:
+    1. Guarantee lossless, `todo --check`-clean round-trip serialization in `_build_compact_archive_line()` / `_escape_compact_note()` (`src/transitions.py`, paired with `_split_compact_archive_tail()` in `src/parser.py`) for every title and note valid in a v2 card: currently, compacting a valid v2 card whose title or unbackticked note contains literal `· depends:` (such as `todo --done <ID> -m "verified · depends: rewrite"` or a title mentioning `· depends:` without backticks) emits a compact line that corrupts `title`/`note`/`depends` on read and fails `validate_all()` upon rolling past index 19 or running `todo --format`; additionally, `_escape_compact_note()` doubles trailing odd backslashes (`path C:\` -> `path C:\\` before closing `*`) without symmetrical unescaping on read, permanently mutating `note` to `path C:\\` on reopen or promotion.
+    2. Deduplicate compact ` · depends:` tail rewriting in `_rewrite_depends_text()` (`src/commands.py`): `_rewrite_depends_text()` currently duplicates `_mask_inline_code_same_length()` + `_COMPACT_DEPENDS_SUFFIX_RE.search()` instead of reusing canonical compact-tail splitting from `src/parser.py`, causing `todo --rename` to skip rewriting `` · depends: `<ID>` `` when a compact task's title or `*<note>*` contains literal `· depends:`.
+    3. Rebuild `./todo` (`python3 build.py && python3 build.py --check`), verify `./todo --format` idempotency and `./todo --check`, and add regression tests in `tests/test_transitions.py` and `tests/test_commands.py` covering rolling compaction, `--format`, `--rename`, and `--reopen` on titles and notes containing literal `· depends:`, `— *...`, and trailing backslashes.
+
+- Review (37318b9 — changes requested):
+  - Delivered & verified:
+    - Symmetrical trailing odd/even backslash escaping in `_escape_compact_note()` (`src/transitions.py`) paired with `_unescape_compact_note()` (`src/parser.py`).
+    - Canonical compact-tail splitting reuse via `_split_compact_tail_parts()` in `_rewrite_depends_text()` (`src/commands.py`) for `todo --rename`, synced `./todo` build and installed binary, and idempotent repository `TODO_ARCHIVE.md` formatting.
+  - To fix:
+    1. Complete lossless, `todo --check`-clean round-trip serialization in `_build_compact_archive_line()` / `_escape_compact_title()` (`src/transitions.py`, paired with `F103` `_split_compact_tail_parts()`, `_unescape_compact_title()`, and `_record_header()` in `src/parser.py`) for every title and note valid in a v2 card: (a) when `has_trailing_deps` is `True` (or `clean_note` is present), `escape_plain_depends=(clean_note is None and not has_trailing_deps)` leaves literal `· depends:` unescaped in `title`, causing note-less v2 cards like `Fix — *italic* · depends: parser` with `Depends on: D1` to misparse `— *italic*` as `*<note>*`, skip `todo --rename` on `D1`, and fail `todo --check` upon rolling to index `>= 20` or running `todo --format`; and (b) valid note-less v2 cards containing non-dot em-dash star tokens (`Support standalone pairs — *_ARCHIVE.md`, `Document pointer deref — *ptr in C`, `Em-dash star at end — *`) or unmatched `[` outside inline code pass `validate_all()` at indices `0..19` as v2 cards but fail `validate_all()` upon rolling compaction (`19 -> 20`) or `todo --format`.
+    2. Rebuild `./todo` (`python3 build.py && python3 build.py --check`), reinstall locally (`sh install.sh --yes >/dev/null`), verify `./todo --format` idempotency and `./todo --check`, and add regression tests in `tests/test_transitions.py` and `tests/test_commands.py` covering rolling compaction (`19 -> 20`), `--format`, `--rename`, and promotion/reopen (`20 -> 19` / `--reopen`) for those titles.
+
+---
+
+### ✅ [DONE] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
+
+> - **Note:** 2026-12-20, verified 4f1c8c4: dual-read compact archive parser, Git body recovery, parse cache, and --all search hydration
+
+- Define `ARCHIVE_FULL_CARD_LIMIT = 20` and `COMPACT_ARCHIVE_LINE_RE` in `src/header.py` for single-line archive list items (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`), ensuring `ANY_ID_RE` recognizes compact archive IDs for `highest_ids_in_use()`.
+- Extend `src/parser.py` for dual-read archive compatibility:
+  - Update `parse_tasks_in_text()` so archive files (`TODO_ARCHIVE.md` and `<stem>_ARCHIVE.md`) parse both multi-line v1/v2 cards and self-contained single-line bullet entries (`body = ""`, unescaping `\*` inside `*<note>*` without swallowing subsequent lines), while keeping active `TODO.md` strictly multi-line cards.
+  - Extend `parse_dependency_clauses()` and `parse_task_dependencies()` to parse trailing ` · depends: ` backticked clauses on compact archive lines so DAG construction (`src/dag.py`, `src/chain_dag.py`) and `format_dependency_summary()` preserve transitive archive edges.
+  - Update `validate_all()` and `validate_task_section_markdown()` (`todo --check`) to validate compact archive lines in archive files (emoji/status alignment, `DONE`/`CANCELED`-only enforcement, duplicate IDs, balanced titles and inline code, dependency syntax/refs, and rejection of orphan lines outside tasks) and reject compact single-line tasks in `TODO.md`.
+- Cache parsed per-file task lists and historical Git blob parses in `_DiscoveryCache` (`src/workspace.py`, `src/parser.py`, `src/chain_dag.py`) within `discovery_session()` so `collect_all_tasks()`, `build_execution_chain_dag()`, `validate_all()`, and multi-ID Git body lookups parse each file or Git snapshot at most once per read-only pass.
+- Add `recover_archived_task_body_from_git()` (`src/transitions.py` / `src/parser.py`) querying `HEAD` and `git log -n 1 -G` via `_git_run()` and `parse_tasks_in_text()` (falling back cleanly when `.git` is absent or shallow), and hydrate empty archived bodies on demand in `format_task_card()` (`src/render.py`, covering `todo <ID>...`, `todo --show <ID>...`, and `-B`/`--bundle` in `src/bundle.py`), in `cmd_summary()` / `cmd_workspace_summary()` via `_format_task_for_summary()` when explicit target `<ID>...` filters are provided (`todo --archive --full <ID>...`, `todo --all --full <ID>...`), and in `cmd_transition()` (`todo --reopen <ID>...`).
+- Add unit tests in `tests/test_parser.py`, `tests/test_dag.py`, `tests/test_render.py`, `tests/test_bundle.py`, and `tests/test_transitions.py`.
+
+- Review (040ce65 — changes requested):
+  - Delivered & verified:
+    - `ARCHIVE_FULL_CARD_LIMIT = 20`, `COMPACT_ARCHIVE_LINE_RE`, and `ANY_ID_RE` compact archive ID detection in `src/header.py`.
+    - Dual-read `parse_tasks_in_text()` in `src/parser.py` for `TODO_ARCHIVE.md` and `<stem>_ARCHIVE.md` (keeping active `TODO.md` strictly multi-line cards and rejecting compact entries in `TODO.md` during `validate_all()`), transitive dependency resolution in `src/dag.py` and `src/chain_dag.py`, and `_DiscoveryCache` per-file and Git-blob parse caching in `src/workspace.py`, `src/parser.py`, and `src/transitions.py`.
+    - On-demand `recover_archived_task_body_from_git()` and `_hydrate_archived_task()` in `src/transitions.py` wired into `format_task_card()`, `cmd_show()`, `_show_tasks()`, `-B`/`--bundle`, targeted `cmd_summary()`/`cmd_workspace_summary()`, and `cmd_transition()` (`--reopen`), with `.git`-less and shallow-clone fallbacks.
+  - To fix:
+    1. Disambiguate trailing ` · depends:` from literal `· depends:` inside titles and `*<note>*` in `_split_compact_archive_tail()` (`src/parser.py`): `_COMPACT_DEPENDS_SUFFIX_RE.search(masked)` currently masks only inline backticks (not `*<note>*`) and matches the leftmost `· depends:` greedily. On `` - ✅ [DONE] F1: Clean title — *2026-12-19, verified · depends: parsing* · depends: `D1` `` or `` - ✅ [DONE] F1: Support · depends: clause — *2026-12-19* · depends: `D1` ``, `_split_compact_archive_tail()` matches inside the note or title, truncating `base_title`, dropping `note` (`None`), and corrupting `depends_raw` (`invalid dependency reference` and `truncated/malformed task heading title` in `todo --check`). Ensure `_split_compact_archive_tail()` never splits inside `*<note>*`, extracts only a genuine trailing ` · depends:` suffix, and symmetrically unescapes escaped note characters (paired with `F104` compact serialization).
+    2. Fix false-positive `unclosed_note` header validation in `validate_all()` -> `_record_header()` (`src/parser.py`): `unclosed_note` currently checks `re.search(r"(?:^|\s)—\s+\*", masked_bt)` whenever `is_compact and note_val is None`, rejecting valid note-less compact entries whose title contains `— *` with closed emphasis (`- ✅ [DONE] F1: Fix — *italic* handling in parser`) or globs (`- ✅ [DONE] F1: Ignore temp files — *.pyc and *.tmp`), even though those titles pass `validate_all()` as multi-line cards. Flag `unclosed_note` only when a trailing ` — *...` note delimiter is actually left unclosed while accepting titles valid on multi-line cards.
+    3. Include unescaped `note` in `task_matches_pattern()` (`src/parser.py`) and hydrate targeted `<ID>...` tasks before `-s`/`--search` filtering in `_collect_filtered_tasks()` (`src/query.py`) and `cmd_summary()`/`cmd_workspace_summary()` (`src/render.py`): compact `section` text stores escaped `\*` (`TODO\*.md`, `D\*/L\*`) while unescaped `t["note"]` (`TODO*.md`, `D*/L*`) is omitted from `haystack`, causing `-s 'TODO\*\.md'` to stop matching once a card compacts; additionally, `todo --full <ID> -s <body_query>`, `todo --archive --full <ID> -s <body_query>`, and `todo --archive --overview <ID> -s <body_query>` evaluate `task_matches_pattern()` before `_hydrate_archived_task()` and exit `1` with `no tasks match` even when `todo <ID> -s <body_query>` succeeds.
+    4. Check all parent commits (`shas[1:]`) before `commit_sha` in `recover_archived_task_body_from_git()` (`src/transitions.py`) when `git log --format="%H %P"` lands on a multi-parent merge commit, and add regression unit tests in `tests/test_parser.py`, `tests/test_render.py`, and `tests/test_transitions.py` covering items 1-4.
+
+- Review (37318b9 — changes requested):
+  - Delivered & verified:
+    - Multi-parent merge commit traversal (`git log -m` inspecting all parent SHAs `shas[1:]` before `shas[0]`) in `recover_archived_task_body_from_git()` (`src/transitions.py`), verified on multi-parent merge history and across repository `TODO_ARCHIVE.md` entries.
+    - Unescaped `note` matching in `task_matches_pattern()` (`src/parser.py`) and pre-search Git body hydration for targeted `<ID>...` queries in `cmd_show()`, `_show_tasks()`, `_collect_filtered_tasks()`, `cmd_summary()` / `cmd_workspace_summary()`, `resolve_last_task_id()`, and `cmd_list()` / `cmd_workspace_list()`.
+    - Note-before-depends tail parsing in `_split_compact_tail_parts()` (`src/parser.py`) when `*<note>*` is present, symmetrical trailing-backslash note unescaping in `_unescape_compact_note()`, and closed-emphasis / dot-glob handling in `_has_unclosed_compact_note()`.
+  - To fix:
+    1. Disambiguate note-less titles containing closed `— *...*` emphasis followed by literal `· depends:` in `_split_compact_tail_parts()` (`_COMPACT_NOTE_AND_DEPS_RE` in `src/parser.py`, paired with `F104` `_build_compact_archive_line()` / `_escape_compact_title()` in `src/transitions.py`): on a valid note-less v2 card with title `Fix — *italic* · depends: parser` and `Depends on: D1`, compact serialization leaves literal `· depends:` unescaped (`escape_plain_depends=False` when `has_trailing_deps=True`) and `_COMPACT_NOTE_AND_DEPS_RE` matches `— *italic*` as `*<note>*` and ``parser · depends: `D1` `` as `depends_raw`, truncating `title` to `'Fix'`, hallucinating `note='italic'`, and failing `todo --check` with `invalid dependency reference`.
+    2. Enforce title validation parity between multi-line v2 cards and compact archive lines in `validate_all()` -> `_record_header()` and `_has_unclosed_compact_note()` (`src/parser.py`, paired with `F104` compact serialization): note-less titles accepted on multi-line cards such as `Support standalone pairs — *_ARCHIVE.md`, `Document pointer deref — *ptr in C`, `Em-dash star at end — *`, and titles with unmatched `[` outside inline code (`bad_brackets` is currently gated on `is_compact`) pass `validate_all()` at indices `0..19` as v2 cards yet fail `validate_all()` (`truncated/malformed task heading title`) once compacted to index `>= 20`, whereas genuinely unclosed hand-edited compact notes (`— *2026-12-18 unclosed`) must remain rejected.
+    3. Hydrate targeted `<ID>...` tasks before `-s` / `--search` filtering in `--all` Quest-Log views (`_quest_log()` step 7 in `src/query.py` and `_matches_search()` in `cmd_chain()` in `src/render_chain.py`): `todo --all <ID> -s <body_query>` and `todo --all -F <ID> -s <body_query>` (plus `-t` and `-B` Quest-Log variants) currently evaluate `search_tasks()` and `task_matches_pattern()` on unhydrated compact archive entries and exit `1` (`no tasks match`) even when top-20 archived v2 cards and `todo --all --full <ID> -s <body_query>` succeed.
+    4. Remove unused regex constant `_COMPACT_LITERAL_DEPENDS_AT_RE` in `src/parser.py`, and add regression tests in `tests/test_parser.py` and `tests/test_render.py` (or `tests/test_render_chain.py`) covering items 1-3.
+
+---
+
 ### ✅ [DONE] B23: Keep canonical 🔵 WIP status badge on blocked WIP tasks
 
 > - **Note:** 2026-12-18, cd1afd7: verified shared format_active_status_badge helper and canonical WIP badge retention across Quest-Log and list views
@@ -347,53 +415,8 @@ Add dual-read parsing, structural validation, and overview/card rendering for th
 
 ---
 
-### ✅ [DONE] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id
-
-> - **Depends on:** `F88 -> B15 -> F90`
-> - **Note:** 2026-11-29
-
-- Bump: `MINOR`
-- Implement obligatory `WIP -> REVIEW -> DONE` DAG satisfaction, Quest-Log chain visibility for `🔎 [REVIEW]`, and actionable `--next-id` / `--next` selection across `src/header.py`, `src/dag.py`, `src/chains.py`, `src/render_chain.py`, `src/render.py`, and `src/cli.py`:
-  - **Sole dependency-satisfying status (`src/header.py`, `src/dag.py`, `src/commands.py`)**:
-    - Change `SATISFIED_STATUSES` in `src/header.py` from `frozenset({"DONE", "REVIEW"})` to `frozenset({"DONE"})` so transitioning an active task from `🔵 [WIP]` to `🔎 [REVIEW]` via `todo --done <ID>` does NOT satisfy downstream `Depends on: <ID>` edges or report `Unblocked: ...` until the task transitions to `✅ [DONE]`.
-    - Keep downstream tasks that depend on a `🔎 [REVIEW]` task blocked (`⏳ NEXT · 🔒 blocked by: <ID>` in Quest-Log rows and `Dependencies (blocked): <ID> 🔎 [REVIEW]` in task cards).
-  - **Active status priority & Quest-Log chain visibility (`src/header.py`, `src/dag.py`, `src/chains.py`, `src/render_chain.py`)**:
-    - Update `ACTIVE_STATUS_ORDER` in `src/header.py` to `{"WIP": 0, "REVIEW": 1, "NEXT": 2, "QUESTION": 3, "NEW": 4, "HOLD": 5}` so completed work awaiting review/release sits immediately after `WIP` and ahead of `NEXT` in `TODO.md` section ordering and chain priority.
-    - Because `REVIEW` is no longer in `SATISFIED_STATUSES`, `build_execution_chain_dag()` and `plan_execution_chains()` naturally keep `🔎 [REVIEW]` tasks in `open_nodes` of active Quest-Log chains; include `"REVIEW"` alongside `"WIP"` and `"NEXT"` in `finale_set` and treat chains containing a `WIP` or `REVIEW` task as active quests (`is_active_quest`).
-    - In `_format_row()` (`src/render_chain.py`), render `🔎 REVIEW` rows with full readiness and downstream impact tags (`🟢 ready` when unblocked, `🔒 blocked by: ...` if blocked, plus `🏁 FINAL` / `⚡ STAGE`, `🔥 COMBO`, `⛓️ chain: N`, `🟢 ready: +M`, and `🔓 unblocks: N`).
-    - In `cmd_chain()` overall progress header (`src/render_chain.py`), include ready `REVIEW` tasks in `overall_open` / `overall_ready` (`🟢 <ready> ready (..., <N> 🔎 REVIEW)`) while preserving the `· 🔎 <review> review` summary segment when `overall_review > 0`, and avoid double-adding `REVIEW` tasks in `archived_tasks` when `include_done=True` since `REVIEW` tasks are already visited as open nodes in `TODO.md`.
-  - **Actionable `--next-id` and `--next` selection (`src/render.py`, `src/cli.py`, `src/header.py`)**:
-    - In `resolve_top_task_id()` (`src/render.py`), expand the default `wanted_statuses` from `frozenset({"WIP", "NEXT"})` to `frozenset({"WIP", "REVIEW", "NEXT"})` (and update the empty-match stderr message in `cmd_next_id()` to `"no active WIP, REVIEW, or NEXT task..."`).
-    - In `_quest_log()` (`src/cli.py`), allow `REVIEW` in `--next-id` / `--next` status filters (`status_set <= {"DONE", "CANCELED"}` instead of `{"DONE", "CANCELED", "REVIEW"}`) so `todo --next-id`, `todo --next -B`, and `todo REVIEW --next-id` select the top ready `🔎 [REVIEW]` task in chain rank order.
-  - **Help, docs, and unit tests (`src/header.py`, `README.md`, `AGENTS.md`, `tests/`)**:
-    - Update `--next-id` help text in `src/header.py`, `README.md`, and `AGENTS.md` to reflect `SATISFIED_STATUSES = {"DONE"}`, `WIP -> REVIEW -> NEXT` priority ordering, and `REVIEW` visibility in Quest-Log chains and `--next-id` / `--next`.
-    - Update existing `REVIEW` tests and add regression tests in `tests/test_chain.py`, `tests/test_deps.py`, `tests/test_cli.py`, and `tests/test_commands.py` verifying that `WIP -> REVIEW` keeps downstream tasks blocked, keeps the `REVIEW` task at the head of its Quest-Log chain, selects it via `todo --next-id`, and unblocks downstream tasks only on the second `todo --done` (`REVIEW -> DONE`).
-
----
-
-### ✅ [DONE] F91: Move contextual focus to -F/--focused and implement standalone task file mode (-f / --file)
-
-> - **Depends on:** `D2`, `F88 -> B15 -> F90`
-> - **Note:** 2026-11-29, Moved contextual focus to -F/--focused and implemented -f/--file standalone task file mode
-
-- Bump: `MINOR`
-- Reassign `-F` (`-F, --focused, --focus`) to contextual focus dimming and implement `-f <path>` / `--file <path>` with automatic active/archive task file creation across `src/workspace.py`, `src/parser.py`, `src/dag.py`, `src/render.py`, `src/render_chain.py`, `src/commands.py`, `src/cli.py`, and `src/header.py`:
-  - **Move contextual focus short flag from `-f` to `-F` (`src/cli.py`, `src/header.py`)**:
-    - Change the short flag for `--focused` / `--focus` from `-f` to `-F` (`-F, --focused, --focus`) across `_parse_quest_log_args()`, `STATUS_MODIFIER_FLAGS`, error messages, `src/header.py` (`--help`), `agents/todo.md`, `README.md`, `AGENTS.md`, and `tests/test_*.py` so `-f` / `--file` is unified across `todo` and `context`.
-  - **Canonical file-pair resolution (`src/workspace.py`)**:
-    - Without `-f` / `--file`: resolve `(base_dir / "TODO.md", base_dir / "TODO_ARCHIVE.md")` under `PWD` or `-C <dir>` (`TODO_MD_CWD`).
-    - With `-f <path>` / `--file <path>`: require explicit `-f` / `--file` (never guess positional `.md` arguments). If `<path>` is an existing directory (or ends with `/`), resolve `(<path>/TODO.md, <path>/TODO_ARCHIVE.md)`; if `<path>` is a file named `TODO.md` (case-insensitive), pair it with sibling `TODO_ARCHIVE.md`; for any other filename `<stem>.md` (or `<name>`), pair it with sibling `<stem>_ARCHIVE.md` (or `<name>_ARCHIVE.md`) in the same parent directory.
-    - When `-f <path>` is combined with `-C <dir>` (or `TODO_MD_PROJECTS`), resolve cross-project `<project>:<ID>` dependency references against the configured `.todo_projects` registry of `-C <dir>` / `TODO_MD_PROJECTS` while reading and mutating the `-f <path>` task file pair (preserving the strict one-way discovery boundary from `F89`).
-  - **Automatic file creation & archive-optional reads (`src/commands.py`, `src/parser.py`)**:
-    - On first use via `--init` or `--add` (both in default directory mode and `-f <path>` mode), automatically create parent directories if needed and initialize both the active task file and its paired archive file if they do not exist yet.
-    - On archiving transitions (`--done` moving a `REVIEW` / `D*` / `L*` task or `--done --archive`, and `--cancel`), automatically create the paired archive file (`TODO_ARCHIVE.md` or `<stem>_ARCHIVE.md`) beside the active file if absent and move the task section there.
-    - Allow all read-only views, `--check`, and in-file mutations (`--edit`, `--append`, `--rename`, `--status`, `--promote`, and first-step `--done` transitioning to `🔎 [REVIEW]`) to succeed even when the paired archive file does not exist on disk (treating the archive as empty without creating an empty file on read-only operations).
-    - Skip Git `_sync_upstream()` and `_git_commit_todo()` auto-commit hooks when operating on a `-f <path>` file outside a Git work tree or non-standard filename unless explicitly tracked.
-- Update `src/header.py` (`-h` / `--help`), `agents/todo.md`, `README.md`, and add unit tests in `tests/test_cli.py`, `tests/test_parser.py`, and `tests/test_commands.py`.
-- Record the implemented `-F` / `--focused` and `-f` / `--file` file-pair resolution contract concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget.
-
----
-
+- ✅ [DONE] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id — *2026-11-29* · depends: `F88 -> B15 -> F90`
+- ✅ [DONE] F91: Move contextual focus to -F/--focused and implement standalone task file mode (-f / --file) — *2026-11-29, Moved contextual focus to -F/--focused and implemented -f/--file standalone task file mode* · depends: `D2`, `F88 -> B15 -> F90`
 - ✅ [DONE] F90: Remove legacy shims, hidden CLI aliases, and -w/--workspace flag — *2026-11-29, Verified in review* · depends: `F88 -> B15`
 - ✅ [DONE] B15: Fix flag-value dispatch collisions, orchestrator REVIEW/bundle scoping, alias search, and stale usage strings — *2026-11-28, Fixed positional dash-title in --add and -t before --edit token classification* · depends: `F88`
 - ✅ [DONE] F88: Redesign CLI around positional filters, -f/--focused dimming, bold-yellow -s search, --<cmd> flags, REVIEW status, and multi-task -B bundles — *2026-11-28, Redesigned CLI around positional filters, -f/--focused dimming, bold-yellow -s search, --<cmd> flags, REVIEW status, and multi-task -B bundles (v0.54.0)* · depends: `B14`
