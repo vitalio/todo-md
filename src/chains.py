@@ -6,6 +6,7 @@ def _order_active_tasks(
     base_dir: Path | None = None,
     promote_id: str | None = None,
     ready_statuses: frozenset[str] | None = None,
+    explicit_dir: str | None = None,
 ) -> list[dict[str, object]]:
     if not active_tasks:
         return []
@@ -20,7 +21,7 @@ def _order_active_tasks(
     direct_local_prereqs: list[list[int]] = []
     for idx, t in enumerate(active_tasks):
         if base_dir is not None:
-            blocked_flags.append(_is_task_blocked(base_dir, t))
+            blocked_flags.append(_is_task_blocked(base_dir, t, explicit_dir=explicit_dir))
         else:
             _, syntax_errs = parse_dependency_clauses(str(t["section"]))
             deps = parse_task_dependencies(str(t["section"]))

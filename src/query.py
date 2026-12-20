@@ -345,6 +345,11 @@ def _show_tasks(
         for ref in refs:
             tdir, tid = resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir)
             p_res = tdir.resolve()
+            struct_errs = scan_read_view_task_file_errors(p_res)
+            if struct_errs:
+                for e in struct_errs:
+                    sys.stderr.write(f"ERROR: {e}\n")
+                return 1
             plabel = project_display_name(p_res, ws_root, ctx_res)
             t_map = {str(t["id"]).upper(): t for t in collect_all_tasks(p_res)}
             t = t_map.get(tid.strip().upper())
@@ -586,8 +591,30 @@ def _quest_log(
             show_card=next_flag,
         )
 
+    def _check_scope_structure() -> bool:
+        b_res_chk = base_dir.resolve()
+        is_orch_chk = is_orchestrator_project(b_res_chk, explicit_dir=explicit_dir)
+        if not focused and proj_filters:
+            chk_dirs = [(None, p.resolve()) for p in proj_filters]
+        elif is_orch_chk:
+            ws_chk = _workspace_root_cached(b_res_chk, explicit_dir=explicit_dir).resolve()
+            chk_dirs = [(nm, pd.resolve()) for nm, pd in resolve_workspace_chain_projects(b_res_chk, ws_chk)]
+        else:
+            chk_dirs = [(None, b_res_chk)]
+        scope_errs: list[str] = []
+        for nm, pd_chk in chk_dirs:
+            for e in scan_read_view_task_file_errors(pd_chk):
+                scope_errs.append(f"[{nm}] {e}" if nm else e)
+        if not scope_errs:
+            return False
+        for e in scope_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return True
+
     # 2. Handle --last-id and --last
     if last_id_flag or last_flag:
+        if _check_scope_structure():
+            return 1
         resolved_last = _resolve_filtered_last_task(base_dir, explicit_dir, o)
         if resolved_last is None:
             if statuses:
@@ -675,6 +702,8 @@ def _quest_log(
         and not overview_flag
         and not tree
     ):
+        if _check_scope_structure():
+            return 1
         matched_cards = _collect_filtered_tasks(base_dir, explicit_dir, o)
         if not matched_cards:
             target_d = proj_filters[0] if len(proj_filters) == 1 else base_dir
@@ -698,6 +727,8 @@ def _quest_log(
     # 5. Handle Markdown sections view (--overview or --full)
     if overview_flag or (full and not list_flag):
         if full and not overview_flag and search is not None:
+            if _check_scope_structure():
+                return 1
             matched_s = _collect_filtered_tasks(base_dir, explicit_dir, o)
             if not matched_s:
                 sys.stderr.write(f"{prog}: no tasks match {search!r}\n")
@@ -889,6 +920,8 @@ def _quest_log(
 
     # 7. Default view: Quest-Log (flat by default, or tree with -t / --tree)
     if search is not None:
+        if _check_scope_structure():
+            return 1
         b_res_s = base_dir.resolve()
         if is_orch:
             search_projects = resolve_workspace_chain_projects(base_dir, ws_root)

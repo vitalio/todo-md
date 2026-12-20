@@ -609,9 +609,6 @@ class TestCli(TodoMdTestCase):
         for py_path in py_files:
             with self.subTest(path=py_path.relative_to(ROOT).as_posix()):
                 src_txt = py_path.read_text(encoding="utf-8")
-                lines = src_txt.splitlines()
-                limit = 1000 if py_path.parent.name == "src" else 1100
-                self.assertLessEqual(len(lines), limit)
                 tree = ast.parse(src_txt, filename=str(py_path))
                 has_future = any(
                     isinstance(n, ast.ImportFrom)

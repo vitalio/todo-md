@@ -178,6 +178,21 @@ def build_dependency_dag(
     prereq_sets: dict[tuple[Path, str], set[tuple[Path, str]]] = {}
     order_idx: dict[tuple[Path, str], int] = {}
     syntax_errors: list[str] = []
+    scanned_struct_dirs: set[Path] = set()
+
+    def _scan_dir_structure(ndir: Path) -> None:
+        n_res = ndir.resolve()
+        if n_res in scanned_struct_dirs or _missing_project_name(ndir) is not None or not is_todo_project(n_res):
+            return
+        scanned_struct_dirs.add(n_res)
+        file_errs = scan_read_view_task_file_errors(n_res)
+        if not file_errs:
+            return
+        if disp_is_proj and n_res == disp_resolved:
+            syntax_errors.extend(file_errs)
+        else:
+            plabel = project_display_name(n_res, ws_resolved, disp_resolved)
+            syntax_errors.extend(f"[{plabel}] {e}" for e in file_errs)
 
     def _ensure_node_slot(k: tuple[Path, str]) -> None:
         if k not in prereqs:
@@ -195,6 +210,7 @@ def build_dependency_dag(
         if node_key in nodes:
             return
         ndir, ntid = node_key
+        _scan_dir_structure(ndir)
         _ensure_node_slot(node_key)
         tdict = _task_map(ndir).get(ntid)
         if tdict is None:

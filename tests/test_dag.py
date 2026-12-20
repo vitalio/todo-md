@@ -198,9 +198,17 @@ class TestDag(TodoMdTestCase):
         self._run([str(SCRIPT), "--init"], cwd=str(cyc_dir), check=True)
         self._run([str(SCRIPT), "--add", "Node A"], cwd=str(cyc_dir), check=True)
         self._run([str(SCRIPT), "--add", "Node B", "--depends", "F1"], cwd=str(cyc_dir), check=True)
+        cyc_clean = (cyc_dir / "TODO.md").read_text(encoding="utf-8")
         r_cyc_edit = self._run([str(SCRIPT), "--edit", "F1", "--depends", "F2"], cwd=str(cyc_dir))
         self.assertNotEqual(r_cyc_edit.returncode, 0, msg=r_cyc_edit.stderr)
+        self.assertEqual(r_cyc_edit.stdout, "")
         self.assertIn("dependency cycle", r_cyc_edit.stderr)
+        self.assertEqual((cyc_dir / "TODO.md").read_text(encoding="utf-8"), cyc_clean)
+        (cyc_dir / "TODO.md").write_text(
+            "### ⚪ [NEW] F1: Node A\n\n> - **Depends on:** `F2`\n\n---\n\n"
+            "### ⚪ [NEW] F2: Node B\n\n> - **Depends on:** `F1`\n",
+            encoding="utf-8",
+        )
         r_chk_cyc = self._run([str(SCRIPT), "--check"], cwd=str(cyc_dir))
         self.assertNotEqual(r_chk_cyc.returncode, 0, msg=r_chk_cyc.stderr)
         self.assertIn("dependency cycle", r_chk_cyc.stderr)

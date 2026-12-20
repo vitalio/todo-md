@@ -144,6 +144,11 @@ def cmd_summary(
     if not todo_path.is_file() and not (archive and arch_path.is_file()):
         sys.stderr.write(f"{prog_name()}: no {act_fname} found in {base_dir} (run '{prog_name()} --init' to create one)\n")
         return 1
+    struct_errs = scan_read_view_task_file_errors(base_dir)
+    if struct_errs:
+        for e in struct_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
     active_tasks = parse_task_file(todo_path) if todo_path.is_file() else []
     arch_tasks = parse_task_file(arch_path) if arch_path.is_file() else []
     top = highest_ids_in_use(base_dir)
@@ -327,6 +332,17 @@ def cmd_workspace_summary(
     only_arch_st = bool(status_set and status_set <= {"DONE", "CANCELED"})
     has_arch_st = bool(status_set and (status_set & {"DONE", "CANCELED"}))
 
+    ws_struct_errs: list[tuple[str, str]] = []
+    for name, proj_dir in projects:
+        if not focused and proj_set is not None and proj_dir.resolve() not in proj_set:
+            continue
+        for e in scan_read_view_task_file_errors(proj_dir):
+            ws_struct_errs.append((name, e))
+    if ws_struct_errs:
+        for name, e in ws_struct_errs:
+            sys.stderr.write(f"ERROR [{name}]: {e}\n")
+        return 1
+
     for name, proj_dir in projects:
         p_res = proj_dir.resolve()
         if not focused and proj_set is not None and p_res not in proj_set:
@@ -496,6 +512,11 @@ def cmd_show(
 ) -> int:
     target = task_id.strip().upper()
     p_res = base_dir.resolve()
+    struct_errs = scan_read_view_task_file_errors(p_res)
+    if struct_errs:
+        for e in struct_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
     shared = _ACTIVE_DISCOVERY
     task_cache: dict[Path, dict[str, dict[str, object]]] = (
         shared.task_maps if shared is not None else {}
@@ -732,6 +753,24 @@ def cmd_next_id(
         notes.append(f"search={search!r}")
     filter_note = f" ({', '.join(notes)})" if notes else ""
     if task_id is None:
+        b_res_top = base_dir.resolve()
+        is_orch_top = is_orchestrator_project(b_res_top, explicit_dir=explicit_dir)
+        b_act_top = active_task_path(b_res_top)
+        if is_orch_top or b_act_top.is_file():
+            top_dag = build_execution_chain_dag(
+                base_dir,
+                explicit_dir=explicit_dir,
+                include_done=False,
+            )
+            top_syn_errs: list[str] = top_dag["syntax_errors"]  # type: ignore[assignment]
+            if top_syn_errs:
+                for e in top_syn_errs:
+                    sys.stderr.write(f"ERROR: {e}\n")
+                return 1
+            top_cyc: list[str] = top_dag["cycle"]  # type: ignore[assignment]
+            if top_cyc:
+                sys.stderr.write(f"{prog_name()}: dependency cycle detected: {' -> '.join(top_cyc)}\n")
+                return 1
         tid_ref = resolve_top_task_id(
             base_dir,
             prefix=prefix,
@@ -814,6 +853,11 @@ def cmd_next_id(
     prereqs: dict[tuple[Path, str], list[tuple[Path, str]]] = dag["prereqs"]  # type: ignore[assignment]
     topo_order: list[tuple[Path, str]] = dag["topo_order"]  # type: ignore[assignment]
     root_key: tuple[Path, str] = dag["root"]  # type: ignore[assignment]
+    syntax_errors: list[str] = dag["syntax_errors"]  # type: ignore[assignment]
+    if syntax_errors:
+        for e in syntax_errors:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
     root_node = nodes[root_key]
     if not root_node["exists"]:
         sys.stderr.write(f"{prog_name()}: task {root_node['ref']!r} not found in TODO*.md under {tdir}\n")
@@ -821,11 +865,6 @@ def cmd_next_id(
     root_status = str(root_node["status"])
     if root_status in ("DONE", "CANCELED"):
         sys.stderr.write(f"{prog_name()}: task {root_node['ref']} is already closed ([{root_status}])\n")
-        return 1
-    syntax_errors: list[str] = dag["syntax_errors"]  # type: ignore[assignment]
-    if syntax_errors:
-        for e in syntax_errors:
-            sys.stderr.write(f"ERROR: {e}\n")
         return 1
     cycle: list[str] = dag["cycle"]  # type: ignore[assignment]
     if cycle:

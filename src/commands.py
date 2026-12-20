@@ -236,6 +236,7 @@ def cmd_add(
     if status not in ACTIVE_STATUS_ORDER:
         raise SystemExit(f"{prog}: --add status must be WIP, NEXT, QUESTION, NEW, HOLD, or REVIEW (got {status!r})")
 
+    orig_base_dir = base_dir
     if len(pos) >= 2 and not re.fullmatch(r"[A-Za-z](?:\d+)?", pos[0].strip()):
         cand_proj = pos[0].strip().replace("\\", "/").strip("/")
         if cand_proj and ".." not in cand_proj.split("/") and has_todo_projects_config(base_dir, explicit_dir=explicit_dir):
@@ -247,6 +248,12 @@ def cmd_add(
 
     _project_dir_path(base_dir).mkdir(parents=True, exist_ok=True)
     _sync_upstream(base_dir)
+    tx = _MutationTransaction(orig_base_dir, explicit_dir=explicit_dir)
+    pre_errs = tx.prepare_dir(base_dir)
+    if pre_errs:
+        for e in pre_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
     if len(pos) == 1:
         tid = next_free_id(base_dir, prefix or DEFAULT_TASK_PREFIX)
         title = pos[0].strip()
@@ -304,16 +311,11 @@ def cmd_add(
         _write_task_file(arch_p, "")
     _insert_task_section(act_p, sec_lines, prepend=prepend)
     if quiet:
-        sys.stdout.write(f"{tid}\n")
+        tx.stdout_lines.append(f"{tid}\n")
     else:
-        sys.stdout.write(f"{prog}: added {tid} ([{status}]) to {act_p.name}\n")
-    return _finalize_mutation(
-        base_dir,
-        f"Add task {tid}: {base_title}",
-        commit=commit,
-        promote_id=(tid if prepend else None),
-        quiet=quiet,
-    )
+        tx.stdout_lines.append(f"{prog}: added {tid} ([{status}]) to {act_p.name}\n")
+    tx.commits.append((base_dir, f"Add task {tid}: {base_title}", quiet))
+    return tx.finalize(commit=commit, promote_id=(tid if prepend else None))
 
 
 def cmd_edit(
@@ -404,21 +406,17 @@ def cmd_edit(
     targets = _dedup_targets(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     )
-    seen_dirs: set[Path] = set()
-    for tdir, _ in targets:
-        res_dir = tdir.resolve()
-        if res_dir not in seen_dirs:
-            seen_dirs.add(res_dir)
-            _sync_upstream(tdir)
-    for tdir, resolved_id in targets:
-        rc = _edit_single_task(
+    return _run_target_batch_transaction(
+        targets,
+        lambda tx, tdir, resolved_id: _edit_single_task(
             tdir, resolved_id.upper(), new_title=new_title, note=note, clear_note=clear_note,
             body=body, depends_clauses=depends_clauses, new_status=new_status,
-            promote_top=promote_top, commit=commit,
-        )
-        if rc != 0:
-            return rc
-    return 0
+            promote_top=promote_top, commit=commit, explicit_dir=tx.effective_explicit_dir(tdir), tx=tx,
+        ),
+        commit=commit,
+        base_dir=base_dir,
+        explicit_dir=explicit_dir,
+    )
 
 
 def _edit_single_task(
@@ -432,7 +430,17 @@ def _edit_single_task(
     commit: bool,
     new_status: str | None = None,
     promote_top: bool = False,
+    explicit_dir: str | None = None,
+    tx: _MutationTransaction | None = None,
 ) -> int:
+    own_tx = tx is None
+    if tx is None:
+        tx = _MutationTransaction(base_dir, explicit_dir=explicit_dir)
+        pre_errs = tx.prepare_dir(base_dir)
+        if pre_errs:
+            for e in pre_errs:
+                sys.stderr.write(f"ERROR: {e}\n")
+            return 1
     prog = prog_name()
     act_p, arch_p = task_file_pair_for_dir(base_dir)
     act_fname, arch_fname = act_p.name, arch_p.name
@@ -519,13 +527,16 @@ def _edit_single_task(
         else:
             updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
             _write_task_file(p, _join_card_sections(updated_secs))
-        sys.stdout.write(f"{prog}: updated task {tid} in {fname}\n")
-        return _finalize_mutation(
-            base_dir,
-            f"Update task {tid}: {final_title}",
-            commit=commit,
-            promote_id=(tid if promote_top and fname == act_fname else None),
+        prom_id = tid if promote_top and fname == act_fname else None
+        _sort_todo_file(
+            act_p,
+            promote_id=prom_id,
+            base_dir=base_dir,
+            explicit_dir=tx.effective_explicit_dir(base_dir),
         )
+        tx.stdout_lines.append(f"{prog}: updated task {tid} in {fname}\n")
+        tx.commits.append((base_dir, f"Update task {tid}: {final_title}", False))
+        return tx.finalize(commit=commit, promote_id=prom_id) if own_tx else 0
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
     return 1
@@ -566,17 +577,16 @@ def cmd_append(
     targets = _dedup_targets(
         [resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in raw_ids]
     )
-    seen_dirs: set[Path] = set()
-    for tdir, _ in targets:
-        res_dir = tdir.resolve()
-        if res_dir not in seen_dirs:
-            seen_dirs.add(res_dir)
-            _sync_upstream(tdir)
-    for tdir, resolved_id in targets:
-        rc = _append_single_task(tdir, resolved_id.strip().upper(), body.strip(), commit=commit)
-        if rc != 0:
-            return rc
-    return 0
+    return _run_target_batch_transaction(
+        targets,
+        lambda tx, tdir, resolved_id: _append_single_task(
+            tdir, resolved_id.strip().upper(), body.strip(), commit=commit,
+            explicit_dir=tx.effective_explicit_dir(tdir), tx=tx,
+        ),
+        commit=commit,
+        base_dir=base_dir,
+        explicit_dir=explicit_dir,
+    )
 
 
 def _append_single_task(
@@ -584,7 +594,17 @@ def _append_single_task(
     target: str,
     body_text: str,
     commit: bool,
+    explicit_dir: str | None = None,
+    tx: _MutationTransaction | None = None,
 ) -> int:
+    own_tx = tx is None
+    if tx is None:
+        tx = _MutationTransaction(base_dir, explicit_dir=explicit_dir)
+        pre_errs = tx.prepare_dir(base_dir)
+        if pre_errs:
+            for e in pre_errs:
+                sys.stderr.write(f"ERROR: {e}\n")
+            return 1
     prog = prog_name()
     for p in task_file_pair_for_dir(base_dir):
         if not p.is_file():
@@ -624,8 +644,15 @@ def _append_single_task(
         else:
             updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
             _write_task_file(p, _join_card_sections(updated_secs))
-        sys.stdout.write(f"{prog}: appended to {target} in {fname}\n")
-        return _finalize_mutation(base_dir, f"Append to task {target}: {base_title}", commit=commit)
+        _sort_todo_file(
+            active_task_path(base_dir),
+            promote_id=None,
+            base_dir=base_dir,
+            explicit_dir=tx.effective_explicit_dir(base_dir),
+        )
+        tx.stdout_lines.append(f"{prog}: appended to {target} in {fname}\n")
+        tx.commits.append((base_dir, f"Append to task {target}: {base_title}", False))
+        return tx.finalize(commit=commit) if own_tx else 0
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
     return 1
@@ -814,8 +841,14 @@ def cmd_rename(
             by_dir.append((tdir, dir_map[res_dir]))
         dir_map[res_dir].append((old_up, target_up))
 
+    tx = _MutationTransaction(base_dir, explicit_dir=explicit_dir)
     for tdir, _ in by_dir:
         _sync_upstream(tdir)
+        pre_errs = tx.prepare_dir(tdir)
+        if pre_errs:
+            for e in pre_errs:
+                sys.stderr.write(f"ERROR: {e}\n")
+            return 1
 
     resolved_batches: list[tuple[Path, list[tuple[str, str]], dict[str, str]]] = []
     for tdir, pairs in by_dir:
@@ -859,15 +892,14 @@ def cmd_rename(
         resolved_batches.append((tdir, final_pairs, rename_map))
 
     for tdir, final_pairs, rename_map in resolved_batches:
-        ws_root = resolve_workspace_root(tdir, explicit_dir=explicit_dir)
+        eff_exp = tx.effective_explicit_dir(tdir)
+        ws_root = resolve_workspace_root(tdir, explicit_dir=eff_exp)
         _rewrite_project_tasks_and_deps(tdir, rename_map, ws_root)
         for old_id, new_id in final_pairs:
-            sys.stdout.write(f"{prog}: renamed {old_id} -> {new_id}\n")
+            tx.stdout_lines.append(f"{prog}: renamed {old_id} -> {new_id}\n")
         summary = ", ".join(f"{o} -> {n}" for o, n in final_pairs)
-        rc = _finalize_mutation(tdir, f"Rename task(s): {summary}", commit=commit)
-        if rc != 0:
-            return rc
-    return 0
+        tx.commits.append((tdir, f"Rename task(s): {summary}", False))
+    return tx.finalize(commit=commit)
 
 
 def cmd_format(
@@ -892,29 +924,15 @@ def cmd_format(
         return 1
     _sync_upstream(base_dir)
     target_paths = [act_p, *([arch_p] if arch_p.is_file() else [])]
+    orig_bytes = {p: p.read_bytes() for p in target_paths}
     orig_texts = {p: read_if_exists(p) for p in target_paths}
 
-    for p in target_paths:
-        raw = orig_texts[p]
-        in_fence = False
-        for line in raw.splitlines():
-            if line.lstrip().startswith(FENCE):
-                in_fence = not in_fence
-                continue
-            if in_fence:
-                continue
-            if HEADING_RE.match(line) or (p == arch_p and COMPACT_ARCHIVE_LINE_RE.match(line)):
-                break
-            if line.strip():
-                errors, _ = validate_all(base_dir, explicit_dir=explicit_dir)
-                if errors:
-                    for e in errors:
-                        sys.stderr.write(f"ERROR: {e}\n")
-                else:
-                    sys.stderr.write(
-                        f"ERROR: {p.name}:1: unexpected content before first task heading: {line}\n"
-                    )
-                return 1
+    unparsed_errs = scan_unparsed_task_file_errors(base_dir)
+    if unparsed_errs:
+        errors, _ = validate_all(base_dir, explicit_dir=explicit_dir)
+        for e in (errors or unparsed_errs):
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
 
     new_texts: dict[Path, str] = {}
     for p in target_paths:
@@ -925,7 +943,11 @@ def cmd_format(
         tasks = parse_tasks_in_text(raw, p.name)
         if p == act_p:
             tasks = _order_active_tasks(
-                tasks, base_dir=base_dir, promote_id=None, ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
+                tasks,
+                base_dir=base_dir,
+                promote_id=None,
+                ready_statuses=frozenset({"WIP", "REVIEW", "NEXT"}),
+                explicit_dir=explicit_dir,
             )
             new_texts[p] = _join_card_sections(["\n".join(_canonicalize_task_dict(t)) for t in tasks])
         else:
@@ -938,7 +960,7 @@ def cmd_format(
     errors, count = validate_all(base_dir, explicit_dir=explicit_dir)
     if errors:
         for p in changed_paths:
-            _write_task_file(p, orig_texts[p])
+            _write_task_file_bytes(p, orig_bytes[p])
         for e in errors:
             sys.stderr.write(f"ERROR: {e}\n")
         return 1

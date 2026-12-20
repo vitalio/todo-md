@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F106: Validate mutating writes transactionally and diagnose malformed task headings cleanly
+### 🔎 [REVIEW] F106: Validate mutating writes transactionally and diagnose malformed task headings cleanly
+
+> - **Note:** isolated malformed card boundaries, added file:line heading diagnostics, and made all mutating writes transactional
 
 #### Context & problem
 

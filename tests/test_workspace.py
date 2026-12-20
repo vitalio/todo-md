@@ -51,25 +51,35 @@ class TestWorkspace(TodoMdTestCase):
                 self.assertNotEqual(r_bad_st.returncode, 0, msg=r_bad_st.stdout)
                 self.assertIn(".todo_projects", r_bad_st.stderr)
 
-        # Cross-project dependency in a non-orchestrator repository is rejected on add, edit, and check
+        # Cross-project dependency in a non-orchestrator repository is rejected and rolled back on add & edit, and caught on check
         r_non_orch_add = self._run(
             [str(SCRIPT), "--add", "Sub feature", "--depends", "proj_a:F1"],
             cwd=str(proj_c),
         )
         self.assertNotEqual(r_non_orch_add.returncode, 0, msg=r_non_orch_add.stderr)
+        self.assertEqual(r_non_orch_add.stdout, "")
         self.assertIn("non-orchestrator repository", r_non_orch_add.stderr)
         self.assertIn(".todo_projects", r_non_orch_add.stderr)
+        self.assertEqual((proj_c / "TODO.md").read_text(encoding="utf-8"), "")
 
-        r_non_orch_chk = self._run([str(SCRIPT), "--check"], cwd=str(proj_c))
-        self.assertNotEqual(r_non_orch_chk.returncode, 0, msg=r_non_orch_chk.stderr)
-        self.assertIn("non-orchestrator repository", r_non_orch_chk.stderr)
-
+        self._run([str(SCRIPT), "--add", "Sub feature"], cwd=str(proj_c), check=True)
+        clean_proj_c = (proj_c / "TODO.md").read_text(encoding="utf-8")
         r_non_orch_edit = self._run(
             [str(SCRIPT), "--edit", "F1", "--depends", "proj_a:F1"],
             cwd=str(proj_c),
         )
         self.assertNotEqual(r_non_orch_edit.returncode, 0, msg=r_non_orch_edit.stderr)
+        self.assertEqual(r_non_orch_edit.stdout, "")
         self.assertIn("non-orchestrator repository", r_non_orch_edit.stderr)
+        self.assertEqual((proj_c / "TODO.md").read_text(encoding="utf-8"), clean_proj_c)
+
+        (proj_c / "TODO.md").write_text(
+            "### ⚪ [NEW] F1: Sub feature\n\n> - **Depends on:** `proj_a:F1`\n",
+            encoding="utf-8",
+        )
+        r_non_orch_chk = self._run([str(SCRIPT), "--check"], cwd=str(proj_c))
+        self.assertNotEqual(r_non_orch_chk.returncode, 0, msg=r_non_orch_chk.stderr)
+        self.assertIn("non-orchestrator repository", r_non_orch_chk.stderr)
 
         # Clear cross-project dep on non-orchestrator proj_c -> check passes;
         # then configure .todo_projects.local on proj_c (and .todo_projects on ws) to allow cross-project dependencies

@@ -980,5 +980,123 @@ class TestParser(TodoMdTestCase):
                 self.assertIn(expected_id, found_ids)
 
 
+    def test_malformed_task_heading_card_isolation_and_diagnostics(self):
+        mod = self.todo_md_mod
+        fence = chr(96) * 3
+        proj = self.tmp / "malformed_headings_proj"
+        proj.mkdir()
+        (proj / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+
+        # 1. Card boundary isolation in parse_tasks_in_text (with and without '---' dividers)
+        after_valid_no_hr = (
+            "### 🎯 [NEXT] F28: Preceding valid task\n"
+            "> - **Note:** keep clean\n\n"
+            "Valid body of F28.\n\n"
+            "### ⚪ [NEW] F27 (Phase 1a): First composite phase\n"
+            "> - **Depends on:** `F27 (Phase 2)`\n"
+            "> - **Note:** leaked note\n\n"
+            "Malformed phase 1a body.\n\n"
+            "### ⚪ [NEW] F27 (Phase 2): Second composite phase\n"
+            "> - **Depends on:** `F28`\n\n"
+            "Malformed phase 2 body.\n\n"
+            "### ⚪ [NEW] F29: Trailing valid task\n\n"
+            "Trailing valid body.\n"
+        )
+        parsed = mod.parse_tasks_in_text(after_valid_no_hr, "TODO.md")
+        self.assertEqual([t["id"] for t in parsed], ["F28", "F29"])
+        self.assertEqual(parsed[0]["note"], "keep clean")
+        self.assertEqual(parsed[0]["body"], "Valid body of F28.")
+        self.assertEqual(mod.parse_task_dependencies(str(parsed[0]["section"])), [])
+        self.assertNotIn("Phase 1a", str(parsed[0]["section"]))
+        self.assertNotIn("Depends on", str(parsed[0]["section"]))
+
+        # Preceding '---' divider also isolates trailing orphan prose/headings from F28
+        with_hr_orphan = (
+            "### 🎯 [NEXT] F28: Valid before divider\n\n"
+            "Clean body.\n\n"
+            "---\n\n"
+            "> - **Depends on:** `F999`\n"
+            "Orphan block below divider.\n"
+        )
+        parsed_hr = mod.parse_tasks_in_text(with_hr_orphan, "TODO.md")
+        self.assertEqual([t["id"] for t in parsed_hr], ["F28"])
+        self.assertEqual(parsed_hr[0]["body"], "Clean body.")
+        self.assertEqual(mod.parse_task_dependencies(str(parsed_hr[0]["section"])), [])
+
+        # Top-of-file malformed card (even containing fenced valid-looking card examples) isolates cleanly
+        top_malformed = (
+            "### ⚪ [NEW] F27 (Phase 1a): Top composite card\n"
+            "> - **Depends on:** `F28`\n\n"
+            + fence + "markdown\n### 🎯 [NEXT] F99: Fenced sample inside malformed card\n" + fence + "\n\n"
+            "---\n\n"
+            "### 🎯 [NEXT] F28: Real valid card\n\n"
+            "Real body.\n"
+        )
+        parsed_top = mod.parse_tasks_in_text(top_malformed, "TODO.md")
+        self.assertEqual([t["id"] for t in parsed_top], ["F28"])
+
+        # Archive file: malformed '- ' task entry terminates preceding full v2 card while keeping checklists/bold bullets
+        arch_mixed = (
+            "### ✅ [DONE] F40: Full archive card\n\n"
+            "- [x] Checklist stays inside F40\n"
+            "- **Note:** [WIP] prose stays inside F40\n"
+            "- ✅ [DONE] F27 (Phase 1a): Malformed compact entry\n"
+        )
+        parsed_arch = mod.parse_tasks_in_text(arch_mixed, "TODO_ARCHIVE.md")
+        self.assertEqual([t["id"] for t in parsed_arch], ["F40"])
+        self.assertIn("- [x] Checklist stays inside F40", str(parsed_arch[0]["body"]))
+        self.assertIn("- **Note:** [WIP] prose stays inside F40", str(parsed_arch[0]["body"]))
+        self.assertNotIn("F27 (Phase 1a)", str(parsed_arch[0]["section"]))
+
+        # 2. todo --check reports explicit file:line diagnostics without blaming F28's dependencies or body subheadings
+        (proj / "TODO.md").write_text(after_valid_no_hr, encoding="utf-8")
+        r_chk = self._run([str(SCRIPT), "--check"], cwd=str(proj))
+        self.assertEqual(r_chk.returncode, 1)
+        self.assertIn("TODO.md:6: invalid task heading format: unsupported task ID 'F27 (Phase 1a)'", r_chk.stderr)
+        self.assertIn("expected <A-Z><number>, e.g. F27", r_chk.stderr)
+        self.assertIn("TODO.md:12: invalid task heading format: unsupported task ID 'F27 (Phase 2)'", r_chk.stderr)
+        self.assertNotIn("task F28", r_chk.stderr)
+        self.assertNotIn("use '####' or deeper", r_chk.stderr)
+
+        # Ordinary prose #..### headings inside a card body (no markers, no preceding ---) remain disallowed subheadings
+        (proj / "TODO.md").write_text(
+            "### 🎯 [NEXT] F28: Valid card\n\n### **Bold** [Note]: Prose subheading\n",
+            encoding="utf-8",
+        )
+        r_sub = self._run([str(SCRIPT), "--check"], cwd=str(proj))
+        self.assertEqual(r_sub.returncode, 1)
+        self.assertIn("task F28 has disallowed '###' heading in task body (use '####' or deeper", r_sub.stderr)
+
+        # Comprehensive malformed heading shapes at line 1 and after valid tasks
+        diag_cases = [
+            ("### ⚪ [NEW] f27: Lowercase ID\n", "unsupported task ID 'f27' (expected <A-Z><number>, e.g. F27)"),
+            ("### ⚪ [NEW] FEAT27: Multi-letter ID\n", "unsupported task ID 'FEAT27' (expected <A-Z><number>, e.g. F27)"),
+            ("### ⚪ [NEW] F27a: Suffixed ID\n", "unsupported task ID 'F27a' (expected <A-Z><number>, e.g. F27)"),
+            ("### ⚪ [NEW]: Missing ID\n", "missing task ID before ':' (expected <A-Z><number>, e.g. F1)"),
+            ("### ⚪ [TODO] F27: Unknown status\n", "unknown status [TODO]"),
+            ("### [READY] F27: Unknown status without emoji\n", "unknown status [READY]"),
+            ("### ⚪ [new] F27: Lowercase status\n", "status [new] must be uppercase [NEW]"),
+            ("### ⚪ F27: Missing status bracket\n", "missing [<STATUS>] token"),
+            ("### [NEW] F27: Missing emoji\n", "missing status emoji ⚪ before [NEW]"),
+            ("### 🔥 [NEW] F27: Unknown emoji\n", "invalid status emoji 🔥 for [NEW] (expected ⚪)"),
+            ("### ❌ [NEW] F27: Mismatched emoji\n", "mismatched emoji ❌ for status [NEW] (expected ⚪)"),
+            ("### ❌ [NEW] F27 (Phase 1a): Mismatched and composite\n", "unsupported task ID 'F27 (Phase 1a)' and mismatched emoji ❌"),
+            ("### ⚪ [NEW] F27\n", "missing ': <title>' after task ID F27"),
+            ("### ⚪ [NEW] F27:\n", "missing ': <title>' after task ID F27"),
+            ("### ⚪ [NEW]\n", "missing '<ID>: <title>' after [NEW]"),
+        ]
+        for pos_mode in ("top", "after_valid"):
+            for bad_line, expected_msg in diag_cases:
+                with self.subTest(pos=pos_mode, bad_line=bad_line.strip()):
+                    prefix_block = "" if pos_mode == "top" else "### 🎯 [NEXT] F1: Valid lead\n\nBody.\n\n"
+                    exp_lineno = 1 if pos_mode == "top" else 5
+                    (proj / "TODO.md").write_text(prefix_block + bad_line, encoding="utf-8")
+                    res = self._run([str(SCRIPT), "--check"], cwd=str(proj))
+                    self.assertEqual(res.returncode, 1, msg=res.stdout)
+                    self.assertIn(f"TODO.md:{exp_lineno}:", res.stderr)
+                    self.assertIn(expected_msg, res.stderr)
+                    self.assertNotIn("task F1 ", res.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

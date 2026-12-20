@@ -537,7 +537,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
 
         if "--init" in flag_tokens:
             rest = _strip_first_flag(tokens, "--init")
-            return cmd_init(base_dir, argv=rest, commit=commit)
+            return cmd_init(base_dir, argv=rest, commit=commit, explicit_dir=explicit_dir)
 
         if "--add" in flag_tokens:
             rest = _strip_first_flag(tokens, "--add")
@@ -632,6 +632,13 @@ def _dispatch(argv: list[str] | None = None) -> int:
             else:
                 scan_dirs = [base_dir]
 
+            if wants_review_batch:
+                for s_dir in scan_dirs:
+                    unparsed_rev = scan_unparsed_task_file_errors(s_dir)
+                    if unparsed_rev:
+                        for e in unparsed_rev:
+                            sys.stderr.write(f"ERROR: {e}\n")
+                        return 1
             targets: list[tuple[Path, str]] = []
             if wants_review_batch and not explicit_refs:
                 for s_dir in scan_dirs:

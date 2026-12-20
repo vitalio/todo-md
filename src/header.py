@@ -55,14 +55,61 @@ SATISFIED_STATUSES: frozenset[str] = frozenset({"DONE"})
 TASK_FILES = ("TODO.md", "TODO_ARCHIVE.md")
 
 ARCHIVE_FULL_CARD_LIMIT = 20
+STATUS_EMOJI_PAT = r"(?:🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)"
+STATUS_NAME_PAT = "(?:" + "|".join(VALID_STATUSES) + ")"
+_STATUS_NAME_CI_PAT = "(?:" + "|".join("".join(f"[{c}{c.lower()}]" for c in s) for s in VALID_STATUSES) + ")"
 HEADING_RE = re.compile(
-    r"^(?:#|###)\s+(🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
+    rf"^(?:#|###)\s+({STATUS_EMOJI_PAT})\s+`?\[({STATUS_NAME_PAT})\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
 )
 COMPACT_ARCHIVE_LINE_RE = re.compile(
-    r"^-\s+(🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+`?\[(WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
+    rf"^-\s+({STATUS_EMOJI_PAT})\s+`?\[({STATUS_NAME_PAT})\]`?\s+([A-Z]\d+)\s*:\s*(.+?)\s*$"
 )
+CANDIDATE_HEADING_MARKER_RE = re.compile(
+    rf"^(?:"
+    rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
+    rf"|(?:[^\x00-\x7f]+\s+)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|\Z)"
+    rf"|[^\x00-\x7f]+\s+`?\[[^\]\r\n]+\]`?(?:\s|:|\Z)"
+    rf"|`?\[[A-Za-z][A-Za-z0-9_ -]*\]`?\s+[^:\r\n]{{1,40}}:"
+    rf"|[^\x00-\x7f]+\s+[A-Za-z]+\d+(?:\s*\([^)\r\n]*\))?\s*:"
+    rf")"
+)
+CANDIDATE_ARCHIVE_MARKER_RE = re.compile(
+    rf"^(?:"
+    rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
+    rf"|(?:[^\x00-\x7f]+\s+)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|\Z)"
+    rf"|[^\x00-\x7f]+\s+`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?(?:\s|:|\Z)"
+    rf"|`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?\s+[A-Za-z0-9][^\r\n:]{{0,40}}:"
+    rf")"
+)
+_TOP_HEADING_PREFIX_RE = re.compile(r"^\s*(#+)(?:\s+(.*?))?\s*\Z")
+_CARD_HEADING_CAND_RE = re.compile(r"^\s*(#{1,3})\s+(.*?)\s*\Z")
+_ARCHIVE_LINE_CAND_RE = re.compile(r"^-\s+(.*?)\s*\Z")
+
+
+def is_malformed_task_heading_candidate(
+    line: str,
+    *,
+    allow_compact: bool = False,
+    at_top_level: bool = False,
+) -> bool:
+    if HEADING_RE.match(line):
+        return False
+    if COMPACT_ARCHIVE_LINE_RE.match(line):
+        return False
+    if at_top_level:
+        if _TOP_HEADING_PREFIX_RE.match(line):
+            return True
+    else:
+        mh = _CARD_HEADING_CAND_RE.match(line)
+        if mh and CANDIDATE_HEADING_MARKER_RE.match(mh.group(2)):
+            return True
+    if allow_compact or at_top_level:
+        mb = _ARCHIVE_LINE_CAND_RE.match(line)
+        if mb and CANDIDATE_ARCHIVE_MARKER_RE.match(mb.group(1)):
+            return True
+    return False
 STALE_COMPLETION_NOTE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:\b|$)")
-STATUS_TOKEN_PAT = r"(?:(?:🔵|🎯|⚪|⏸️?|❓|🔎|✅|❌)\s+)?`?\[(?:WIP|NEXT|NEW|HOLD|QUESTION|REVIEW|DONE|CANCELED)\]`?"
+STATUS_TOKEN_PAT = rf"(?:{STATUS_EMOJI_PAT}\s+)?`?\[{STATUS_NAME_PAT}\]`?"
 ANY_ID_RE = re.compile(
     rf"^(?:(?:#|###)\s+(?:{STATUS_TOKEN_PAT}\s+|[-*o?+c]\s+)?|(?:- \[[ xX~]\]\s+(?:{STATUS_TOKEN_PAT}\s+)?|-\s+(?:{STATUS_TOKEN_PAT}\s+)?|[*o?+c] ))([A-Z]\d+)\b"
 )

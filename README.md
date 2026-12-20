@@ -141,7 +141,8 @@ below a single `---` divider, with transparent Git body recovery on `todo <ID>` 
 or when tracked files have uncommitted changes), auto-normalize recoverable Markdown quirks
 (paired `\`...\`` inside single-backtick spans, double spaces after sentence-ending
 punctuation, and trailing unclosed fenced code blocks) while rejecting swallowed shell
-expansions, and status-order `TODO.md`.
+expansions and unparsed malformed cards, status-order `TODO.md`, and validate `TODO*.md`
+transactionally (restoring touched files byte-for-byte in place on validation failure).
 
 ### Environment
 

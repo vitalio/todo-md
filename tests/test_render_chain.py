@@ -791,5 +791,83 @@ class TestRenderChain(TodoMdTestCase):
         self.assertEqual(r_next_id.stdout.strip(), "F1")
 
 
+    def test_read_and_quest_log_views_surface_malformed_headings_and_orphans(self):
+        ws = self.tmp / "malformed_views_ws"
+        orch = ws / "orch"
+        child = ws / "child"
+        orch.mkdir(parents=True)
+        child.mkdir(parents=True)
+        (orch / "TODO.md").write_text("### 🎯 [NEXT] F1: Orch root\n\n> - **Depends on:** `child:F28`\n", encoding="utf-8")
+        (orch / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        (orch / ".todo_projects").write_text("child\n", encoding="utf-8")
+        (child / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+
+        scenarios = [
+            (
+                "top_of_file",
+                "### ⚪ [NEW] F27 (Phase 1a): Phase one\n"
+                "> - **Depends on:** `F27 (Phase 2)`\n\n"
+                "---\n\n"
+                "### 🎯 [NEXT] F28: Valid task\n\nBody.\n",
+                "TODO.md:1: invalid task heading format: unsupported task ID 'F27 (Phase 1a)'",
+            ),
+            (
+                "after_valid_task",
+                "### 🎯 [NEXT] F28: Valid task\n\nBody.\n\n"
+                "### ⚪ [NEW] F27 (Phase 1a): Phase one\n"
+                "> - **Depends on:** `F27 (Phase 2)`\n\n"
+                "### ⚪ [NEW] F27 (Phase 2): Phase two\n"
+                "> - **Depends on:** `F28`\n",
+                "TODO.md:5: invalid task heading format: unsupported task ID 'F27 (Phase 1a)'",
+            ),
+            (
+                "mismatched_emoji",
+                "### ❌ [NEXT] F28: Wrong emoji on valid ID\n\nBody.\n",
+                "TODO.md:1: mismatched emoji ❌ for status [NEXT] (expected 🎯)",
+            ),
+            (
+                "orphan_after_divider",
+                "### 🎯 [NEXT] F28: Valid task\n\nBody.\n\n---\n\nStray orphan card line.\n",
+                "TODO.md:7: orphan line outside task entries: Stray orphan card line.",
+            ),
+        ]
+        view_cmds = [
+            [],
+            ["-t"],
+            ["-r"],
+            ["-l"],
+            ["--overview"],
+            ["--full"],
+            ["F28"],
+            ["--show", "F28"],
+            ["F27"],
+            ["--next"],
+            ["--next-id"],
+            ["--next-id", "F28"],
+            ["--next-id", "F27"],
+            ["--last"],
+            ["--last-id"],
+            ["-s", "Phase"],
+            ["--full", "-s", "Phase"],
+            ["-B", "F28"],
+            ["REVIEW", "-B"],
+            ["HOLD", "-B"],
+        ]
+        for scen_name, todo_text, expected_diag in scenarios:
+            (child / "TODO.md").write_text(todo_text, encoding="utf-8")
+            for cmd in view_cmds:
+                with self.subTest(scenario=scen_name, cmd=cmd):
+                    proc = self._run([str(SCRIPT), *cmd], cwd=str(child))
+                    self.assertNotEqual(proc.returncode, 0, msg=f"cmd={cmd} stdout={proc.stdout}")
+                    self.assertIn(expected_diag, proc.stderr)
+                    self.assertNotIn("F28: invalid dependency reference", proc.stderr)
+            for orch_cmd in ([], ["-t"], ["-l"], ["--overview"], ["--next-id"]):
+                with self.subTest(scenario=scen_name, orch_cmd=orch_cmd):
+                    proc_o = self._run([str(SCRIPT), *orch_cmd], cwd=str(orch))
+                    self.assertNotEqual(proc_o.returncode, 0, msg=proc_o.stdout)
+                    self.assertIn("child", proc_o.stderr)
+                    self.assertIn(expected_diag, proc_o.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

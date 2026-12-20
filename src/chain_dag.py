@@ -90,6 +90,14 @@ def build_execution_chain_dag(
     order_idx: dict[tuple[Path, str], int] = {}
     done_order_idx: dict[tuple[Path, str], int] = {}
     syntax_errors: list[str] = []
+    for p_res in seed_dirs:
+        file_errs = scan_read_view_task_file_errors(p_res)
+        if file_errs:
+            if is_orch:
+                plabel = project_display_name(p_res, ws_resolved, b_res)
+                syntax_errors.extend(f"[{plabel}] {e}" for e in file_errs)
+            else:
+                syntax_errors.extend(file_errs)
 
     def _ensure_node_slot(k: tuple[Path, str]) -> None:
         if k not in prereqs:

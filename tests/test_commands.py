@@ -1095,5 +1095,158 @@ class TestCommands(TodoMdTestCase):
         self._run([str(SCRIPT), "-C", str(proj), "--check"], check=True)
 
 
+    def test_transactional_mutations_rollback_and_repair_edits(self):
+        repo = self.tmp / "tx_cmd_repo"
+        repo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--init"], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Base task", "-b", "Base body."], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--add", "F", "Dependent task", "--depends", "F1", "-b", "Dep body."], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(repo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Seed tasks"], cwd=str(repo), check=True)
+
+        def head_sha() -> str:
+            return self._run_subprocess(["git", "rev-parse", "HEAD"], cwd=str(repo), check=True).stdout.strip()
+
+        todo_p = repo / "TODO.md"
+        arch_p = repo / "TODO_ARCHIVE.md"
+
+        # 1. Pre-existing malformed headings (at line 1 and after valid F28) & orphan lines after ---:
+        #    all mutating commands reject without dropping content, printing stdout, changing inodes, or committing.
+        preexisting_cases = [
+            (
+                "malformed_at_top",
+                b"### \xe2\x9a\xaa [NEW] F27 (Phase 1a): Top malformed\r\n"
+                b"> - **Depends on:** `F28`\r\n\r\n"
+                b"Important phase 1a prose.\r\n\r\n---\r\n\r\n"
+                b"### \xf0\x9f\x8e\xaf [NEXT] F28: Valid task\r\n\r\nValid body.\r\n",
+                "TODO.md:1: invalid task heading format: unsupported task ID 'F27 (Phase 1a)'",
+            ),
+            (
+                "malformed_after_valid",
+                b"### \xf0\x9f\x8e\xaf [NEXT] F28: Valid task\n\nValid body.\n\n"
+                b"### \xe2\x9a\xaa [NEW] F27 (Phase 1a): Trailing malformed\n"
+                b"> - **Depends on:** `F27 (Phase 2)`\n\n"
+                b"### \xe2\x9a\xaa [NEW] F27 (Phase 2): Second malformed\n"
+                b"> - **Depends on:** `F28`\n",
+                "TODO.md:5: invalid task heading format: unsupported task ID 'F27 (Phase 1a)'",
+            ),
+            (
+                "orphan_after_divider",
+                b"### \xf0\x9f\x8e\xaf [NEXT] F28: Valid task\n\nValid body.\n\n---\n\nOrphan paragraph.\n",
+                "TODO.md:7: orphan line outside task entries: Orphan paragraph.",
+            ),
+        ]
+        mut_cmds = [
+            ["--add", "F", "New item", "-c"],
+            ["--add", "-q", "F", "Quiet item", "-c"],
+            ["--edit", "F28", "-m", "updated note", "-c"],
+            ["--append", "F28", "-b", "Appended line.", "-c"],
+            ["--rename", "F28", "F30", "-c"],
+            ["--format", "-c"],
+        ]
+        for label, raw_bytes, exp_err in preexisting_cases:
+            todo_p.write_bytes(raw_bytes)
+            ino_before = todo_p.stat().st_ino
+            sha_before = head_sha()
+            for cmd in mut_cmds:
+                with self.subTest(preexisting=label, cmd=cmd):
+                    proc = self._run([str(SCRIPT), *cmd], cwd=str(repo))
+                    self.assertEqual(proc.returncode, 1, msg=proc.stdout)
+                    self.assertEqual(proc.stdout, "")
+                    self.assertIn(exp_err, proc.stderr)
+                    self.assertEqual(todo_p.read_bytes(), raw_bytes)
+                    self.assertEqual(todo_p.stat().st_ino, ino_before)
+                    self.assertEqual(head_sha(), sha_before)
+
+        # 2. Invalid mutations on clean CRLF/byte-exact TODO.md roll back byte-for-byte in place
+        #    and remove newly created TODO_ARCHIVE.md if archive did not exist beforehand.
+        arch_p.unlink()
+        clean_bytes = (
+            b"### \xf0\x9f\x8e\xaf [NEXT] F1: Base task\r\n\r\nBase body.\r\n\r\n---\r\n\r\n"
+            b"### \xe2\x9a\xaa [NEW] F2: Dependent task\r\n\r\n> - **Depends on:** `F1`\r\n\r\nDep body.\r\n"
+        )
+        todo_p.write_bytes(clean_bytes)
+        ino_clean = todo_p.stat().st_ino
+        sha_clean = head_sha()
+        rollback_cases = [
+            (["--add", "F", "Missing ref", "--depends", "F99", "-c"], "missing task 'F99'"),
+            (["--add", "-q", "F", "Quiet missing", "--depends", "F99"], "missing task 'F99'"),
+            (["--add", "F", "Stage cycle", "--depends", "F2 -> F1", "-c"], "dependency cycle"),
+            (["--edit", "F1", "--depends", "F2", "-c"], "dependency cycle"),
+            (["--edit", "F1", "--depends", "F99", "-c"], "missing task 'F99'"),
+            (["--edit", "F1,F999", "-m", "partial batch", "-c"], "not found"),
+            (["--append", "F1,F999", "-b", "partial append", "-c"], "not found"),
+        ]
+        for cmd, exp_err in rollback_cases:
+            with self.subTest(rollback_cmd=cmd):
+                proc = self._run([str(SCRIPT), *cmd], cwd=str(repo))
+                self.assertEqual(proc.returncode, 1, msg=proc.stdout)
+                self.assertEqual(proc.stdout, "")
+                self.assertIn(exp_err, proc.stderr)
+                self.assertEqual(todo_p.read_bytes(), clean_bytes)
+                self.assertEqual(todo_p.stat().st_ino, ino_clean)
+                self.assertFalse(arch_p.exists())
+                self.assertEqual(head_sha(), sha_clean)
+
+        # 3. Valid repair edits succeed when post-edit state is valid (including multi-task batch repair)
+        todo_p.write_text(
+            "### ⚪ [NEW] F1: Broken (paren title\n"
+            "> - **Depends on:** `F98`\n"
+            "> - **Note:** 2026-11-18, stale sha\n\n"
+            "Body one.\n\n---\n\n"
+            "### ⚪ [NEW] F2: Second broken dep\n"
+            "> - **Depends on:** `F99`\n\n"
+            "Body two.\n",
+            encoding="utf-8",
+        )
+        # Unrelated append that leaves broken state fails and rolls back
+        broken_snap = todo_p.read_bytes()
+        r_unfixed = self._run([str(SCRIPT), "--append", "F2", "-b", "Extra prose."], cwd=str(repo))
+        self.assertEqual(r_unfixed.returncode, 1)
+        self.assertEqual(r_unfixed.stdout, "")
+        self.assertEqual(todo_p.read_bytes(), broken_snap)
+
+        # Partial repair (clearing --depends while F1 retains unbalanced paren & stale note) rolls back
+        r_partial_fix = self._run([str(SCRIPT), "--edit", "F1,F2", "--depends", ""], cwd=str(repo))
+        self.assertEqual(r_partial_fix.returncode, 1)
+        self.assertEqual(r_partial_fix.stdout, "")
+        self.assertEqual(todo_p.read_bytes(), broken_snap)
+
+        # Single-card repair clearing broken --depends, stale date note, and unbalanced paren together succeeds
+        todo_p.write_text(
+            "### ⚪ [NEW] F1: Broken (paren title\n"
+            "> - **Depends on:** `F98`\n"
+            "> - **Note:** 2026-11-18, stale sha\n\n"
+            "Body one.\n",
+            encoding="utf-8",
+        )
+        self._run(
+            [str(SCRIPT), "--edit", "F1", "-t", "Fixed (paren) title", "-m", "", "--depends", ""],
+            cwd=str(repo),
+            check=True,
+        )
+        self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
+
+        # Multi-card batch repair clearing broken --depends across both F1 and F2 in one transaction succeeds
+        todo_p.write_text(
+            "### ⚪ [NEW] F1: Clean title one\n> - **Depends on:** `F98`\n\nBody one.\n\n---\n\n"
+            "### ⚪ [NEW] F2: Clean title two\n> - **Depends on:** `F99`\n\nBody two.\n",
+            encoding="utf-8",
+        )
+        r_batch_fix = self._run([str(SCRIPT), "--edit", "F1,F2", "--depends", ""], cwd=str(repo), check=True)
+        self.assertIn("updated task F1", r_batch_fix.stdout)
+        self.assertIn("updated task F2", r_batch_fix.stdout)
+        self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
+
+        # --format repairs a mismatched status emoji on a valid HEADING_RE card
+        todo_p.write_text("### ❌ [NEW] F1: Mismatched emoji card\n\nBody.\n", encoding="utf-8")
+        self._run([str(SCRIPT), "--format"], cwd=str(repo), check=True)
+        self.assertIn("### ⚪ [NEW] F1: Mismatched emoji card", todo_p.read_text(encoding="utf-8"))
+        self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
+
+
 if __name__ == "__main__":
     unittest.main()

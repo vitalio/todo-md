@@ -16,6 +16,13 @@ def cmd_list(
     project_label: str | None = None,
 ) -> int:
     mode = (filt or "active").strip().lower()
+    if mode not in ("active", "open", "archive", "all") and mode.upper() not in VALID_STATUSES:
+        raise SystemExit(f"{prog_name()}: unknown list filter {filt!r}; expected active, archive, all, or a status name")
+    struct_errs = scan_read_view_task_file_errors(base_dir)
+    if struct_errs:
+        for e in struct_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
     tasks = collect_all_tasks(base_dir)
     if _ACTIVE_DISCOVERY is not None:
         _ACTIVE_DISCOVERY.task_maps.setdefault(
@@ -244,6 +251,18 @@ def cmd_workspace_list(
                 effective_mode = st_m.lower()
         if st_m not in ("ALL", "ACTIVE", "OPEN", "ARCHIVE"):
             status_set = frozenset({st_m})
+
+    proj_pre_set = {p.resolve() for p in project_filters} if project_filters else None
+    ws_struct_errs: list[tuple[str, str]] = []
+    for name, proj_dir in projects:
+        if not focused and proj_pre_set is not None and proj_dir.resolve() not in proj_pre_set:
+            continue
+        for e in scan_read_view_task_file_errors(proj_dir):
+            ws_struct_errs.append((name, e))
+    if ws_struct_errs:
+        for name, e in ws_struct_errs:
+            sys.stderr.write(f"ERROR [{name}]: {e}\n")
+        return 1
 
     items: list[tuple[str, Path, dict[str, object]]] = []
     for name, proj_dir in projects:

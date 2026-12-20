@@ -1095,5 +1095,155 @@ class TestTransitions(TodoMdTestCase):
         self._run([str(SCRIPT), "--check"], cwd=str(erepo), check=True)
 
 
+    def test_transactional_transitions_rollback_init_force_and_explicit_dir(self):
+        # 1. Pre-existing malformed headings block transitions & non-force --init, while --init --force recovers
+        mrepo = self.tmp / "tx_trans_malformed"
+        mrepo.mkdir()
+        malformed_todo = (
+            b"### \xf0\x9f\x8e\xaf [NEXT] F28: Valid active\n\nBody.\n\n---\n\n"
+            b"### \xf0\x9f\x94\x8e [REVIEW] F27 (Phase 1a): Malformed review\n"
+            b"> - **Depends on:** `F28`\n"
+        )
+        arch_bytes = b"### \xe2\x9c\x85 [DONE] D1: Archived design\n\n> - **Note:** 2026-12-18\n"
+        (mrepo / "TODO.md").write_bytes(malformed_todo)
+        (mrepo / "TODO_ARCHIVE.md").write_bytes(arch_bytes)
+
+        for cmd in (
+            ["--status", "F28", "WIP"],
+            ["--promote", "F28"],
+            ["--done", "F28"],
+            ["--done", "REVIEW"],
+            ["--cancel", "F28"],
+            ["--reopen", "D1"],
+        ):
+            with self.subTest(malformed_cmd=cmd):
+                r = self._run([str(SCRIPT), *cmd], cwd=str(mrepo))
+                self.assertEqual(r.returncode, 1, msg=r.stdout)
+                self.assertEqual(r.stdout, "")
+                self.assertIn("TODO.md:7: invalid task heading format: unsupported task ID 'F27 (Phase 1a)'", r.stderr)
+                self.assertEqual((mrepo / "TODO.md").read_bytes(), malformed_todo)
+                self.assertEqual((mrepo / "TODO_ARCHIVE.md").read_bytes(), arch_bytes)
+
+        # --init without --force when TODO_ARCHIVE.md is missing rejects malformed TODO.md without creating archive
+        (mrepo / "TODO_ARCHIVE.md").unlink()
+        r_init_noforce = self._run([str(SCRIPT), "--init"], cwd=str(mrepo))
+        self.assertEqual(r_init_noforce.returncode, 1)
+        self.assertEqual(r_init_noforce.stdout, "")
+        self.assertFalse((mrepo / "TODO_ARCHIVE.md").exists())
+        self.assertEqual((mrepo / "TODO.md").read_bytes(), malformed_todo)
+
+        # --init --force with invalid Markdown idea rolls back existing files byte-for-byte
+        (mrepo / "TODO_ARCHIVE.md").write_bytes(arch_bytes)
+        r_init_bad_force = self._run([str(SCRIPT), "--init", "--force", "Swallowed () expansion"], cwd=str(mrepo))
+        self.assertEqual(r_init_bad_force.returncode, 1)
+        self.assertEqual(r_init_bad_force.stdout, "")
+        self.assertIn("empty '()'", r_init_bad_force.stderr)
+        self.assertEqual((mrepo / "TODO.md").read_bytes(), malformed_todo)
+        self.assertEqual((mrepo / "TODO_ARCHIVE.md").read_bytes(), arch_bytes)
+
+        # --init --force with valid idea overwrites malformed TODO*.md cleanly
+        r_init_ok = self._run([str(SCRIPT), "--init", "--force", "Fresh valid roadmap"], cwd=str(mrepo), check=True)
+        self.assertIn("initialized TODO.md, TODO_ARCHIVE.md", r_init_ok.stdout)
+        self._run([str(SCRIPT), "--check"], cwd=str(mrepo), check=True)
+
+        # 2. Two-file (TODO.md + TODO_ARCHIVE.md) byte-for-byte & inode-preserving rollback in 0o555 dir
+        trepo = self.tmp / "tx_two_file_readonly"
+        trepo.mkdir()
+        self._run([str(SCRIPT), "-C", str(trepo), "--init"], check=True)
+        self._run([str(SCRIPT), "-C", str(trepo), "--add", "F", "Active one", "--status", "WIP"], check=True)
+        self._run([str(SCRIPT), "-C", str(trepo), "--add", "D", "Done design"], check=True)
+        self._run([str(SCRIPT), "-C", str(trepo), "--done", "D1", "-m", "done"], check=True)
+        todo_p, arch_p = trepo / "TODO.md", trepo / "TODO_ARCHIVE.md"
+        clean_todo_b, clean_arch_b = todo_p.read_bytes(), arch_p.read_bytes()
+        todo_ino, arch_ino = todo_p.stat().st_ino, arch_p.stat().st_ino
+
+        # Partial batch failures across transitions roll back both files in place inside 0o555 parent dir
+        trepo.chmod(0o555)
+        try:
+            for batch_cmd in (
+                ["--status", "F1,F999", "HOLD"],
+                ["--promote", "F1,F999"],
+                ["--done", "--archive", "F1,F999"],
+                ["--cancel", "F1,F999"],
+                ["--reopen", "D1,F1"],
+            ):
+                with self.subTest(batch_cmd=batch_cmd):
+                    rb = self._run([str(SCRIPT), "-C", str(trepo), *batch_cmd])
+                    self.assertEqual(rb.returncode, 1, msg=rb.stdout)
+                    self.assertEqual(rb.stdout, "")
+                    self.assertEqual(todo_p.read_bytes(), clean_todo_b)
+                    self.assertEqual(arch_p.read_bytes(), clean_arch_b)
+                    self.assertEqual(todo_p.stat().st_ino, todo_ino)
+                    self.assertEqual(arch_p.stat().st_ino, arch_ino)
+
+            # Post-write validate_all failure (e.g. unresolved missing dependency on sibling F2) also rolls back two-file archive moves
+            broken_two_todo = (
+                clean_todo_b
+                + b"\n---\n\n### \xe2\x9a\xaa [NEW] F2: Broken sibling\n\n> - **Depends on:** `F99`\n"
+            )
+            todo_p.write_bytes(broken_two_todo)
+            for fail_cmd in (
+                ["--status", "F1", "HOLD"],
+                ["--promote", "F1"],
+                ["--done", "--archive", "F1"],
+                ["--cancel", "F1"],
+                ["--reopen", "D1"],
+            ):
+                with self.subTest(post_validate_cmd=fail_cmd):
+                    rf = self._run([str(SCRIPT), "-C", str(trepo), *fail_cmd])
+                    self.assertEqual(rf.returncode, 1, msg=rf.stdout)
+                    self.assertEqual(rf.stdout, "")
+                    self.assertIn("missing task 'F99'", rf.stderr)
+                    self.assertEqual(todo_p.read_bytes(), broken_two_todo)
+                    self.assertEqual(arch_p.read_bytes(), clean_arch_b)
+                    self.assertEqual(todo_p.stat().st_ino, todo_ino)
+                    self.assertEqual(arch_p.stat().st_ino, arch_ino)
+        finally:
+            trepo.chmod(0o755)
+
+        # 3. explicit_dir forwarding across -C, -p, orchestrator <project>:<ID>, and -f standalone file mode
+        ws = self.tmp / "tx_explicit_ws"
+        orch = ws / "orch"
+        child_a = ws / "child_a"
+        child_b = ws / "child_b"
+        for d in (orch, child_a, child_b):
+            d.mkdir(parents=True)
+            self._run([str(SCRIPT), "-C", str(d), "--init"], check=True)
+        (orch / ".todo_projects").write_text("child_a\nchild_b\n", encoding="utf-8")
+        self._run([str(SCRIPT), "-C", str(child_a), "--add", "F", "Child A task"], check=True)
+        self._run([str(SCRIPT), "-C", str(child_b), "--add", "F", "Child B task"], check=True)
+        child_a_orig = (child_a / "TODO.md").read_bytes()
+
+        # Even with TODO_MD_PROJECTS set in env and cwd=child_a, -C child_a / -p child_a / child_a:F1
+        # keep child_a non-orchestrator and roll back cross-project deps cleanly.
+        env_with_projs = {**os.environ, "TODO_MD_PROJECTS": "child_a,child_b"}
+        for invoke_cwd, bad_args in (
+            (child_a, ["-C", str(child_a), "--edit", "F1", "--depends", "child_b:F1"]),
+            (orch, ["-p", "child_a", "--edit", "F1", "--depends", "child_b:F1"]),
+            (orch, ["--edit", "child_a:F1", "--depends", "child_b:F1"]),
+        ):
+            with self.subTest(bad_args=bad_args):
+                rx = self._run([str(SCRIPT), *bad_args], cwd=str(invoke_cwd), env=env_with_projs)
+                self.assertEqual(rx.returncode, 1, msg=rx.stdout)
+                self.assertEqual(rx.stdout, "")
+                self.assertIn("non-orchestrator repository", rx.stderr)
+                self.assertEqual((child_a / "TODO.md").read_bytes(), child_a_orig)
+
+        # -C orch -f shortlist.md forwards explicit_dir to resolve orchestrator cross-project refs and rolls back missing refs
+        shortlist = self.tmp / "ext_shortlist.md"
+        self._run(
+            [str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--add", "F", "Wave one", "--depends", "child_a:F1"],
+            check=True,
+        )
+        shortlist_orig = shortlist.read_bytes()
+        r_sl_bad = self._run(
+            [str(SCRIPT), "-C", str(orch), "-f", str(shortlist), "--add", "F", "Wave bad", "--depends", "child_a:F99"],
+        )
+        self.assertEqual(r_sl_bad.returncode, 1)
+        self.assertEqual(r_sl_bad.stdout, "")
+        self.assertIn("missing task 'child_a:F99'", r_sl_bad.stderr)
+        self.assertEqual(shortlist.read_bytes(), shortlist_orig)
+
+
 if __name__ == "__main__":
     unittest.main()

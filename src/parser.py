@@ -371,6 +371,13 @@ def parse_tasks_in_text(text: str, filename: str) -> list[dict[str, object]]:
                         "file": filename, "line": lineno, "heading": clean_line, "section": clean_line,
                     })
                     continue
+            if HR_DIVIDER_RE.match(line) or is_malformed_task_heading_candidate(
+                line,
+                allow_compact=allow_compact,
+                at_top_level=(current is None),
+            ):
+                _finalize_current()
+                continue
         if current is not None:
             card_lines.append(line)
             card_fences.append(line_fenced)
@@ -871,6 +878,259 @@ def validate_task_section_markdown(
     return list(dict.fromkeys(errors))
 
 
+_HEADING_DIAG_EB_RE = re.compile(
+    rf"^(?:({STATUS_EMOJI_PAT})\s+|([^\x00-\x7f]+)\s+|())(?:`?\[([^\]\r\n]*)\]`?)(?:\s*(.*))?\Z"
+)
+
+
+def _example_task_id_from_token(tok: str) -> str:
+    m_ex = re.match(r"^([A-Za-z])(\d+)", tok)
+    if m_ex:
+        return f"{m_ex.group(1).upper()}{m_ex.group(2)}"
+    m_num = re.search(r"\d+", tok)
+    return f"F{m_num.group(0)}" if m_num else "F1"
+
+
+def diagnose_malformed_task_heading(
+    line: str,
+    fname: str,
+    lineno: int,
+    *,
+    is_archive: bool = False,
+) -> str:
+    loc = f"{fname}:{lineno}"
+    raw = line.strip()
+    is_bullet = line.lstrip().startswith("-")
+    if is_bullet and not is_archive:
+        mb_act = _ARCHIVE_LINE_CAND_RE.match(line)
+        rest_act = mb_act.group(1) if mb_act else ""
+        m_act_eb = _HEADING_DIAG_EB_RE.match(rest_act)
+        if m_act_eb and m_act_eb.group(5) and ":" in m_act_eb.group(5):
+            id_cand_act = m_act_eb.group(5).split(":", 1)[0].strip()
+            if id_cand_act and not re.fullmatch(r"[A-Z]\d+", id_cand_act):
+                ex_act = _example_task_id_from_token(id_cand_act)
+                return (
+                    f"{loc}: invalid task heading format: compact single-line entry and unsupported task ID "
+                    f"{id_cand_act!r} in {fname} (expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching "
+                    f"<A-Z><number>, e.g. {ex_act}): {raw}"
+                )
+        return (
+            f"{loc}: invalid task heading format: compact single-line task entry is not allowed in {fname} "
+            f"(use '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+        )
+
+    if is_bullet:
+        mb = _ARCHIVE_LINE_CAND_RE.match(line)
+        lead_tok = "-"
+        rest = mb.group(1) if mb else ""
+    else:
+        mh = _TOP_HEADING_PREFIX_RE.match(line)
+        hashes = mh.group(1) if mh else "###"
+        rest = (mh.group(2) or "").strip() if mh else ""
+        if hashes not in ("#", "###"):
+            return (
+                f"{loc}: invalid task heading format: unsupported '{hashes}' heading level "
+                f"(expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+            )
+        lead_tok = "###"
+
+    if not rest:
+        return (
+            f"{loc}: invalid task heading format "
+            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+        )
+
+    m_eb = _HEADING_DIAG_EB_RE.match(rest)
+    if m_eb:
+        known_emoji, unknown_emoji, _, raw_status, raw_tail = m_eb.groups()
+        tail = (raw_tail or "").strip()
+        st_clean = raw_status.strip()
+        st_up = st_clean.upper()
+        if st_up not in VALID_STATUSES:
+            return (
+                f"{loc}: invalid task heading format: unknown status [{st_clean}] "
+                f"(expected one of {', '.join(VALID_STATUSES)}): {raw}"
+            )
+        if st_clean != st_up:
+            return (
+                f"{loc}: invalid task heading format: status [{st_clean}] must be uppercase [{st_up}]: {raw}"
+            )
+        exp_emoji = VALID_STATUSES[st_up]
+        if unknown_emoji:
+            return (
+                f"{loc}: invalid task heading format: invalid status emoji {unknown_emoji} for [{st_up}] "
+                f"(expected {exp_emoji}): {raw}"
+            )
+        if not known_emoji:
+            return (
+                f"{loc}: invalid task heading format: missing status emoji {exp_emoji} before [{st_up}] "
+                f"(expected '{lead_tok} {exp_emoji} [{st_up}] <ID>: <title>'): {raw}"
+            )
+        norm_em = "⏸️" if known_emoji.startswith("⏸") else known_emoji
+        emoji_note = (
+            f" and mismatched emoji {known_emoji} for status [{st_up}] (expected {exp_emoji})"
+            if norm_em != exp_emoji
+            else ""
+        )
+        if not tail:
+            return (
+                f"{loc}: invalid task heading format: missing '<ID>: <title>' after [{st_up}]{emoji_note} "
+                f"(expected <A-Z><number>: <title>, e.g. F1: Task title): {raw}"
+            )
+        if ":" in tail:
+            id_part, title_part = tail.split(":", 1)
+            id_cand = id_part.strip()
+            title_cand = title_part.strip()
+            if not id_cand:
+                return (
+                    f"{loc}: invalid task heading format: missing task ID before ':'{emoji_note} "
+                    f"(expected <A-Z><number>, e.g. F1): {raw}"
+                )
+            if not re.fullmatch(r"[A-Z]\d+", id_cand):
+                ex_id = _example_task_id_from_token(id_cand)
+                return (
+                    f"{loc}: invalid task heading format: unsupported task ID {id_cand!r}{emoji_note} "
+                    f"(expected <A-Z><number>, e.g. {ex_id}): {raw}"
+                )
+            if not title_cand:
+                return (
+                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {id_cand}{emoji_note} "
+                    f"(expected '{id_cand}: <title>'): {raw}"
+                )
+        else:
+            first_tok = tail.split()[0]
+            if re.fullmatch(r"[A-Z]\d+", first_tok):
+                return (
+                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {first_tok}{emoji_note} "
+                    f"(expected '{first_tok}: <title>'): {raw}"
+                )
+            ex_id = _example_task_id_from_token(first_tok)
+            return (
+                f"{loc}: invalid task heading format: unsupported task ID {first_tok!r} and missing ': <title>'{emoji_note} "
+                f"(expected <A-Z><number>: <title>, e.g. {ex_id}: Task title): {raw}"
+            )
+
+    if re.match(rf"^{STATUS_EMOJI_PAT}(?:\s|\Z)", rest):
+        return (
+            f"{loc}: invalid task heading format: missing [<STATUS>] token "
+            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+        )
+    return (
+        f"{loc}: invalid task heading format "
+        f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+    )
+
+
+def _iter_task_text_events(text: str, fname: str, *, is_archive: bool):
+    in_fence = False
+    seen_task_or_card = False
+    in_multiline_card = False
+    in_malformed_card = False
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith(FENCE):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = HEADING_RE.match(line)
+        if m:
+            seen_task_or_card = True
+            in_multiline_card = True
+            in_malformed_card = False
+            emoji, status, tid, raw_title = m.groups()
+            yield ("card_heading", lineno, emoji, status, tid, raw_title)
+            continue
+        cm = COMPACT_ARCHIVE_LINE_RE.match(line)
+        if cm:
+            emoji, status, tid, raw_tail = cm.groups()
+            if not is_archive:
+                msg = (
+                    f"{fname}:{lineno}: compact single-line task {tid} is not allowed in {fname} "
+                    f"(use multi-line task cards in {fname})"
+                )
+                yield ("compact_in_active", lineno, tid, in_multiline_card, msg)
+                continue
+            seen_task_or_card = True
+            in_multiline_card = False
+            in_malformed_card = False
+            yield ("compact_entry", lineno, emoji, status, tid, raw_tail)
+            continue
+        if not line.strip():
+            continue
+        if HR_DIVIDER_RE.match(line):
+            if seen_task_or_card:
+                in_multiline_card = False
+                in_malformed_card = False
+                continue
+            yield ("orphan_line", lineno, f"{fname}:{lineno}: orphan line outside task entries: {line.strip()}")
+            continue
+        in_open_valid_card = in_multiline_card
+        if is_malformed_task_heading_candidate(
+            line,
+            allow_compact=is_archive,
+            at_top_level=(not in_multiline_card and not in_malformed_card),
+        ):
+            seen_task_or_card = True
+            if line.lstrip().startswith("#"):
+                in_multiline_card = False
+                in_malformed_card = True
+            else:
+                in_multiline_card = False
+                in_malformed_card = False
+            yield (
+                "malformed_heading",
+                lineno,
+                diagnose_malformed_task_heading(line, fname, lineno, is_archive=is_archive),
+            )
+            continue
+        if not in_open_valid_card and not in_malformed_card:
+            yield ("orphan_line", lineno, f"{fname}:{lineno}: orphan line outside task entries: {line.strip()}")
+
+
+def scan_unparsed_text_errors(text: str, fname: str, *, is_archive: bool) -> list[str]:
+    errors: list[str] = []
+    for ev in _iter_task_text_events(text, fname, is_archive=is_archive):
+        kind = ev[0]
+        if kind in ("malformed_heading", "orphan_line"):
+            errors.append(ev[2])
+        elif kind == "compact_in_active" and not ev[3]:
+            errors.append(ev[4])
+    return errors
+
+
+def scan_unparsed_task_file_errors(base_dir: Path) -> list[str]:
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    errors: list[str] = []
+    for p, is_arch in ((todo_path, False), (arch_path, True)):
+        if p.is_file():
+            errors.extend(scan_unparsed_text_errors(read_if_exists(p), p.name, is_archive=is_arch))
+    return errors
+
+
+def scan_read_view_task_file_errors(base_dir: Path) -> list[str]:
+    todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    errors: list[str] = []
+    for p, is_arch in ((todo_path, False), (arch_path, True)):
+        if not p.is_file():
+            continue
+        fname = p.name
+        for ev in _iter_task_text_events(read_if_exists(p), fname, is_archive=is_arch):
+            kind = ev[0]
+            if kind in ("card_heading", "compact_entry"):
+                lineno, emoji, status = ev[1], ev[2], ev[3]
+                norm_emoji = "⏸️" if emoji.startswith("⏸") else emoji
+                if VALID_STATUSES.get(status) != norm_emoji:
+                    errors.append(
+                        f"{fname}:{lineno}: mismatched emoji {emoji} for status [{status}] "
+                        f"(expected {VALID_STATUSES[status]})"
+                    )
+            elif kind == "compact_in_active":
+                errors.append(ev[4])
+            elif kind in ("malformed_heading", "orphan_line"):
+                errors.append(ev[2])
+    return errors
+
+
 @_discovery_scoped
 def validate_all(
     base_dir: Path,
@@ -889,7 +1149,9 @@ def validate_all(
         masked_bt = _mask_inline_code_same_length(base_title)
         norm_emoji = "⏸️" if emoji.startswith("⏸") else emoji
         if VALID_STATUSES.get(status) != norm_emoji:
-            errors.append(f"{loc}: mismatched emoji {emoji} for status [{status}]")
+            errors.append(
+                f"{loc}: mismatched emoji {emoji} for status [{status}] (expected {VALID_STATUSES[status]})"
+            )
         unclosed_note = is_compact and note_val is None and _has_unclosed_compact_note(_mask_inline_code_same_length(raw_head))
         if not base_title or base_title.endswith(",") or masked_bt.count("(") != masked_bt.count(")") or unclosed_note:
             errors.append(f"{loc}: truncated/malformed task heading title: {raw_title!r}")
@@ -907,48 +1169,24 @@ def validate_all(
         elif fname == arch_fname and status not in ("DONE", "CANCELED"):
             errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
 
-    for p in (todo_path, arch_path):
+    for p, is_arch in ((todo_path, False), (arch_path, True)):
         if not p.is_file():
             continue
         fname = p.name
-        in_fence = False
-        seen_valid_task = False
-        in_multiline_card = False
-        for lineno, line in enumerate(read_if_exists(p).splitlines(), start=1):
-            if line.lstrip().startswith(FENCE):
-                in_fence = not in_fence
-                continue
-            if in_fence:
-                continue
-            m = HEADING_RE.match(line)
-            if m:
-                seen_valid_task = True
-                in_multiline_card = True
-                emoji, status, tid, raw_title = m.groups()
+        for ev in _iter_task_text_events(read_if_exists(p), fname, is_archive=is_arch):
+            kind = ev[0]
+            if kind == "card_heading":
+                _, lineno, emoji, status, tid, raw_title = ev
                 base_title, heading_note = _strip_heading_note(raw_title)
                 _record_header(fname, lineno, emoji, status, tid, raw_title, base_title, heading_note, False)
-                continue
-            cm = COMPACT_ARCHIVE_LINE_RE.match(line)
-            if cm:
-                emoji, status, tid, raw_tail = cm.groups()
-                if fname == act_fname:
-                    errors.append(
-                        f"{fname}:{lineno}: compact single-line task {tid} is not allowed in {act_fname} "
-                        f"(use multi-line task cards in {act_fname})"
-                    )
-                    continue
-                seen_valid_task = True
-                in_multiline_card = False
+            elif kind == "compact_entry":
+                _, lineno, emoji, status, tid, raw_tail = ev
                 raw_head, base_title, note_val, _, _ = _split_compact_tail_parts(raw_tail)
                 _record_header(fname, lineno, emoji, status, tid, raw_tail, base_title, note_val, True, raw_head=raw_head)
-                continue
-            if not line.strip() or (seen_valid_task and HR_DIVIDER_RE.match(line)):
-                continue
-            if not in_multiline_card:
-                if not seen_valid_task and line.lstrip().startswith("#"):
-                    errors.append(f"{fname}:{lineno}: invalid task heading format: {line}")
-                else:
-                    errors.append(f"{fname}:{lineno}: orphan line outside task entries: {line.strip()}")
+            elif kind == "compact_in_active":
+                errors.append(ev[4])
+            elif kind in ("malformed_heading", "orphan_line"):
+                errors.append(ev[2])
 
     parsed_by_path: dict[Path, list[dict[str, object]]] = {}
     for fpath in (todo_path, arch_path):
