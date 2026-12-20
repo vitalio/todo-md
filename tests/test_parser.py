@@ -824,9 +824,15 @@ class TestParser(TodoMdTestCase):
                 "truncated/malformed task heading title",
             ),
             (
-                "unbalanced_brackets_title",
+                "empty_brackets_title",
                 clean_todo,
-                "- ✅ [DONE] F1: Broken [bracket title — *2026-12-18*\n",
+                "- ✅ [DONE] F1: Broken [] bracket title — *2026-12-18*\n",
+                "empty '[]'",
+            ),
+            (
+                "unclosed_custom_note_without_date",
+                clean_todo,
+                "- ✅ [DONE] F1: Title — *unclosed custom note\n",
                 "truncated/malformed task heading title",
             ),
             (
@@ -917,6 +923,12 @@ class TestParser(TodoMdTestCase):
             "- ✅ [DONE] F11: Ignore single glob — *.pyc",
             "- ✅ [DONE] F12: Document multiplication — * and / operators",
             r"- ✅ [DONE] F13: Glob search note — *2026-12-19, touch TODO\*.md and D\*/L\**",
+            r"- ✅ [DONE] F14: Fix — *italic* \· depends: parser · depends: `D1`",
+            "- ✅ [DONE] F15: Fix — *italic* · depends: parser · depends: `D1`",
+            "- ✅ [DONE] F16: Support standalone pairs — *_ARCHIVE.md",
+            r"- ✅ [DONE] F17: Document pointer deref — \*ptr in C",
+            "- ✅ [DONE] F18: Em-dash star at end — *",
+            "- ✅ [DONE] F19: Handle literal [ in character class",
         ]) + "\n"
         (edge_proj / "TODO_ARCHIVE.md").write_text(edge_arch, encoding="utf-8")
         self._run([str(SCRIPT), "--check"], cwd=str(edge_proj), check=True)
@@ -942,6 +954,19 @@ class TestParser(TodoMdTestCase):
         self.assertIsNone(parsed_edge["F8"]["note"])
         self.assertEqual(parsed_edge["F9"]["title"], "Ignore temp files — *.pyc and *.tmp")
         self.assertIsNone(parsed_edge["F9"]["note"])
+        for fid in ("F14", "F15"):
+            self.assertEqual(parsed_edge[fid]["title"], "Fix — *italic* · depends: parser")
+            self.assertIsNone(parsed_edge[fid]["note"])
+            self.assertEqual(mod.parse_task_dependencies(str(parsed_edge[fid]["section"])), ["D1"])
+        self.assertEqual(parsed_edge["F16"]["title"], "Support standalone pairs — *_ARCHIVE.md")
+        self.assertIsNone(parsed_edge["F16"]["note"])
+        self.assertEqual(parsed_edge["F17"]["title"], "Document pointer deref — *ptr in C")
+        self.assertIsNone(parsed_edge["F17"]["note"])
+        self.assertEqual(parsed_edge["F18"]["title"], "Em-dash star at end — *")
+        self.assertIsNone(parsed_edge["F18"]["note"])
+        self.assertEqual(parsed_edge["F19"]["title"], "Handle literal [ in character class")
+        self.assertIsNone(parsed_edge["F19"]["note"])
+        self.assertFalse(hasattr(mod, "_COMPACT_LITERAL_DEPENDS_AT_RE"))
 
         # Unescaped note and unescaped title match -s / search_tasks patterns
         for pat_str, expected_id in (

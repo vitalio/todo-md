@@ -1000,6 +1000,89 @@ class TestTransitions(TodoMdTestCase):
         self._run([str(SCRIPT), "--check"], cwd=str(rrepo), check=True)
         self.assertIn("already formatted", self._run([str(SCRIPT), "--format"], cwd=str(rrepo), check=True).stdout)
 
+        # 3. Note-less em-dash/depends, non-dot em-dash star, and unmatched '[' v2 cards round-trip
+        #    cleanly across rolling compaction (19 -> 20), --format, promotion (20 -> 19), and --reopen.
+        erepo = self.tmp / "roundtrip_noteless_parity_repo"
+        erepo.mkdir()
+        self._run_subprocess(["git", "init"], cwd=str(erepo), check=True)
+        self._run_subprocess(["git", "config", "user.name", "Test User"], cwd=str(erepo), check=True)
+        self._run_subprocess(["git", "config", "user.email", "test@example.com"], cwd=str(erepo), check=True)
+        self._run([str(SCRIPT), "--init"], cwd=str(erepo), check=True)
+        self._run([str(SCRIPT), "--add", "D", "Base prereq", "-b", "D1 prereq body."], cwd=str(erepo), check=True)
+        self._run([str(SCRIPT), "--done", "D1", "-m", "done"], cwd=str(erepo), check=True)
+
+        special_specs = [
+            ("P1", "Fix — *italic* · depends: parser", "D1"),
+            ("P2", "Support standalone pairs — *_ARCHIVE.md", "D1"),
+            ("P3", "Document pointer deref — *ptr in C", None),
+            ("P4", "Em-dash star at end — *", None),
+            ("P5", "Handle literal [ in character class", "D1"),
+            ("P6", f"Compare — {bs}*ptr1 and — *ptr2", None),
+        ]
+        for _, sp_title, sp_dep in special_specs:
+            add_cmd = [str(SCRIPT), "--add", "P", "Temp title", "-b", f"Body for {sp_title}."]
+            if sp_dep:
+                add_cmd.extend(["--depends", sp_dep])
+            self._run(add_cmd, cwd=str(erepo), check=True)
+        for sp_id, sp_title, _ in special_specs:
+            self._run([str(SCRIPT), "--done", "--archive", sp_id], cwd=str(erepo), check=True)
+            self._run([str(SCRIPT), "--edit", sp_id, "-t", sp_title, "-m", ""], cwd=str(erepo), check=True)
+        self._run([str(SCRIPT), "--check"], cwd=str(erepo), check=True)
+        self._run_subprocess(["git", "add", "TODO.md", "TODO_ARCHIVE.md"], cwd=str(erepo), check=True)
+        self._run_subprocess(["git", "commit", "-m", "Commit note-less v2 cards before rolling compaction"], cwd=str(erepo), check=True)
+
+        for idx in range(1, 21):
+            self._run([str(SCRIPT), "--add", "F", f"Roll {idx}", "-b", f"Roll body {idx}."], cwd=str(erepo), check=True)
+            self._run([str(SCRIPT), "--done", "--archive", f"F{idx}", "-m", f"r{idx}"], cwd=str(erepo), check=True)
+
+        self._run([str(SCRIPT), "--check"], cwd=str(erepo), check=True)
+        self.assertIn("already formatted", self._run([str(SCRIPT), "--format"], cwd=str(erepo), check=True).stdout)
+        compacted_map = {
+            t["id"]: t
+            for t in mod.parse_tasks_in_text((erepo / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), "TODO_ARCHIVE.md")
+        }
+        for sp_id, sp_title, sp_dep in special_specs:
+            with self.subTest(compacted=sp_id):
+                self.assertTrue(mod._is_compact_section(str(compacted_map[sp_id]["section"])))
+                self.assertEqual(compacted_map[sp_id]["title"], sp_title)
+                self.assertIsNone(compacted_map[sp_id]["note"])
+                self.assertEqual(
+                    mod.parse_task_dependencies(str(compacted_map[sp_id]["section"])),
+                    [sp_dep] if sp_dep else [],
+                )
+
+        # Promote compact cards back to top-20 v2 cards (20 -> 19) by reopening top filler cards
+        self._run([str(SCRIPT), "--reopen", *[f"F{idx}" for idx in range(20, 14, -1)]], cwd=str(erepo), check=True)
+        promoted_map = {
+            t["id"]: t
+            for t in mod.parse_tasks_in_text((erepo / "TODO_ARCHIVE.md").read_text(encoding="utf-8"), "TODO_ARCHIVE.md")
+        }
+        for sp_id, sp_title, _ in special_specs:
+            with self.subTest(promoted=sp_id):
+                self.assertTrue(str(promoted_map[sp_id]["section"]).startswith(f"### ✅ [DONE] {sp_id}: {sp_title}"))
+                self.assertIsNone(promoted_map[sp_id]["note"])
+                self.assertEqual(promoted_map[sp_id]["body"], f"Body for {sp_title}.")
+        self._run([str(SCRIPT), "--check"], cwd=str(erepo), check=True)
+        self.assertIn("already formatted", self._run([str(SCRIPT), "--format"], cwd=str(erepo), check=True).stdout)
+
+        # Re-compact and --reopen directly from compact zone into active TODO.md
+        for idx in range(15, 21):
+            self._run([str(SCRIPT), "--done", "--archive", f"F{idx}", "-m", f"r{idx}"], cwd=str(erepo), check=True)
+        self._run([str(SCRIPT), "--reopen", *(sp_id for sp_id, _, _ in special_specs)], cwd=str(erepo), check=True)
+        reopened_active = {
+            t["id"]: t
+            for t in mod.parse_tasks_in_text((erepo / "TODO.md").read_text(encoding="utf-8"), "TODO.md")
+        }
+        for sp_id, sp_title, sp_dep in special_specs:
+            with self.subTest(reopened=sp_id):
+                self.assertEqual(reopened_active[sp_id]["title"], sp_title)
+                self.assertEqual(reopened_active[sp_id]["body"], f"Body for {sp_title}.")
+                self.assertEqual(
+                    mod.parse_task_dependencies(str(reopened_active[sp_id]["section"])),
+                    [sp_dep] if sp_dep else [],
+                )
+        self._run([str(SCRIPT), "--check"], cwd=str(erepo), check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

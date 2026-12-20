@@ -169,12 +169,27 @@ def cmd_chain(
     def _status_ok(u: tuple[Path, str]) -> bool:
         return status is None or str(nodes[u]["status"]) in status
 
+    hydrated_search_nodes: dict[tuple[Path, str], dict[str, object]] = {}
+
+    def _is_targeted_search_node(u: tuple[Path, str]) -> bool:
+        if focus_active and _is_focus_node(u):
+            return True
+        if targets_active:
+            return (u[0].resolve(), u[1].upper()) in target_set or u[1].upper() in unscoped_target_ids
+        return False
+
     def _matches_search(u: tuple[Path, str]) -> bool:
         if search_pat is None:
             return True
         nd = nodes[u]
         if not nd.get("exists"):
             return False
+        if _is_targeted_search_node(u):
+            hyd = hydrated_search_nodes.get(u)
+            if hyd is None:
+                hyd = _hydrate_archived_task(u[0], nd, canonicalize_compact=True)
+                hydrated_search_nodes[u] = hyd
+            nd = hyd
         plabel = project_display_name(u[0], ws_res, b_res)
         return task_matches_pattern(nd, search_pat, u[0], project_label=plabel)
 

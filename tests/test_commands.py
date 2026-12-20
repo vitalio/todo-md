@@ -1054,7 +1054,16 @@ class TestCommands(TodoMdTestCase):
             + "### ✅ [DONE] F1: Support · depends: clause — *.pyc\n\n"
             + "> - **Depends on:** `D9`\n"
             + f"> - **Note:** 2026-12-12, verified · depends: D9 rewrite at C:{bs}\n\n"
-            + "### ✅ [DONE] P1: Note-less · depends: title and — *italic* prose\n",
+            + "### ✅ [DONE] P1: Note-less · depends: title and — *italic* prose\n\n"
+            + "### ✅ [DONE] P2: Fix — *italic* · depends: parser\n\n"
+            + "> - **Depends on:** `D9`\n\n"
+            + "### ✅ [DONE] P3: Support standalone pairs — *_ARCHIVE.md\n\n"
+            + "> - **Depends on:** `D9`\n\n"
+            + "### ✅ [DONE] P4: Document pointer deref — *ptr in C\n\n"
+            + "> - **Depends on:** `D9`\n\n"
+            + "### ✅ [DONE] P5: Em-dash star at end — *\n\n"
+            + "### ✅ [DONE] P6: Handle literal [ in character class\n\n"
+            + "> - **Depends on:** `D9`\n",
             encoding="utf-8",
         )
         self.assertIn("formatted TODO_ARCHIVE.md", self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True).stdout)
@@ -1062,13 +1071,28 @@ class TestCommands(TodoMdTestCase):
         self._run([str(SCRIPT), "-C", str(proj), "--rename", "D9=D15"], check=True)
         tail_after = (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8").split("\n\n---\n\n")[-1].splitlines()
         self.assertIn(
-            f"- ✅ [DONE] F1: Support · depends: clause — *.pyc — *2026-12-12, verified · depends: D9 rewrite at C:{bs * 2}* · depends: `D15`",
+            f"- ✅ [DONE] F1: Support {bs}· depends: clause — *.pyc — *2026-12-12, verified · depends: D9 rewrite at C:{bs * 2}* · depends: `D15`",
             tail_after,
         )
         self.assertIn(r"- ✅ [DONE] P1: Note-less \· depends: title and — *italic* prose", tail_after)
+        self.assertIn(r"- ✅ [DONE] P2: Fix — *italic* \· depends: parser · depends: `D15`", tail_after)
+        self.assertIn("- ✅ [DONE] P3: Support standalone pairs — *_ARCHIVE.md · depends: `D15`", tail_after)
+        self.assertIn(r"- ✅ [DONE] P4: Document pointer deref — \*ptr in C · depends: `D15`", tail_after)
+        self.assertIn("- ✅ [DONE] P5: Em-dash star at end — *", tail_after)
+        self.assertIn("- ✅ [DONE] P6: Handle literal [ in character class · depends: `D15`", tail_after)
         self.assertIn("already formatted", self._run([str(SCRIPT), "-C", str(proj), "--format"], check=True).stdout)
-        self._run([str(SCRIPT), "-C", str(proj), "--reopen", "P1"], check=True)
-        self.assertIn("### ⚪ [NEW] P1: Note-less · depends: title and — *italic* prose", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self._run([str(SCRIPT), "-C", str(proj), "--reopen", "P1", "P2", "P3", "P4", "P5", "P6"], check=True)
+        todo_after_reopen = (proj / "TODO.md").read_text(encoding="utf-8")
+        for expected_heading in (
+            "### ⚪ [NEW] P1: Note-less · depends: title and — *italic* prose",
+            "### ⚪ [NEW] P2: Fix — *italic* · depends: parser",
+            "### ⚪ [NEW] P3: Support standalone pairs — *_ARCHIVE.md",
+            "### ⚪ [NEW] P4: Document pointer deref — *ptr in C",
+            "### ⚪ [NEW] P5: Em-dash star at end — *",
+            "### ⚪ [NEW] P6: Handle literal [ in character class",
+        ):
+            self.assertIn(expected_heading, todo_after_reopen)
+        self._run([str(SCRIPT), "-C", str(proj), "--check"], check=True)
 
 
 if __name__ == "__main__":

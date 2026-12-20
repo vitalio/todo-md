@@ -489,6 +489,7 @@ def _resolve_filtered_last_task(
     return None
 
 
+@_discovery_scoped
 def _quest_log(
     prog: str,
     base_dir: Path,
@@ -895,9 +896,36 @@ def _quest_log(
             search_projects = [(project_display_name(b_res_s, ws_res, b_res_s), base_dir)]
         if not focused and proj_set is not None:
             search_projects = [(pl, sd) for pl, sd in search_projects if sd.resolve() in proj_set]
+        q_target_set, q_unscoped_ids = _normalize_target_refs(
+            base_dir, filter_refs, explicit_dir=explicit_dir
+        )
+        has_q_targets = bool(q_target_set or q_unscoped_ids)
+        q_pat = compile_search_pattern(str(search)) if has_q_targets else None
         search_matches: list[tuple[Path, str]] = []
         for plabel, sdir in search_projects:
-            for st in search_tasks(sdir, str(search), include_archive=include_done, project_label=plabel):
+            sdir_res = sdir.resolve()
+            if has_q_targets:
+                if proj_set is not None and sdir_res not in proj_set:
+                    continue
+                pair = task_file_pair_for_dir(sdir)
+                paths = pair if include_done else pair[:1]
+                cand_tasks: list[dict[str, object]] = []
+                for p_file in paths:
+                    if not p_file.is_file():
+                        continue
+                    for cand_t in parse_task_file(p_file):
+                        tid_up = str(cand_t["id"]).upper()
+                        if not ((sdir_res, tid_up) in q_target_set or tid_up in q_unscoped_ids):
+                            continue
+                        hyd_t = _hydrate_archived_task(sdir_res, cand_t, canonicalize_compact=True)
+                        assert q_pat is not None
+                        if task_matches_pattern(hyd_t, q_pat, sdir, project_label=plabel):
+                            cand_tasks.append(hyd_t)
+            else:
+                cand_tasks = search_tasks(
+                    sdir, str(search), include_archive=include_done, project_label=plabel
+                )
+            for st in cand_tasks:
                 st_up = str(st["status"]).upper()
                 if status_set is not None and st_up not in status_set:
                     continue

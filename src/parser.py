@@ -15,8 +15,8 @@ _COMPACT_RIGHTMOST_DEPENDS_RE = re.compile(
     r"^(?:(.*\s)|())·\s+depends:(.*)$",
     re.IGNORECASE,
 )
-_COMPACT_LITERAL_DEPENDS_AT_RE = re.compile(r"^·\s+depends:", re.IGNORECASE)
 _ESCAPED_TITLE_DEP_RE = re.compile(r"(\\*)·(?=\s+depends:)", re.IGNORECASE)
+_ESCAPED_TITLE_EMDASH_STAR_RE = re.compile(r"—(\s+)(\\*)\*")
 _ESCAPED_NOTE_BS_RE = re.compile(r"(\\+)(\*?)")
 _ESCAPE_NOTE_SEQ_RE = re.compile(r"(\\*)\*|(\\+)")
 
@@ -65,18 +65,22 @@ def _mask_inline_code_same_length(text: str) -> str:
     )
 
 
+def _at_seg_word_start(s: str, seg_start: int, pos: int) -> bool:
+    return (seg_start == 0 and pos == 0) or (pos > 0 and s[pos - 1].isspace())
+
+
 def _unescape_compact_title(raw_title: str) -> str:
     if "\\" not in raw_title:
         return raw_title
 
     def _xf(seg: str, seg_start: int) -> str:
-        return _ESCAPED_TITLE_DEP_RE.sub(
-            lambda m: (
-                "\\" * (len(m.group(1)) // 2) + "·"
-                if m.group(1) and ((seg_start == 0 and m.start() == 0) or (m.start() > 0 and seg[m.start() - 1].isspace()))
-                else m.group(0)
-            ),
+        s1 = _ESCAPED_TITLE_DEP_RE.sub(
+            lambda m: ("\\" * (len(m.group(1)) // 2) + "·") if (m.group(1) and _at_seg_word_start(seg, seg_start, m.start())) else m.group(0),
             seg,
+        )
+        return _ESCAPED_TITLE_EMDASH_STAR_RE.sub(
+            lambda m: ("—" + m.group(1) + "\\" * (len(m.group(2)) // 2) + "*") if (m.group(2) and _at_seg_word_start(s1, seg_start, m.start())) else m.group(0),
+            s1,
         )
 
     return _map_outside_inline_code(raw_title, _xf)
@@ -107,7 +111,8 @@ def _split_compact_tail_parts(raw_tail: str) -> tuple[str, str, str | None, bool
     m_nd = _COMPACT_NOTE_AND_DEPS_RE.match(masked)
     if m_nd:
         raw_note = s[m_nd.start(2) : m_nd.end(2)]
-        if raw_note == raw_note.strip():
+        dep_tail_masked = masked[m_nd.start(3) :].strip() if m_nd.group(3) is not None else ""
+        if raw_note == raw_note.strip() and not _COMPACT_RIGHTMOST_DEPENDS_RE.match(dep_tail_masked):
             head_without_depends = s[: m_nd.end(2) + 1].rstrip()
             base_title = _unescape_compact_title(s[: m_nd.end(1)].strip())
             note_val = _unescape_compact_note(raw_note).strip() or None
@@ -127,16 +132,15 @@ def _split_compact_archive_tail(raw_tail: str) -> tuple[str, str | None, bool, s
     return base_title, note_val, has_depends, depends_raw
 
 
-def _has_unclosed_compact_note(masked_bt: str) -> bool:
-    matches = list(re.finditer(r"(?:^|\s)—\s+(\*+)", masked_bt))
+def _has_unclosed_compact_note(masked_head: str) -> bool:
+    matches = list(re.finditer(r"(?:^|\s)—\s+(\*+)", masked_head))
     if not matches:
         return False
-    last_m = matches[-1]
-    open_stars = len(last_m.group(1))
-    rest_unesc = re.sub(r"\\.", "XX", masked_bt[last_m.end(1) :])
+    open_stars = len(matches[-1].group(1))
+    rest_unesc = re.sub(r"\\.", "XX", masked_head[matches[-1].end(1) :])
     if not rest_unesc:
-        return True
-    if open_stars == 1 and (rest_unesc[0].isspace() or bool(re.match(r"^(?:\.[A-Za-z0-9_-]+|/\S*)", rest_unesc))):
+        return False
+    if open_stars == 1 and (rest_unesc[0].isspace() or bool(re.match(r"^(?:\.[A-Za-z0-9_-]+|_[A-Za-z0-9_.-]+|/\S*)", rest_unesc))):
         return False
     return ("*" * open_stars) not in rest_unesc
 
@@ -879,16 +883,15 @@ def validate_all(
 
     def _record_header(
         fname: str, lineno: int, emoji: str, status: str, tid: str,
-        raw_title: str, base_title: str, note_val: str | None, is_compact: bool,
+        raw_title: str, base_title: str, note_val: str | None, is_compact: bool, raw_head: str = "",
     ) -> None:
         loc = f"{fname}:{lineno}"
         masked_bt = _mask_inline_code_same_length(base_title)
         norm_emoji = "⏸️" if emoji.startswith("⏸") else emoji
         if VALID_STATUSES.get(status) != norm_emoji:
             errors.append(f"{loc}: mismatched emoji {emoji} for status [{status}]")
-        unclosed_note = is_compact and note_val is None and _has_unclosed_compact_note(masked_bt)
-        bad_brackets = is_compact and masked_bt.count("[") != masked_bt.count("]")
-        if not base_title or base_title.endswith(",") or masked_bt.count("(") != masked_bt.count(")") or bad_brackets or unclosed_note:
+        unclosed_note = is_compact and note_val is None and _has_unclosed_compact_note(_mask_inline_code_same_length(raw_head))
+        if not base_title or base_title.endswith(",") or masked_bt.count("(") != masked_bt.count(")") or unclosed_note:
             errors.append(f"{loc}: truncated/malformed task heading title: {raw_title!r}")
         if tid in seen_ids:
             errors.append(f"{loc}: duplicate task ID {tid} (first seen at {seen_ids[tid]})")
@@ -936,8 +939,8 @@ def validate_all(
                     continue
                 seen_valid_task = True
                 in_multiline_card = False
-                base_title, note_val, _, _ = _split_compact_archive_tail(raw_tail)
-                _record_header(fname, lineno, emoji, status, tid, raw_tail, base_title, note_val, True)
+                raw_head, base_title, note_val, _, _ = _split_compact_tail_parts(raw_tail)
+                _record_header(fname, lineno, emoji, status, tid, raw_tail, base_title, note_val, True, raw_head=raw_head)
                 continue
             if not line.strip() or (seen_valid_task and HR_DIVIDER_RE.match(line)):
                 continue

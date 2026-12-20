@@ -1,6 +1,6 @@
-### 🎯 [NEXT] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
+### 🔎 [REVIEW] F103: Parse compact single-line archive entries, add Git body recovery, and cache parsed task files
 
-> - **Note:** changes requested: fix note-less em-dash + depends tail parsing, compact vs v2 header validation parity, --all Quest-Log targeted search hydration, and unused regex
+> - **Note:** Disambiguated note-less em-dash/depends compact tails, aligned v2/compact title validation parity, hydrated targeted --all Quest-Log searches from Git, and removed unused regex
 
 - Define `ARCHIVE_FULL_CARD_LIMIT = 20` and `COMPACT_ARCHIVE_LINE_RE` in `src/header.py` for single-line archive list items (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`), ensuring `ANY_ID_RE` recognizes compact archive IDs for `highest_ids_in_use()`.
 - Extend `src/parser.py` for dual-read archive compatibility:
@@ -35,10 +35,10 @@
 
 ---
 
-### 🎯 [NEXT] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
+### 🔎 [REVIEW] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
 
 > - **Depends on:** `F103`
-> - **Note:** changes requested: preserve lossless todo --check-clean compact round-trip for note-less em-dash/depends and bracket titles
+> - **Note:** Completed lossless compact archive round-trip escaping for note-less em-dash/depends, non-dot em-dash star, and unmatched-bracket titles across compaction, --format, --rename, and --reopen
 
 - Implement canonical two-zone archive serialization in `src/transitions.py` and `src/commands.py`:
   - Keep indices `0 .. ARCHIVE_FULL_CARD_LIMIT - 1` (top 20 archived tasks) as canonical three-part v2 cards separated by `---`, and serialize indices `>= ARCHIVE_FULL_CARD_LIMIT` as a contiguous single-line Markdown bullet list (`- <emoji> [<STATUS>] <ID>: <title>[ — *<note>*][ · depends: <clauses>]`, escaping bare `*` outside inline code spans in notes) separated from the top cards by a single `---` divider.

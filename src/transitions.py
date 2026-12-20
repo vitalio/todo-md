@@ -425,22 +425,29 @@ def _is_compact_section(sec: str) -> bool:
     return "\n" not in sec and bool(COMPACT_ARCHIVE_LINE_RE.match(sec))
 
 
-def _escape_compact_title(title: str, *, escape_plain_depends: bool) -> str:
-    if "·" not in title and "\\" not in title:
-        return title
-
+def _escape_compact_title(title: str, *, has_note: bool = False) -> str:
     def _xf(seg: str, seg_start: int) -> str:
-        def _rep(m: re.Match[str]) -> str:
-            if not ((seg_start == 0 and m.start() == 0) or (m.start() > 0 and seg[m.start() - 1].isspace())):
-                return m.group(0)
-            bs_n = len(m.group(1))
-            if bs_n == 0 and not escape_plain_depends:
-                return m.group(0)
-            return "\\" * (2 * bs_n + (1 if escape_plain_depends else 0)) + "·"
+        s1 = _ESCAPED_TITLE_DEP_RE.sub(
+            lambda m: ("\\" * (2 * len(m.group(1)) + 1) + "·") if _at_seg_word_start(seg, seg_start, m.start()) else m.group(0),
+            seg,
+        )
+        return _ESCAPED_TITLE_EMDASH_STAR_RE.sub(
+            lambda m: ("—" + m.group(1) + "\\" * (2 * len(m.group(2))) + "*") if (m.group(2) and _at_seg_word_start(s1, seg_start, m.start())) else m.group(0),
+            s1,
+        )
 
-        return _ESCAPED_TITLE_DEP_RE.sub(_rep, seg)
-
-    return _map_outside_inline_code(title, _xf)
+    res = _map_outside_inline_code(title, _xf) if ("·" in title or "\\" in title or "—" in title) else title
+    while not has_note and "—" in res:
+        masked_res = _mask_inline_code_same_length(res)
+        m_nd = _COMPACT_NOTE_AND_DEPS_RE.match(masked_res)
+        if m_nd and res[m_nd.start(2) : m_nd.end(2)] == res[m_nd.start(2) : m_nd.end(2)].strip():
+            star_idx = m_nd.start(2) - 1
+        elif _has_unclosed_compact_note(masked_res):
+            star_idx = list(re.finditer(r"(?:^|\s)—\s+(\*+)", masked_res))[-1].start(1)
+        else:
+            break
+        res = f"{res[:star_idx]}\\{res[star_idx:]}"
+    return res
 
 
 def _escape_compact_note(note: str) -> str:
@@ -473,11 +480,7 @@ def _build_compact_archive_line(
     norm_title = _normalize_prose_block(base_title, collapse_spaces=True)
     clean_note = _clean_note_value(note)
     joined_deps = _format_depends_clauses_inline(depends_clauses) if depends_clauses else None
-    has_trailing_deps = joined_deps is not None or raw_depends_fallback is not None
-    esc_title = _escape_compact_title(
-        norm_title,
-        escape_plain_depends=(clean_note is None and not has_trailing_deps),
-    )
+    esc_title = _escape_compact_title(norm_title, has_note=(clean_note is not None))
     line = f"- {VALID_STATUSES[st_up]} [{st_up}] {tid_up}: {esc_title}"
     if clean_note is not None:
         norm_note = _normalize_prose_block(clean_note, collapse_spaces=True)

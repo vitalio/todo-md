@@ -562,10 +562,30 @@ class TestRender(TodoMdTestCase):
                 r_hit = self._run([str(SCRIPT), *search_args], cwd=str(workdir), check=True)
                 self.assertIn("Historical alpha line 2.", r_hit.stdout)
 
+        # Quest-Log --all targeted <ID>... search variants (-F, -t, -B, cross-project) hydrate from Git
+        for ql_args, workdir in (
+            (["--all", "F1", "-s", "alpha line 2"], api),
+            (["--all", "-F", "F1", "-s", "alpha line 2"], api),
+            (["--all", "-t", "F1", "-s", "alpha line 2"], api),
+            (["--all", "-F", "-t", "F1", "-s", "alpha line 2"], api),
+            (["--all", "F1", "-B", "-s", "alpha line 2"], api),
+            (["--all", "-F", "F1", "-B", "-s", "alpha line 2"], api),
+            (["--all", "api:F1", "-s", "alpha line 2"], orch),
+            (["--all", "-F", "api:F1", "-s", "alpha line 2"], orch),
+        ):
+            with self.subTest(ql_args=ql_args):
+                r_ql = self._run([str(SCRIPT), *ql_args], cwd=str(workdir), check=True)
+                self.assertIn("Historical alpha feature", r_ql.stdout)
+
         for miss_args in (
             ["--full", "F1", "-s", "nonexistent_body_phrase"],
             ["--archive", "--full", "F1", "-s", "nonexistent_body_phrase"],
             ["--archive", "--overview", "F1", "-s", "nonexistent_body_phrase"],
+            ["--all", "F1", "-s", "nonexistent_body_phrase"],
+            ["--all", "-F", "F1", "-s", "nonexistent_body_phrase"],
+            ["--all", "-t", "F1", "-s", "nonexistent_body_phrase"],
+            ["--all", "F1", "-s", "Recovered directly from HEAD"],
+            ["--all", "-F", "F1", "-s", "Recovered directly from HEAD"],
         ):
             with self.subTest(miss_args=miss_args):
                 r_miss = self._run([str(SCRIPT), *miss_args], cwd=str(api))
@@ -594,6 +614,7 @@ class TestRender(TodoMdTestCase):
             self._run([str(SCRIPT), "--archive", "--full"], cwd=str(api), check=True)
             self._run([str(SCRIPT), "--all", "--overview"], cwd=str(api), check=True)
             self._run([str(SCRIPT), "--archive", "--full"], cwd=str(orch), check=True)
+            self._run([str(SCRIPT), "--all", "-s", "Historical alpha"], cwd=str(api), check=True)
             self.assertEqual(spy_recover.call_count, 0)
 
 
