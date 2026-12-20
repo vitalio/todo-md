@@ -1,3 +1,17 @@
+### ✅ [DONE] F105: Route active L* tasks through REVIEW on --done and sync docs
+
+> - **Depends on:** `F104`
+> - **Note:** 2026-12-20, verified L* REVIEW transition on --done, docs sync, and unit tests (372bf6b)
+
+- Update `_resolve_done_target_status()` in `src/transitions.py` so only `D*` design tasks (or explicit `force_archive=True` via `--archive`, tasks already in `REVIEW`, or legacy `STALE_COMPLETION_NOTE_RE` completion notes) archive directly to `DONE` in `TODO_ARCHIVE.md` (`if force_archive or _task_prefix(target) == "D":`), while active `L*` tasks transition to `🔎 [REVIEW]` in `TODO.md` on the first `todo --done` call and archive to `✅ [DONE]` on the second `todo --done` call from `REVIEW`.
+- Update `HELP_LIFECYCLE_COMMANDS` (`--done`) and `HELP_PREFIXES` (`L`) in `src/header.py` so `--done` documents transitioning active non-`D*` tasks to `🔎 [REVIEW]` and archiving `REVIEW`/`D*` tasks (or with `--archive`) to `TODO_ARCHIVE.md` as `✅ [DONE]`, and prefix `L` no longer states `archived directly by --done`.
+- Sync `README.md` (`todo --done` command reference row and `L` prefix bullet) and `AGENTS.md` (`Review gate & unlock feedback loop`: `active non-D* tasks`) with the updated `L*` review lifecycle.
+- Add unit tests in `tests/test_transitions.py` and `tests/test_cli.py` verifying that `todo --done L1` transitions an active `L1` task to `🔎 [REVIEW]` in `TODO.md` (keeping downstream `Depends on: L1` tasks blocked), a second `todo --done L1` (or `todo --done --archive L1`) archives `L1` to `TODO_ARCHIVE.md` as `✅ [DONE]` and unblocks dependents, `todo --done D1` still archives `D1` directly, and `-h`/`--help` reflects the updated `non-D*` and `L` descriptions.
+- Rebuild `./todo` (`python3 build.py && python3 build.py --check`), run `python3 -m unittest discover -s tests`, and verify `./todo --check`.
+- Bump: `MINOR`
+
+---
+
 ### ✅ [DONE] F104: Serialize two-zone rolling archive in TODO_ARCHIVE.md, migrate via --format, and sync docs
 
 > - **Depends on:** `F103`
@@ -400,21 +414,7 @@ Add dual-read parsing, structural validation, and overview/card rendering for th
 
 ---
 
-### ✅ [DONE] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add
-
-> - **Depends on:** `F91`
-> - **Note:** 2026-11-30, Verified same-directory -f project TODO.md isolation, bundle Workdir/task headers, in-place transitions, git auto-commit, unblock notifications, and missing -C dir creation on -f --init/--add
-
-- Bump: `PATCH`
-- Fix two standalone `-f` / `--file` edge cases identified during `F91` review:
-  - **Same-directory standalone file vs. project `TODO.md` resolution (`src/workspace.py`, `src/parser.py`, `src/dag.py`)**:
-    - When `-f <stem>.md` targets a non-`TODO.md` file placed inside a directory that is also a configured `.todo_projects` project (e.g. `orch/shortlist.md` alongside `orch/TODO.md`), ensure explicit `<project>:<ID>` references to that project resolve against the project's canonical `(TODO.md, TODO_ARCHIVE.md)` pair rather than colliding with the active `-f <stem>.md` override in `task_file_pair_for_dir()`.
-  - **Missing `-C <dir>` creation when combined with `-f <path>` on `--init` / `--add` (`src/cli.py`)**:
-    - Allow `resolve_target_dir(..., allow_missing=True)` when `--init` or `--add` is invoked together with both `-C <new_dir>` and `-f <path>` so parent directories are created automatically instead of failing with `directory not found`.
-- Add regression tests in `tests/test_cli.py` and `tests/test_commands.py`.
-
----
-
+- ✅ [DONE] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add — *2026-11-30, Verified same-directory -f project TODO.md isolation, bundle Workdir/task headers, in-place transitions, git auto-commit, unblock notifications, and missing -C dir creation on -f --init/--add* · depends: `F91`
 - ✅ [DONE] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id — *2026-11-29* · depends: `F88 -> B15 -> F90`
 - ✅ [DONE] F91: Move contextual focus to -F/--focused and implement standalone task file mode (-f / --file) — *2026-11-29, Moved contextual focus to -F/--focused and implemented -f/--file standalone task file mode* · depends: `D2`, `F88 -> B15 -> F90`
 - ✅ [DONE] F90: Remove legacy shims, hidden CLI aliases, and -w/--workspace flag — *2026-11-29, Verified in review* · depends: `F88 -> B15`
