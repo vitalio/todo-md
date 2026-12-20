@@ -189,8 +189,8 @@ HELP_LIFECYCLE_COMMANDS: tuple[tuple[str, str], ...] = (
      "--promote on active tasks). Options: --next, -s/--status STATUS (default: NEW from "
      "archive, WIP from REVIEW), -m NOTE (recovers compact archive bodies from Git)"),
     ("--done <ID|REVIEW>... [opts]",
-     "Transition active non-D*/L* task(s) to 🔎 [REVIEW] in TODO.md, or archive "
-     "REVIEW/D*/L* task(s) (or with --archive) to TODO_ARCHIVE.md as ✅ [DONE]. "
+     "Transition active non-D* task(s) to 🔎 [REVIEW] in TODO.md, or archive "
+     "REVIEW/D* task(s) (or with --archive) to TODO_ARCHIVE.md as ✅ [DONE]. "
      "Options: -m SHA_OR_NOTE, --archive"),
     ("--cancel <ID>... [-m REASON]",
      "Mark <ID>... as ❌ [CANCELED] and move to TODO_ARCHIVE.md with archive date"),
@@ -277,7 +277,7 @@ HELP_PREFIXES: tuple[tuple[str, str], ...] = (
     ("F", "Feature (default prefix for --add)"),
     ("B", "Bugfix (ranked ahead of other tasks in Quest-Log)"),
     ("D", "Design task (archived directly by --done)"),
-    ("L", "Legislative rule task (agents/, AGENTS.md; archived directly by --done)"),
+    ("L", "Legislative rule task (agents/, AGENTS.md)"),
     ("A-Z", "Any other letter is a custom domain prefix"),
     ("Note", "{prog} --check rejects '- Role:' and '- Target files:' lines in TODO*.md; filter with --prefix and --status"),
 )

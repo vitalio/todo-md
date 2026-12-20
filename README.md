@@ -94,7 +94,7 @@ Running `todo` (or `todo <project>`) renders the Quest-Log:
 | `todo --status <ID>... <STATUS> [-m NOTE] [--reopen]` | Set task status (`WIP`, `NEXT`, `QUESTION`, `NEW`, `HOLD`, `REVIEW`, `DONE`, `CANCELED`; `--reopen` if archived) |
 | `todo --promote <ID>... [-m NOTE] [--reopen]` | Promote task(s) `<ID>...` to `🎯 [NEXT]` at the top of `TODO.md` (`--reopen` if archived) |
 | `todo --reopen <ID>... [--next] [-s\|--status S] [-m NOTE]` | Move archived (`DONE`/`CANCELED`) or `🔎 [REVIEW]` task(s) `<ID>...` into active work in `TODO.md` (default: `NEW` from archive, `WIP` from `REVIEW`, or `NEXT` with `--next`, clearing any prior `Note` metadata unless `-m` is given and transparently recovering compacted archive bodies from Git; use `--status <ID> WIP` or `--promote <ID>` on other active tasks) |
-| `todo --done <ID\|REVIEW>... [-m SHA_OR_NOTE] [--archive]` | Transition active non-`D*`/`L*` task(s) to `🔎 [REVIEW]` in `TODO.md`, or archive `REVIEW`/`D*`/`L*` task(s) (or with `--archive`) to `TODO_ARCHIVE.md` as `✅ [DONE]`, and print any newly `Unblocked:` tasks |
+| `todo --done <ID\|REVIEW>... [-m SHA_OR_NOTE] [--archive]` | Transition active non-`D*` task(s) to `🔎 [REVIEW]` in `TODO.md`, or archive `REVIEW`/`D*` task(s) (or with `--archive`) to `TODO_ARCHIVE.md` as `✅ [DONE]`, and print any newly `Unblocked:` tasks |
 | `todo --cancel <ID>... [-m REASON]` | Mark `<ID>...` as `❌ [CANCELED]` and move to `TODO_ARCHIVE.md` with `YYYY-MM-DD` archive date |
 | `todo --check` | Validate layout, task headings, status badges, unique IDs, dependency syntax/cycles, cross-project refs, forbidden `- Role:` / `- Target files:` lines, and stale completion notes |
 | `todo --format` | Migrate or normalize `TODO.md` and `TODO_ARCHIVE.md` (or `-f` standalone file pair) in place into canonical v2 layout (three-part v2 cards separated by `---` in `TODO.md`, and the two-zone rolling archive of top 20 full v2 cards + compact single-line history in `TODO_ARCHIVE.md`) |
@@ -166,7 +166,7 @@ Task IDs are a single uppercase letter plus a number (`F1`, `B3`, `D2`, `L1`):
 - `F` — feature (default prefix for `todo --add`).
 - `B` — bugfix (ranked ahead of other tasks in the Quest-Log).
 - `D` — design task (archived directly to `TODO_ARCHIVE.md` by `todo --done`).
-- `L` — legislative rule task (`agents/`, `AGENTS.md`; archived directly by `todo --done`).
+- `L` — legislative rule task (`agents/`, `AGENTS.md`).
 - Any other `A-Z` letter is a custom domain prefix.
 
 `todo` manages only tasks, prefixes (`A-Z`), statuses (`WIP`, `NEXT`, `QUESTION`, `NEW`,

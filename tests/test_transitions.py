@@ -555,7 +555,7 @@ class TestTransitions(TodoMdTestCase):
             self._run([str(SCRIPT), "--status", "F1,F2", "WIP", "-m", "active"], cwd=str(proj), check=True)
             self.assertEqual(m_sync.call_count, 2)
 
-            # First --done on non-D/L tasks transitions them to REVIEW in TODO.md without a completion date
+            # First --done on non-D* tasks transitions them to REVIEW in TODO.md without a completion date
             self._run([str(SCRIPT), "--done", "F1", "F2", "-m", "done batch"], cwd=str(proj), check=True)
             self.assertEqual(m_sync.call_count, 3)
 
@@ -570,11 +570,7 @@ class TestTransitions(TodoMdTestCase):
             self._run([str(SCRIPT), "--cancel", "F3,F4", "-m", "drop batch"], cwd=str(proj), check=True)
             self.assertEqual(m_sync.call_count, 5)
 
-            self._run(
-                [str(SCRIPT), "--reopen", "F1", "F3", "--status", "NEXT", "-m", "back"],
-                cwd=str(proj),
-                check=True,
-            )
+            self._run([str(SCRIPT), "--reopen", "F1", "F3", "--status", "NEXT", "-m", "back"], cwd=str(proj), check=True)
             self.assertEqual(m_sync.call_count, 6)
 
         todo_txt = (proj / "TODO.md").read_text(encoding="utf-8")
@@ -600,30 +596,48 @@ class TestTransitions(TodoMdTestCase):
         self.assertEqual(r_done_rev.stdout.count("F1"), 1, msg=r_done_rev.stdout)
         r_dup_cancel = self._run([str(SCRIPT), "--cancel", "F3,F3", "-m", "dup cancel"], cwd=str(proj), check=True)
         self.assertEqual(r_dup_cancel.stdout.count("F3"), 1, msg=r_dup_cancel.stdout)
-        r_dup_reopen = self._run(
-            [str(SCRIPT), "--reopen", "F1,f1", "F3,F3", "--status", "NEXT", "-m", "reopened once"],
-            cwd=str(proj),
-            check=True,
-        )
+        r_dup_reopen = self._run([str(SCRIPT), "--reopen", "F1,f1", "F3,F3", "--status", "NEXT", "-m", "reopened once"], cwd=str(proj), check=True)
         self.assertEqual(r_dup_reopen.stdout.count("F1"), 1, msg=r_dup_reopen.stdout)
         self.assertEqual(r_dup_reopen.stdout.count("F3"), 1, msg=r_dup_reopen.stdout)
 
+        # Active L* tasks route through REVIEW on first --done (keeping dependents blocked), while D* archives directly
+        tmd = lambda *a: self._run([str(SCRIPT), *a], cwd=str(proj), check=True)
+        for spec in ("L|Update rule|--next", "F|Rule dependent|--next|--depends|L1", "L|Fast-track rule|--status|WIP",
+                     "F|Archive dependent|--next|--depends|L2", "D|Design task|--next", "F|Design dependent|--next|--depends|D1"):
+            tmd("--add", *spec.split("|"))
+        r_l1 = tmd("--done", "L1", "-m", "drafted rule")
+        self.assertIn("updated L1 -> [REVIEW] in TODO.md", r_l1.stdout)
+        self.assertNotIn("Unblocked:", r_l1.stdout)
+        self.assertIn("### 🔎 [REVIEW] L1: Update rule\n\n> - **Note:** drafted rule", (proj / "TODO.md").read_text(encoding="utf-8"))
+        self.assertNotIn("L1:", (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8"))
+        self.assertNotIn("F5", self._row_refs(tmd("-r").stdout))
+        self.assertIn("L1 🔎 [REVIEW]", tmd("F5").stdout)
+        self.assertIn("Unblocked: F5", tmd("--done", "L1", "-m", "approved").stdout)
+        self.assertIn("F5", self._row_refs(tmd("-r").stdout))
+        self.assertIn("Unblocked: F6", tmd("--done", "--archive", "L2", "-m", "direct").stdout)
+        self.assertIn("F6", self._row_refs(tmd("-r").stdout))
+        self.assertIn("Unblocked: F7", tmd("--done", "D1", "-m", "adr").stdout)
+        self.assertIn("F7", self._row_refs(tmd("-r").stdout))
+        (proj / "TODO.md").write_text((proj / "TODO.md").read_text(encoding="utf-8").rstrip() + "\n\n---\n\n### 🎯 [NEXT] L3: Legacy rule\n\n> - **Note:** 2026-12-01, legacy\n", encoding="utf-8")
+        self.assertIn("moved L3 ([DONE]) from TODO.md -> TODO_ARCHIVE.md", tmd("--done", "L3").stdout)
+        todo_final, arch_final = (proj / "TODO.md").read_text(encoding="utf-8"), (proj / "TODO_ARCHIVE.md").read_text(encoding="utf-8")
+        for archived_id in ("L1:", "L2:", "D1:", "L3:"):
+            self.assertNotIn(archived_id, todo_final)
+        self.assertRegex(arch_final, r"### ✅ \[DONE\] L1: Update rule\n\n> - \*\*Note:\*\* \d{4}-\d{2}-\d{2}, approved")
+        for card_hdr in ("### ✅ [DONE] L2: Fast-track rule", "### ✅ [DONE] D1: Design task", "### ✅ [DONE] L3: Legacy rule"):
+            self.assertIn(card_hdr, arch_final)
+        tmd("--check")
+
         # BrokenPipeError in main([...]) exits 0 cleanly without redirecting host OS stdout fd 1
         fd1_before = (os.fstat(1).st_dev, os.fstat(1).st_ino)
-        with (
-            mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
-            mock.patch.object(self.todo_md_mod.os, "dup2", wraps=os.dup2) as m_dup2,
-        ):
+        with mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()), mock.patch.object(self.todo_md_mod.os, "dup2", wraps=os.dup2) as m_dup2:
             self.assertEqual(self.todo_md_mod.main([]), 0)
         m_dup2.assert_not_called()
         self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
         with (self.tmp / "stdout_probe.txt").open("w+", encoding="utf-8") as tmp_stdout:
             tmp_fd = tmp_stdout.fileno()
             tmp_before = (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino)
-            with (
-                contextlib.redirect_stdout(tmp_stdout),
-                mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()),
-            ):
+            with contextlib.redirect_stdout(tmp_stdout), mock.patch.object(self.todo_md_mod, "_dispatch", side_effect=BrokenPipeError()):
                 self.assertEqual(self.todo_md_mod.main(["--list"]), 0)
                 self.assertEqual((os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino), tmp_before)
                 os.write(tmp_fd, b"intact")
@@ -631,10 +645,7 @@ class TestTransitions(TodoMdTestCase):
                 self.assertEqual(tmp_stdout.read(), "intact")
                 self.assertEqual(self.todo_md_mod.main(None), 0)
                 devnull_stat = os.stat(os.devnull)
-                self.assertEqual(
-                    (os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino),
-                    (devnull_stat.st_dev, devnull_stat.st_ino),
-                )
+                self.assertEqual((os.fstat(tmp_fd).st_dev, os.fstat(tmp_fd).st_ino), (devnull_stat.st_dev, devnull_stat.st_ino))
         self.assertEqual((os.fstat(1).st_dev, os.fstat(1).st_ino), fd1_before)
 
 

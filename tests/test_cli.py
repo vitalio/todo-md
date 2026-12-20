@@ -140,7 +140,16 @@ class TestCli(TodoMdTestCase):
         self.assertNotIn("role=plan", rule_txt)
         self.assertNotIn("role=review", rule_txt)
         self.assertIn("Task ID prefixes:", rh.stdout)
-        self.assertIn("L Legislative rule task (agents/, AGENTS.md; archived directly by --done)", flat)
+        self.assertIn("D Design task (archived directly by --done)", flat)
+        self.assertIn("L Legislative rule task (agents/, AGENTS.md)", flat)
+        self.assertNotIn("L Legislative rule task (agents/, AGENTS.md; archived directly by --done)", flat)
+        self.assertIn(
+            "Transition active non-D* task(s) to 🔎 [REVIEW] in TODO.md, or archive "
+            "REVIEW/D* task(s) (or with --archive) to TODO_ARCHIVE.md as ✅ [DONE].",
+            flat,
+        )
+        self.assertNotIn("non-D*/L*", flat)
+        self.assertNotIn("REVIEW/D*/L*", flat)
         self.assertNotIn("--role", rh.stdout)
         self.assertNotIn("--by-role", rh.stdout)
         self.assertNotIn("[-B|--bundle]", rule_txt)

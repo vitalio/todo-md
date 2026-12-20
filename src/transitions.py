@@ -884,7 +884,7 @@ def _resolve_done_target_status(
     target = tid.strip().upper()
     todo_path, arch_path = task_file_pair_for_dir(tdir)
     act_fname, arch_fname = todo_path.name, arch_path.name
-    if force_archive or _task_prefix(target) in ("D", "L"):
+    if force_archive or _task_prefix(target) == "D":
         return "DONE", arch_fname
     if todo_path.is_file():
         for t in parse_tasks_in_text(read_if_exists(todo_path), act_fname):

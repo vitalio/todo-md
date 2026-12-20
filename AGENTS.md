@@ -33,7 +33,7 @@ rules are loaded via `.context.bundle`.
   `WIP` and ahead of `NEXT` in `ACTIVE_STATUS_ORDER`
   (`WIP -> REVIEW -> NEXT -> QUESTION -> NEW -> HOLD`), remains actionable at
   the head of Quest-Log chains and `--next-id` / `--next`, and is transitioned
-  to by `todo --done` on active non-`D*`/`L*` tasks before archiving to
+  to by `todo --done` on active non-`D*` tasks before archiving to
   `✅ [DONE]` (the sole dependency-satisfying status in `SATISFIED_STATUSES`),
   reporting newly unlocked downstream quests (`Unblocked: ...`).
 
