@@ -314,8 +314,9 @@ def cmd_add(
         tx.stdout_lines.append(f"{tid}\n")
     else:
         tx.stdout_lines.append(f"{prog}: added {tid} ([{status}]) to {act_p.name}\n")
+    tx.record_promote(base_dir, tid if prepend else None)
     tx.commits.append((base_dir, f"Add task {tid}: {base_title}", quiet))
-    return tx.finalize(commit=commit, promote_id=(tid if prepend else None))
+    return tx.finalize(commit=commit)
 
 
 def cmd_edit(
@@ -521,22 +522,17 @@ def _edit_single_task(
 
         new_sec_str = "\n".join(new_sec)
         if fname == arch_fname or _is_archive_filename(fname):
-            new_parsed = parse_tasks_in_text(new_sec_str, fname)
-            updated_tasks = [(new_parsed[0] if new_parsed else item) if idx == target_idx else item for idx, item in enumerate(tasks)]
+            new_arch_task = _parse_single_archive_section(new_sec_str, fname)
+            updated_tasks = [new_arch_task if idx == target_idx else item for idx, item in enumerate(tasks)]
             _write_task_file(p, _serialize_archive_tasks(updated_tasks, base_dir=base_dir))
         else:
             updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
             _write_task_file(p, _join_card_sections(updated_secs))
         prom_id = tid if promote_top and fname == act_fname else None
-        _sort_todo_file(
-            act_p,
-            promote_id=prom_id,
-            base_dir=base_dir,
-            explicit_dir=tx.effective_explicit_dir(base_dir),
-        )
+        tx.record_promote(base_dir, prom_id)
         tx.stdout_lines.append(f"{prog}: updated task {tid} in {fname}\n")
         tx.commits.append((base_dir, f"Update task {tid}: {final_title}", False))
-        return tx.finalize(commit=commit, promote_id=prom_id) if own_tx else 0
+        return tx.finalize(commit=commit) if own_tx else 0
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
     return 1
@@ -638,18 +634,12 @@ def _append_single_task(
             return 1
         new_sec_str = "\n".join(new_sec)
         if is_archive_task_file(base_dir, fname) or _is_archive_filename(fname):
-            new_parsed = parse_tasks_in_text(new_sec_str, fname)
-            updated_tasks = [(new_parsed[0] if new_parsed else item) if idx == target_idx else item for idx, item in enumerate(tasks)]
+            new_arch_task = _parse_single_archive_section(new_sec_str, fname)
+            updated_tasks = [new_arch_task if idx == target_idx else item for idx, item in enumerate(tasks)]
             _write_task_file(p, _serialize_archive_tasks(updated_tasks, base_dir=base_dir))
         else:
             updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
             _write_task_file(p, _join_card_sections(updated_secs))
-        _sort_todo_file(
-            active_task_path(base_dir),
-            promote_id=None,
-            base_dir=base_dir,
-            explicit_dir=tx.effective_explicit_dir(base_dir),
-        )
         tx.stdout_lines.append(f"{prog}: appended to {target} in {fname}\n")
         tx.commits.append((base_dir, f"Append to task {target}: {base_title}", False))
         return tx.finalize(commit=commit) if own_tx else 0
@@ -841,14 +831,17 @@ def cmd_rename(
             by_dir.append((tdir, dir_map[res_dir]))
         dir_map[res_dir].append((old_up, target_up))
 
-    tx = _MutationTransaction(base_dir, explicit_dir=explicit_dir)
+    tx = _MutationTransaction(base_dir, explicit_dir=explicit_dir, multi_target=(len(by_dir) > 1))
+    pre_all_errs: list[str] = []
     for tdir, _ in by_dir:
         _sync_upstream(tdir)
         pre_errs = tx.prepare_dir(tdir)
         if pre_errs:
-            for e in pre_errs:
-                sys.stderr.write(f"ERROR: {e}\n")
-            return 1
+            pre_all_errs.extend(pre_errs)
+    if pre_all_errs:
+        for e in pre_all_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
 
     resolved_batches: list[tuple[Path, list[tuple[str, str]], dict[str, str]]] = []
     for tdir, pairs in by_dir:

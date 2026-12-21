@@ -67,23 +67,24 @@ COMPACT_ARCHIVE_LINE_RE = re.compile(
 CANDIDATE_HEADING_MARKER_RE = re.compile(
     rf"^(?:"
     rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
-    rf"|(?:[^\x00-\x7f]+\s+)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|\Z)"
-    rf"|[^\x00-\x7f]+\s+`?\[[^\]\r\n]+\]`?(?:\s|:|\Z)"
-    rf"|`?\[[A-Za-z][A-Za-z0-9_ -]*\]`?\s+[^:\r\n]{{1,40}}:"
+    rf"|(?:[^\x00-\x7f]+\s*)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|[^\x00-\x7f]+\s*`?\[[^\]\r\n]+\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|`?\[[A-Za-z][A-Za-z0-9_ -]*\]`?\s*[^:\r\n]{{1,40}}:"
     rf"|[^\x00-\x7f]+\s+[A-Za-z]+\d+(?:\s*\([^)\r\n]*\))?\s*:"
     rf")"
 )
 CANDIDATE_ARCHIVE_MARKER_RE = re.compile(
     rf"^(?:"
     rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
-    rf"|(?:[^\x00-\x7f]+\s+)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|\Z)"
-    rf"|[^\x00-\x7f]+\s+`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?(?:\s|:|\Z)"
-    rf"|`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?\s+[A-Za-z0-9][^\r\n:]{{0,40}}:"
+    rf"|(?:[^\x00-\x7f]+\s*)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|[^\x00-\x7f]+\s*`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?\s*[A-Za-z0-9][^\r\n:]{{0,40}}:"
     rf")"
 )
-_TOP_HEADING_PREFIX_RE = re.compile(r"^\s*(#+)(?:\s+(.*?))?\s*\Z")
-_CARD_HEADING_CAND_RE = re.compile(r"^\s*(#{1,3})\s+(.*?)\s*\Z")
-_ARCHIVE_LINE_CAND_RE = re.compile(r"^-\s+(.*?)\s*\Z")
+_TOP_HEADING_PREFIX_RE = re.compile(r"^\s*(#+)(?:(\s*)(.*?))?\s*\Z")
+_CARD_HEADING_CAND_RE = re.compile(r"^\s*(#{1,3})(?:\s+|(?=[^\x00-\x7f]|`?\[))(.*?)\s*\Z")
+_ARCHIVE_LINE_CAND_RE = re.compile(r"^-(?:\s+|(?=[^\x00-\x7f]|`?\[))(.*?)\s*\Z")
+_TOP_ARCHIVE_LINE_CAND_RE = re.compile(r"^\s*-(?:(\s+)|(?=[^\x00-\x7f]|`?\[))(.*?)\s*\Z")
 
 
 def is_malformed_task_heading_candidate(
@@ -99,11 +100,14 @@ def is_malformed_task_heading_candidate(
     if at_top_level:
         if _TOP_HEADING_PREFIX_RE.match(line):
             return True
-    else:
-        mh = _CARD_HEADING_CAND_RE.match(line)
-        if mh and CANDIDATE_HEADING_MARKER_RE.match(mh.group(2)):
+        mtb = _TOP_ARCHIVE_LINE_CAND_RE.match(line)
+        if mtb and CANDIDATE_ARCHIVE_MARKER_RE.match(mtb.group(2)):
             return True
-    if allow_compact or at_top_level:
+        return False
+    mh = _CARD_HEADING_CAND_RE.match(line)
+    if mh and CANDIDATE_HEADING_MARKER_RE.match(mh.group(2)):
+        return True
+    if allow_compact:
         mb = _ARCHIVE_LINE_CAND_RE.match(line)
         if mb and CANDIDATE_ARCHIVE_MARKER_RE.match(mb.group(1)):
             return True
@@ -729,6 +733,7 @@ class _DiscoveryCache:
         self.file_tasks = {}
         self.task_maps = {}
         self.chain_dags = {}
+        self.read_view_errors = {}
         self.git_blob_tasks = {}
         self.git_recovered_bodies = {}
 
@@ -2038,6 +2043,25 @@ def validate_task_section_markdown(
                             f"(use '####' or deeper for body subheadings): {line.strip()}"
                         )
                         continue
+                    if HR_DIVIDER_RE.match(line):
+                        errors.append(
+                            f"{fname}:{lineno}: task {tid} has disallowed '{line.strip()}' card divider in task body "
+                            f"('---' terminates task cards; wrap literal dividers in a fenced code block): {line.strip()}"
+                        )
+                        continue
+                    cm_body = COMPACT_ARCHIVE_LINE_RE.match(line)
+                    if cm_body:
+                        errors.append(
+                            f"{fname}:{lineno}: task {tid} has disallowed compact task entry {cm_body.group(3)} in task body "
+                            f"('- <emoji> [<STATUS>] <ID>: <title>' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"
+                        )
+                        continue
+                    if is_malformed_task_heading_candidate(line, allow_compact=True, at_top_level=False):
+                        errors.append(
+                            f"{fname}:{lineno}: task {tid} has disallowed archive-heading bullet in task body "
+                            f"('- <emoji> [<STATUS>] ...' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"
+                        )
+                        continue
                 check_text = line
             non_fence_lines.append((offset, lineno, check_text))
 
@@ -2091,7 +2115,11 @@ def validate_task_section_markdown(
 
 
 _HEADING_DIAG_EB_RE = re.compile(
-    rf"^(?:({STATUS_EMOJI_PAT})\s+|([^\x00-\x7f]+)\s+|())(?:`?\[([^\]\r\n]*)\]`?)(?:\s*(.*))?\Z"
+    rf"^(?:(?P<known_emoji>{STATUS_EMOJI_PAT})(?P<ws_emoji>\s*)"
+    rf"|(?P<unknown_emoji>[^\x00-\x7f]+)(?P<ws_unknown>\s*)"
+    rf"|())"
+    rf"(?P<status_tok>`?\[(?P<status>[^\]\r\n]*)\]`?)"
+    rf"(?:(?P<ws_status>\s*)(?P<tail>.*))?\Z"
 )
 
 
@@ -2111,83 +2139,130 @@ def diagnose_malformed_task_heading(
     is_archive: bool = False,
 ) -> str:
     loc = f"{fname}:{lineno}"
-    raw = line.strip()
-    is_bullet = line.lstrip().startswith("-")
+    raw_rstrip = line.rstrip("\r\n")
+    stripped = raw_rstrip.lstrip()
+    lead_ws = raw_rstrip[: len(raw_rstrip) - len(stripped)]
+    has_indent = bool(lead_ws)
+    display_line = raw_rstrip if has_indent else raw_rstrip.strip()
+    is_bullet = stripped.startswith("-")
     if is_bullet and not is_archive:
-        mb_act = _ARCHIVE_LINE_CAND_RE.match(line)
-        rest_act = mb_act.group(1) if mb_act else ""
+        mb_act = _TOP_ARCHIVE_LINE_CAND_RE.match(raw_rstrip)
+        rest_act = mb_act.group(2) if mb_act else ""
         m_act_eb = _HEADING_DIAG_EB_RE.match(rest_act)
-        if m_act_eb and m_act_eb.group(5) and ":" in m_act_eb.group(5):
-            id_cand_act = m_act_eb.group(5).split(":", 1)[0].strip()
-            if id_cand_act and not re.fullmatch(r"[A-Z]\d+", id_cand_act):
-                ex_act = _example_task_id_from_token(id_cand_act)
-                return (
-                    f"{loc}: invalid task heading format: compact single-line entry and unsupported task ID "
-                    f"{id_cand_act!r} in {fname} (expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching "
-                    f"<A-Z><number>, e.g. {ex_act}): {raw}"
-                )
+        ind_note_act = f" and leading indentation ({lead_ws!r})" if has_indent else ""
+        if m_act_eb:
+            act_tail = (m_act_eb.group("tail") or "").strip()
+            if ":" in act_tail:
+                id_cand_act = act_tail.split(":", 1)[0].strip()
+                if id_cand_act and not re.fullmatch(r"[A-Z]\d+", id_cand_act):
+                    ex_act = _example_task_id_from_token(id_cand_act)
+                    return (
+                        f"{loc}: invalid task heading format: compact single-line entry and unsupported task ID "
+                        f"{id_cand_act!r}{ind_note_act} in {fname} (expected '### <emoji> [<STATUS>] <ID>: <title>' "
+                        f"with <ID> matching <A-Z><number>, e.g. {ex_act}): {display_line}"
+                    )
         return (
-            f"{loc}: invalid task heading format: compact single-line task entry is not allowed in {fname} "
-            f"(use '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+            f"{loc}: invalid task heading format: compact single-line task entry{ind_note_act} is not allowed in {fname} "
+            f"(use '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
         )
 
     if is_bullet:
-        mb = _ARCHIVE_LINE_CAND_RE.match(line)
+        mb = _TOP_ARCHIVE_LINE_CAND_RE.match(raw_rstrip)
         lead_tok = "-"
-        rest = mb.group(1) if mb else ""
+        actual_prefix = "-"
+        lead_gap = (mb.group(1) or "") if mb else ""
+        rest = (mb.group(2) or "").strip() if mb else ""
     else:
-        mh = _TOP_HEADING_PREFIX_RE.match(line)
+        mh = _TOP_HEADING_PREFIX_RE.match(raw_rstrip)
         hashes = mh.group(1) if mh else "###"
-        rest = (mh.group(2) or "").strip() if mh else ""
+        actual_prefix = hashes
+        lead_gap = (mh.group(2) or "") if mh else " "
+        rest = (mh.group(3) or "").strip() if mh else ""
         if hashes not in ("#", "###"):
+            ind_note_h = f" and leading indentation ({lead_ws!r})" if has_indent else ""
             return (
-                f"{loc}: invalid task heading format: unsupported '{hashes}' heading level "
-                f"(expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+                f"{loc}: invalid task heading format: unsupported '{hashes}' heading level{ind_note_h} "
+                f"(expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
             )
         lead_tok = "###"
 
     if not rest:
+        if has_indent:
+            return (
+                f"{loc}: invalid task heading format: leading indentation ({lead_ws!r}) before '{actual_prefix}' "
+                f"(task headings must start at column 0; expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' "
+                f"with <ID> matching <A-Z><number>): {display_line}"
+            )
         return (
             f"{loc}: invalid task heading format "
-            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
         )
 
     m_eb = _HEADING_DIAG_EB_RE.match(rest)
     if m_eb:
-        known_emoji, unknown_emoji, _, raw_status, raw_tail = m_eb.groups()
-        tail = (raw_tail or "").strip()
+        known_emoji = m_eb.group("known_emoji")
+        ws_emoji = m_eb.group("ws_emoji") or ""
+        unknown_emoji = m_eb.group("unknown_emoji")
+        ws_unknown = m_eb.group("ws_unknown") or ""
+        raw_status = m_eb.group("status") or ""
+        ws_status = m_eb.group("ws_status") or ""
+        raw_tail = m_eb.group("tail") or ""
+        tail = raw_tail.strip()
         st_clean = raw_status.strip()
         st_up = st_clean.upper()
         if st_up not in VALID_STATUSES:
             return (
                 f"{loc}: invalid task heading format: unknown status [{st_clean}] "
-                f"(expected one of {', '.join(VALID_STATUSES)}): {raw}"
+                f"(expected one of {', '.join(VALID_STATUSES)}): {display_line}"
             )
         if st_clean != st_up:
             return (
-                f"{loc}: invalid task heading format: status [{st_clean}] must be uppercase [{st_up}]: {raw}"
+                f"{loc}: invalid task heading format: status [{st_clean}] must be uppercase [{st_up}]: {display_line}"
+            )
+        if raw_status != st_clean:
+            return (
+                f"{loc}: invalid task heading format: unexpected whitespace inside [{raw_status}] "
+                f"(expected [{st_up}]): {display_line}"
             )
         exp_emoji = VALID_STATUSES[st_up]
         if unknown_emoji:
+            ws_u_note = f" and missing space between {unknown_emoji} and [{st_up}]" if not ws_unknown else ""
             return (
-                f"{loc}: invalid task heading format: invalid status emoji {unknown_emoji} for [{st_up}] "
-                f"(expected {exp_emoji}): {raw}"
+                f"{loc}: invalid task heading format: invalid status emoji {unknown_emoji} for [{st_up}]{ws_u_note} "
+                f"(expected {exp_emoji}): {display_line}"
             )
         if not known_emoji:
             return (
                 f"{loc}: invalid task heading format: missing status emoji {exp_emoji} before [{st_up}] "
-                f"(expected '{lead_tok} {exp_emoji} [{st_up}] <ID>: <title>'): {raw}"
+                f"(expected '{lead_tok} {exp_emoji} [{st_up}] <ID>: <title>'): {display_line}"
             )
         norm_em = "⏸️" if known_emoji.startswith("⏸") else known_emoji
-        emoji_note = (
-            f" and mismatched emoji {known_emoji} for status [{st_up}] (expected {exp_emoji})"
+        emoji_msg = (
+            f"mismatched emoji {known_emoji} for status [{st_up}] (expected {exp_emoji})"
             if norm_em != exp_emoji
             else ""
         )
+        ws_issues: list[str] = []
+        if has_indent:
+            ws_issues.append(
+                f"leading indentation ({lead_ws!r}) before '{actual_prefix}' (task headings must start at column 0)"
+            )
+        if not lead_gap:
+            ws_issues.append(f"missing space after '{actual_prefix}'")
+        needs_ws_after_status = bool(tail) and not tail.startswith(":") and not ws_status
+        if not ws_emoji and needs_ws_after_status:
+            ws_issues.append(f"missing space between {known_emoji} and [{st_up}] and after [{st_up}]")
+        elif not ws_emoji:
+            ws_issues.append(f"missing space between {known_emoji} and [{st_up}]")
+        elif needs_ws_after_status:
+            ws_issues.append(f"missing space after [{st_up}]")
+        extra_parts = [*ws_issues, *([emoji_msg] if emoji_msg else [])]
+        extra_note = (" and " + " and ".join(extra_parts)) if extra_parts else ""
+
         if not tail:
             return (
-                f"{loc}: invalid task heading format: missing '<ID>: <title>' after [{st_up}]{emoji_note} "
-                f"(expected <A-Z><number>: <title>, e.g. F1: Task title): {raw}"
+                f"{loc}: invalid task heading format: missing '<ID>: <title>' after [{st_up}]{extra_note} "
+                f"(expected <A-Z><number>: <title>, e.g. F1: Task title): {display_line}"
             )
         if ":" in tail:
             id_part, title_part = tail.split(":", 1)
@@ -2195,41 +2270,57 @@ def diagnose_malformed_task_heading(
             title_cand = title_part.strip()
             if not id_cand:
                 return (
-                    f"{loc}: invalid task heading format: missing task ID before ':'{emoji_note} "
-                    f"(expected <A-Z><number>, e.g. F1): {raw}"
+                    f"{loc}: invalid task heading format: missing task ID before ':'{extra_note} "
+                    f"(expected <A-Z><number>, e.g. F1): {display_line}"
                 )
             if not re.fullmatch(r"[A-Z]\d+", id_cand):
                 ex_id = _example_task_id_from_token(id_cand)
                 return (
-                    f"{loc}: invalid task heading format: unsupported task ID {id_cand!r}{emoji_note} "
-                    f"(expected <A-Z><number>, e.g. {ex_id}): {raw}"
+                    f"{loc}: invalid task heading format: unsupported task ID {id_cand!r}{extra_note} "
+                    f"(expected <A-Z><number>, e.g. {ex_id}): {display_line}"
                 )
             if not title_cand:
                 return (
-                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {id_cand}{emoji_note} "
-                    f"(expected '{id_cand}: <title>'): {raw}"
+                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {id_cand}{extra_note} "
+                    f"(expected '{id_cand}: <title>'): {display_line}"
                 )
-        else:
-            first_tok = tail.split()[0]
-            if re.fullmatch(r"[A-Z]\d+", first_tok):
+            if extra_parts:
+                reasons = " and ".join(extra_parts)
                 return (
-                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {first_tok}{emoji_note} "
-                    f"(expected '{first_tok}: <title>'): {raw}"
+                    f"{loc}: invalid task heading format: {reasons} "
+                    f"(expected '{lead_tok} {exp_emoji} [{st_up}] {id_cand}: <title>'): {display_line}"
                 )
-            ex_id = _example_task_id_from_token(first_tok)
             return (
-                f"{loc}: invalid task heading format: unsupported task ID {first_tok!r} and missing ': <title>'{emoji_note} "
-                f"(expected <A-Z><number>: <title>, e.g. {ex_id}: Task title): {raw}"
+                f"{loc}: invalid task heading format "
+                f"(expected '{lead_tok} {exp_emoji} [{st_up}] {id_cand}: <title>'): {display_line}"
             )
+        first_tok = tail.split()[0]
+        if re.fullmatch(r"[A-Z]\d+", first_tok):
+            return (
+                f"{loc}: invalid task heading format: missing ': <title>' after task ID {first_tok}{extra_note} "
+                f"(expected '{first_tok}: <title>'): {display_line}"
+            )
+        ex_id = _example_task_id_from_token(first_tok)
+        return (
+            f"{loc}: invalid task heading format: unsupported task ID {first_tok!r} and missing ': <title>'{extra_note} "
+            f"(expected <A-Z><number>: <title>, e.g. {ex_id}: Task title): {display_line}"
+        )
 
     if re.match(rf"^{STATUS_EMOJI_PAT}(?:\s|\Z)", rest):
+        ind_note_m = f" and leading indentation ({lead_ws!r})" if has_indent else ""
         return (
-            f"{loc}: invalid task heading format: missing [<STATUS>] token "
-            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+            f"{loc}: invalid task heading format: missing [<STATUS>] token{ind_note_m} "
+            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
+        )
+    if has_indent:
+        return (
+            f"{loc}: invalid task heading format: leading indentation ({lead_ws!r}) before '{actual_prefix}' "
+            f"(task headings must start at column 0; expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' "
+            f"with <ID> matching <A-Z><number>): {display_line}"
         )
     return (
         f"{loc}: invalid task heading format "
-        f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+        f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
     )
 
 
@@ -2321,6 +2412,10 @@ def scan_unparsed_task_file_errors(base_dir: Path) -> list[str]:
 
 def scan_read_view_task_file_errors(base_dir: Path) -> list[str]:
     todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    cache = _ACTIVE_DISCOVERY
+    cache_key = (todo_path.resolve(), arch_path.resolve()) if cache is not None else None
+    if cache is not None and cache_key in cache.read_view_errors:
+        return list(cache.read_view_errors[cache_key])
     errors: list[str] = []
     for p, is_arch in ((todo_path, False), (arch_path, True)):
         if not p.is_file():
@@ -2340,6 +2435,8 @@ def scan_read_view_task_file_errors(base_dir: Path) -> list[str]:
                 errors.append(ev[4])
             elif kind in ("malformed_heading", "orphan_line"):
                 errors.append(ev[2])
+    if cache is not None and cache_key is not None:
+        cache.read_view_errors[cache_key] = list(errors)
     return errors
 
 
@@ -2381,6 +2478,7 @@ def validate_all(
         elif fname == arch_fname and status not in ("DONE", "CANCELED"):
             errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
 
+    compact_in_active_prefixes: set[str] = set()
     for p, is_arch in ((todo_path, False), (arch_path, True)):
         if not p.is_file():
             continue
@@ -2396,6 +2494,7 @@ def validate_all(
                 raw_head, base_title, note_val, _, _ = _split_compact_tail_parts(raw_tail)
                 _record_header(fname, lineno, emoji, status, tid, raw_tail, base_title, note_val, True, raw_head=raw_head)
             elif kind == "compact_in_active":
+                compact_in_active_prefixes.add(f"{fname}:{ev[1]}: ")
                 errors.append(ev[4])
             elif kind in ("malformed_heading", "orphan_line"):
                 errors.append(ev[2])
@@ -2437,7 +2536,12 @@ def validate_all(
                             f"{fname}:{lineno + offset}: active task {tid} [{t_status}] retains completion date note "
                             f"'> - **Note:** {meta_note}' (move it back to {arch_fname} or clear the stale note)"
                         )
-            errors.extend(validate_task_section_markdown(sec.splitlines(), tid=tid, fname=fname, start_lineno=lineno))
+            for md_err in validate_task_section_markdown(sec.splitlines(), tid=tid, fname=fname, start_lineno=lineno):
+                if "has disallowed compact task entry " in md_err and any(
+                    md_err.startswith(pref) for pref in compact_in_active_prefixes
+                ):
+                    continue
+                errors.append(md_err)
 
     errors.extend(_validate_task_dependency_graph(
         base_dir, todo_path, arch_path, parsed_by_path, set(seen_ids.keys()), explicit_dir=explicit_dir,
@@ -3701,13 +3805,20 @@ def format_blocked_dependents_summary(
 def _order_active_tasks(
     active_tasks: list[dict[str, object]],
     base_dir: Path | None = None,
-    promote_id: str | None = None,
+    promote_id: str | list[str] | tuple[str, ...] | None = None,
     ready_statuses: frozenset[str] | None = None,
     explicit_dir: str | None = None,
 ) -> list[dict[str, object]]:
     if not active_tasks:
         return []
-    target = promote_id.strip().upper() if promote_id else None
+    if isinstance(promote_id, str):
+        prom_list = [promote_id.strip().upper()] if promote_id.strip() else []
+    elif promote_id:
+        prom_list = [str(x).strip().upper() for x in promote_id if str(x).strip()]
+    else:
+        prom_list = []
+    prom_rank = {tid: rank for rank, tid in enumerate(prom_list)}
+    unpromoted_rank = len(prom_list)
     task_by_id: dict[str, int] = {}
     for idx, t in enumerate(active_tasks):
         tid = str(t["id"]).upper()
@@ -3765,7 +3876,7 @@ def _order_active_tasks(
 
         def _key(idx: int) -> tuple[int, int, int]:
             is_blk = 1 if (use_ready and blocked_flags[idx]) else 0
-            prom = 0 if (target and str(active_tasks[idx]["id"]).upper() == target) else 1
+            prom = prom_rank.get(str(active_tasks[idx]["id"]).upper(), unpromoted_rank)
             return (is_blk, prom, idx)
 
         avail = [_key(idx) for idx in bucket_indices if in_degree[idx] == 0]
@@ -5976,8 +6087,17 @@ def cmd_show(
     p_res = base_dir.resolve()
     struct_errs = scan_read_view_task_file_errors(p_res)
     if struct_errs:
+        need_lbl = (
+            project_label is not None
+            and context_dir is not None
+            and (
+                _project_dir_path(base_dir) != _project_dir_path(context_dir)
+                or active_task_path(base_dir).resolve() != active_task_path(context_dir).resolve()
+            )
+        )
+        lbl_pref = f"[{project_label}] " if need_lbl else ""
         for e in struct_errs:
-            sys.stderr.write(f"ERROR: {e}\n")
+            sys.stderr.write(f"ERROR: {lbl_pref}{e}\n")
         return 1
     shared = _ACTIVE_DISCOVERY
     task_cache: dict[Path, dict[str, dict[str, object]]] = (
@@ -6827,7 +6947,8 @@ def cmd_workspace_list(
 @_discovery_scoped
 def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
     b_res = base_dir.resolve()
-    if has_todo_projects_config(b_res, explicit_dir=explicit_dir):
+    is_ws = has_todo_projects_config(b_res, explicit_dir=explicit_dir)
+    if is_ws:
         ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
         ws_res = ws_root.resolve()
         projects = resolve_workspace_chain_projects(b_res, ws_res)
@@ -6838,6 +6959,21 @@ def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
     if not projects:
         sys.stdout.write(f"No todo projects found under {header_root}\n")
         return 0
+    if is_ws:
+        ws_struct_errs: list[tuple[str, str]] = []
+        for name, proj_dir in projects:
+            for e in scan_read_view_task_file_errors(proj_dir.resolve()):
+                ws_struct_errs.append((name, e))
+        if ws_struct_errs:
+            for name, e in ws_struct_errs:
+                sys.stderr.write(f"ERROR [{name}]: {e}\n")
+            return 1
+    else:
+        struct_errs = scan_read_view_task_file_errors(b_res)
+        if struct_errs:
+            for e in struct_errs:
+                sys.stderr.write(f"ERROR: {e}\n")
+            return 1
     sys.stdout.write(f"Workspace: {header_root} ({len(projects)} project(s))\n")
     term_width = _get_terminal_columns()
     for name, proj_dir in projects:
@@ -7882,6 +8018,7 @@ def _clear_active_discovery_task_caches() -> None:
         _ACTIVE_DISCOVERY.file_tasks.clear()
         _ACTIVE_DISCOVERY.task_maps.clear()
         _ACTIVE_DISCOVERY.chain_dags.clear()
+        _ACTIVE_DISCOVERY.read_view_errors.clear()
 
 
 def _write_task_file_bytes(path: Path, content: bytes) -> None:
@@ -8077,7 +8214,7 @@ def _git_commit_todo(base_dir: Path, commit_msg: str, quiet: bool = False) -> No
 
 def _sort_todo_file(
     todo_path: Path,
-    promote_id: str | None = None,
+    promote_id: str | list[str] | tuple[str, ...] | None = None,
     base_dir: Path | None = None,
     explicit_dir: str | None = None,
 ) -> None:
@@ -8114,14 +8251,19 @@ class _MutationTransaction:
         explicit_dir: str | None = None,
         *,
         check_existing: bool = True,
+        multi_target: bool = False,
     ) -> None:
         self.context_dir = context_dir
         self.context_proj_dir = _project_dir_path(context_dir)
+        self.context_act_path = active_task_path(context_dir).resolve()
         self.explicit_dir = explicit_dir
         self.check_existing = check_existing
+        self.multi_target = multi_target
+        self._ws_root: Path | None = None
         self.snapshots: dict[Path, tuple[bool, bytes]] = {}
         self.target_dirs: list[tuple[Path, str | None]] = []
         self._seen_targets: set[tuple[Path, Path]] = set()
+        self.promoted_by_dir: dict[tuple[Path, Path], list[str]] = {}
         self.stdout_lines: list[str] = []
         self.commits: list[tuple[Path, str, bool]] = []
         self.satisfied_transitions: list[tuple[Path, str, Path | None, str | None]] = []
@@ -8130,6 +8272,36 @@ class _MutationTransaction:
         if _project_dir_path(tdir) == self.context_proj_dir:
             return self.explicit_dir
         return str(_project_dir_path(tdir))
+
+    def _target_key(self, tdir: Path) -> tuple[Path, Path]:
+        return (_project_dir_path(tdir), active_task_path(tdir).resolve())
+
+    def _should_label_dir(self, tdir: Path) -> bool:
+        if self.multi_target or len(self.target_dirs) > 1:
+            return True
+        if _project_dir_path(tdir) != self.context_proj_dir:
+            return True
+        return active_task_path(tdir).resolve() != self.context_act_path
+
+    def format_dir_errors(self, tdir: Path, errs: list[str]) -> list[str]:
+        if not errs or not self._should_label_dir(tdir):
+            return list(errs)
+        if self._ws_root is None:
+            self._ws_root = _workspace_root_cached(
+                self.context_dir, explicit_dir=self.explicit_dir
+            ).resolve()
+        plabel = project_display_name(tdir, self._ws_root, self.context_dir)
+        return [f"[{plabel}] {e}" for e in errs]
+
+    def record_promote(self, tdir: Path, tid: str | None) -> None:
+        if not tid:
+            return
+        norm = tid.strip().upper()
+        if not norm:
+            return
+        bucket = self.promoted_by_dir.setdefault(self._target_key(tdir), [])
+        if norm not in bucket:
+            bucket.append(norm)
 
     def prepare_dir(self, tdir: Path) -> list[str]:
         act_p, arch_p = task_file_pair_for_dir(tdir)
@@ -8143,7 +8315,7 @@ class _MutationTransaction:
         if self.check_existing:
             errs = scan_unparsed_task_file_errors(tdir)
             if errs:
-                return errs
+                return self.format_dir_errors(tdir, errs)
         t_key = (_project_dir_path(tdir), act_p.resolve())
         if t_key not in self._seen_targets:
             self._seen_targets.add(t_key)
@@ -8167,11 +8339,13 @@ class _MutationTransaction:
         commit: bool = False,
         promote_id: str | None = None,
     ) -> int:
-        for idx, (tdir, eff_explicit) in enumerate(self.target_dirs):
-            prom = promote_id if (idx == 0 and len(self.target_dirs) == 1) else None
+        if promote_id and len(self.target_dirs) == 1:
+            self.record_promote(self.target_dirs[0][0], promote_id)
+        for tdir, eff_explicit in self.target_dirs:
+            prom_ids = self.promoted_by_dir.get(self._target_key(tdir)) or None
             _sort_todo_file(
                 active_task_path(tdir),
-                promote_id=prom,
+                promote_id=prom_ids,
                 base_dir=tdir,
                 explicit_dir=eff_explicit,
             )
@@ -8179,7 +8353,7 @@ class _MutationTransaction:
         for tdir, eff_explicit in self.target_dirs:
             errs, _ = validate_all(tdir, explicit_dir=eff_explicit)
             if errs:
-                all_errors.extend(errs)
+                all_errors.extend(self.format_dir_errors(tdir, errs))
         if all_errors:
             self.rollback()
             for e in all_errors:
@@ -8229,48 +8403,34 @@ def _run_target_batch_transaction(
 ) -> int:
     targets = _dedup_targets(targets)
     tx_ctx = base_dir if base_dir is not None else (targets[0][0] if targets else resolve_target_dir(explicit_dir))
-    tx = _MutationTransaction(tx_ctx, explicit_dir=explicit_dir)
-    seen_dirs: set[Path] = set()
+    unique_dir_keys = {
+        (_project_dir_path(tdir), active_task_path(tdir).resolve()) for tdir, _ in targets
+    }
+    tx = _MutationTransaction(
+        tx_ctx,
+        explicit_dir=explicit_dir,
+        multi_target=(len(unique_dir_keys) > 1),
+    )
+    seen_dirs: set[tuple[Path, Path]] = set()
+    pre_all_errs: list[str] = []
     for tdir, _ in targets:
-        res_dir = tdir.resolve()
-        if res_dir not in seen_dirs:
-            seen_dirs.add(res_dir)
+        d_key = (_project_dir_path(tdir), active_task_path(tdir).resolve())
+        if d_key not in seen_dirs:
+            seen_dirs.add(d_key)
             _sync_upstream(tdir)
             pre_errs = tx.prepare_dir(tdir)
             if pre_errs:
-                for e in pre_errs:
-                    sys.stderr.write(f"ERROR: {e}\n")
-                return 1
+                pre_all_errs.extend(pre_errs)
+    if pre_all_errs:
+        for e in pre_all_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
     for tdir, tid in targets:
         rc = step_fn(tx, tdir, tid)
         if rc != 0:
             tx.rollback()
             return rc
     return tx.finalize(commit=commit)
-
-
-def _finalize_mutation(
-    base_dir: Path,
-    commit_msg: str,
-    commit: bool = False,
-    promote_id: str | None = None,
-    quiet: bool = False,
-    explicit_dir: str | None = None,
-) -> int:
-    _sort_todo_file(
-        active_task_path(base_dir),
-        promote_id=promote_id,
-        base_dir=base_dir,
-        explicit_dir=explicit_dir,
-    )
-    errors, _ = validate_all(base_dir, explicit_dir=explicit_dir)
-    if errors:
-        for e in errors:
-            sys.stderr.write(f"ERROR: {e}\n")
-        return 1
-    if _commit_enabled(commit):
-        _git_commit_todo(base_dir, commit_msg, quiet=quiet)
-    return 0
 
 
 def cmd_init(
@@ -8634,6 +8794,25 @@ def _extract_and_remove_task(
     return found_info, rem_text
 
 
+def _parse_single_archive_section(section_text: str, filename: str) -> dict[str, object]:
+    clean_sec = section_text.rstrip()
+    if not clean_sec:
+        raise ValueError(f"{filename}:1: empty archive task section")
+    sec_lines = clean_sec.splitlines()
+    m_head = HEADING_RE.match(sec_lines[0]) or COMPACT_ARCHIVE_LINE_RE.match(sec_lines[0])
+    tid_hint = m_head.group(3) if m_head else "?"
+    md_errs = validate_task_section_markdown(sec_lines, tid=tid_hint, fname=filename, start_lineno=1)
+    if md_errs:
+        raise ValueError(md_errs[0])
+    unparsed = scan_unparsed_text_errors(clean_sec, filename, is_archive=True)
+    if unparsed:
+        raise ValueError(unparsed[0])
+    parsed = parse_tasks_in_text(clean_sec, filename)
+    if len(parsed) != 1 or str(parsed[0]["section"]).rstrip() != clean_sec:
+        raise ValueError(f"{filename}:1: task {tid_hint} section contains unparsed or card-splitting lines")
+    return parsed[0]
+
+
 def _insert_task_section(file_path: Path, section_lines: list[str], prepend: bool = False) -> None:
     new_sec = "\n".join(section_lines).rstrip()
     is_arch = is_archive_task_file(file_path.parent, file_path.name) or _is_archive_filename(file_path.name)
@@ -8646,7 +8825,7 @@ def _insert_task_section(file_path: Path, section_lines: list[str], prepend: boo
         if not new_sec and not existing.strip():
             _write_task_file(file_path, "")
             return
-        new_tasks = parse_tasks_in_text(new_sec, file_path.name) if new_sec else []
+        new_tasks = [_parse_single_archive_section(new_sec, file_path.name)] if new_sec else []
         old_tasks = parse_tasks_in_text(existing, file_path.name) if existing.strip() else []
         combined = [*new_tasks, *old_tasks] if prepend else [*old_tasks, *new_tasks]
         _write_task_file(file_path, _serialize_archive_tasks(combined, base_dir=file_path.parent))
@@ -8830,9 +9009,22 @@ def cmd_transition(
         final_status, tid, base_title,
         depends_clauses=old_deps, note=final_note, extra_meta_lines=extra_meta, body_lines=old_prose,
     )
-    if _reject_invalid_section_markdown(
-        sec_lines, tid=tid, fname=source_file, start_lineno=int(found.get("line", 1)),  # type: ignore[arg-type]
-    ):
+    start_line = int(found.get("line", 1))  # type: ignore[arg-type]
+    sec_md_errs = validate_task_section_markdown(
+        sec_lines, tid=tid, fname=source_file, start_lineno=start_line,
+    )
+    if sec_md_errs:
+        if note is None:
+            orig_md_errs = validate_task_section_markdown(
+                str(found_task.get("section", "")).splitlines(),
+                tid=tid,
+                fname=source_file,
+                start_lineno=start_line,
+            )
+            if orig_md_errs:
+                sec_md_errs = orig_md_errs
+        for err in sec_md_errs:
+            sys.stderr.write(f"ERROR: {err}\n")
         return 1
 
     if require_reopenable or (is_reopenable and reopen):
@@ -8851,18 +9043,12 @@ def cmd_transition(
         src_tasks = parse_tasks_in_text(read_if_exists(src_path), source_file)
         new_sec_str = "\n".join(sec_lines)
         if source_file == arch_fname:
-            new_parsed = parse_tasks_in_text(new_sec_str, source_file)
-            rep_tasks = [(new_parsed[0] if new_parsed else st) if str(st["id"]).upper() == target else st for st in src_tasks]
+            new_arch_task = _parse_single_archive_section(new_sec_str, source_file)
+            rep_tasks = [new_arch_task if str(st["id"]).upper() == target else st for st in src_tasks]
             _write_task_file(src_path, _serialize_archive_tasks(rep_tasks, base_dir=base_dir))
         else:
             replaced_secs = [new_sec_str if str(st["id"]).upper() == target else str(st["section"]) for st in src_tasks]
             _write_task_file(src_path, _join_card_sections(replaced_secs))
-        _sort_todo_file(
-            act_p,
-            promote_id=None,
-            base_dir=base_dir,
-            explicit_dir=tx.effective_explicit_dir(base_dir),
-        )
         tx.stdout_lines.append(f"{prog}: updated {target} -> [{final_status}] in {source_file}\n")
         tx.commits.append((base_dir, commit_msg, False))
         if cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
@@ -8876,12 +9062,7 @@ def cmd_transition(
         prepend=(dest_file == arch_fname or (effective_promote_top and dest_file == act_fname)),
     )
     prom_id = target if effective_promote_top and dest_file == act_fname else None
-    _sort_todo_file(
-        act_p,
-        promote_id=prom_id,
-        base_dir=base_dir,
-        explicit_dir=tx.effective_explicit_dir(base_dir),
-    )
+    tx.record_promote(base_dir, prom_id)
     if dest_file == source_file:
         if effective_promote_top:
             tx.stdout_lines.append(f"{prog}: promoted {target} ([{final_status}]) to top of {dest_file}\n")
@@ -8892,7 +9073,7 @@ def cmd_transition(
     tx.commits.append((base_dir, commit_msg, False))
     if cur_status not in SATISFIED_STATUSES and final_status in SATISFIED_STATUSES:
         tx.satisfied_transitions.append((base_dir, tid, context_dir, explicit_dir))
-    return tx.finalize(commit=commit, promote_id=prom_id) if own_tx else 0
+    return tx.finalize(commit=commit) if own_tx else 0
 
 
 def cmd_transition_batch(
@@ -9350,8 +9531,9 @@ def cmd_add(
         tx.stdout_lines.append(f"{tid}\n")
     else:
         tx.stdout_lines.append(f"{prog}: added {tid} ([{status}]) to {act_p.name}\n")
+    tx.record_promote(base_dir, tid if prepend else None)
     tx.commits.append((base_dir, f"Add task {tid}: {base_title}", quiet))
-    return tx.finalize(commit=commit, promote_id=(tid if prepend else None))
+    return tx.finalize(commit=commit)
 
 
 def cmd_edit(
@@ -9557,22 +9739,17 @@ def _edit_single_task(
 
         new_sec_str = "\n".join(new_sec)
         if fname == arch_fname or _is_archive_filename(fname):
-            new_parsed = parse_tasks_in_text(new_sec_str, fname)
-            updated_tasks = [(new_parsed[0] if new_parsed else item) if idx == target_idx else item for idx, item in enumerate(tasks)]
+            new_arch_task = _parse_single_archive_section(new_sec_str, fname)
+            updated_tasks = [new_arch_task if idx == target_idx else item for idx, item in enumerate(tasks)]
             _write_task_file(p, _serialize_archive_tasks(updated_tasks, base_dir=base_dir))
         else:
             updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
             _write_task_file(p, _join_card_sections(updated_secs))
         prom_id = tid if promote_top and fname == act_fname else None
-        _sort_todo_file(
-            act_p,
-            promote_id=prom_id,
-            base_dir=base_dir,
-            explicit_dir=tx.effective_explicit_dir(base_dir),
-        )
+        tx.record_promote(base_dir, prom_id)
         tx.stdout_lines.append(f"{prog}: updated task {tid} in {fname}\n")
         tx.commits.append((base_dir, f"Update task {tid}: {final_title}", False))
-        return tx.finalize(commit=commit, promote_id=prom_id) if own_tx else 0
+        return tx.finalize(commit=commit) if own_tx else 0
 
     sys.stderr.write(f"{prog}: task {target!r} not found in TODO*.md under {base_dir}\n")
     return 1
@@ -9674,18 +9851,12 @@ def _append_single_task(
             return 1
         new_sec_str = "\n".join(new_sec)
         if is_archive_task_file(base_dir, fname) or _is_archive_filename(fname):
-            new_parsed = parse_tasks_in_text(new_sec_str, fname)
-            updated_tasks = [(new_parsed[0] if new_parsed else item) if idx == target_idx else item for idx, item in enumerate(tasks)]
+            new_arch_task = _parse_single_archive_section(new_sec_str, fname)
+            updated_tasks = [new_arch_task if idx == target_idx else item for idx, item in enumerate(tasks)]
             _write_task_file(p, _serialize_archive_tasks(updated_tasks, base_dir=base_dir))
         else:
             updated_secs = [new_sec_str if idx == target_idx else str(item["section"]) for idx, item in enumerate(tasks)]
             _write_task_file(p, _join_card_sections(updated_secs))
-        _sort_todo_file(
-            active_task_path(base_dir),
-            promote_id=None,
-            base_dir=base_dir,
-            explicit_dir=tx.effective_explicit_dir(base_dir),
-        )
         tx.stdout_lines.append(f"{prog}: appended to {target} in {fname}\n")
         tx.commits.append((base_dir, f"Append to task {target}: {base_title}", False))
         return tx.finalize(commit=commit) if own_tx else 0
@@ -9877,14 +10048,17 @@ def cmd_rename(
             by_dir.append((tdir, dir_map[res_dir]))
         dir_map[res_dir].append((old_up, target_up))
 
-    tx = _MutationTransaction(base_dir, explicit_dir=explicit_dir)
+    tx = _MutationTransaction(base_dir, explicit_dir=explicit_dir, multi_target=(len(by_dir) > 1))
+    pre_all_errs: list[str] = []
     for tdir, _ in by_dir:
         _sync_upstream(tdir)
         pre_errs = tx.prepare_dir(tdir)
         if pre_errs:
-            for e in pre_errs:
-                sys.stderr.write(f"ERROR: {e}\n")
-            return 1
+            pre_all_errs.extend(pre_errs)
+    if pre_all_errs:
+        for e in pre_all_errs:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 1
 
     resolved_batches: list[tuple[Path, list[tuple[str, str]], dict[str, str]]] = []
     for tdir, pairs in by_dir:
@@ -10645,15 +10819,24 @@ def _show_tasks(
             )
         matched: list[tuple[Path, dict[str, object]]] = []
         pat = compile_search_pattern(search) if search is not None else None
-        for ref in refs:
-            tdir, tid = resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir)
+        resolved_refs = [
+            resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in refs
+        ]
+        multi_bundle_dirs = len({_project_dir_path(td) for td, _ in resolved_refs}) > 1
+        for tdir, tid in resolved_refs:
             p_res = tdir.resolve()
-            struct_errs = scan_read_view_task_file_errors(p_res)
-            if struct_errs:
-                for e in struct_errs:
-                    sys.stderr.write(f"ERROR: {e}\n")
-                return 1
             plabel = project_display_name(p_res, ws_root, ctx_res)
+            struct_errs = scan_read_view_task_file_errors(tdir)
+            if struct_errs:
+                need_lbl = (
+                    multi_bundle_dirs
+                    or _project_dir_path(tdir) != _project_dir_path(ctx_res)
+                    or active_task_path(tdir).resolve() != active_task_path(ctx_res).resolve()
+                )
+                lbl_pref = f"[{plabel}] " if need_lbl else ""
+                for e in struct_errs:
+                    sys.stderr.write(f"ERROR: {lbl_pref}{e}\n")
+                return 1
             t_map = {str(t["id"]).upper(): t for t in collect_all_tasks(p_res)}
             t = t_map.get(tid.strip().upper())
             if t is None:
@@ -11931,21 +12114,45 @@ def _dispatch(argv: list[str] | None = None) -> int:
                     else:
                         explicit_refs.append(tok)
 
+            is_orch_rev = is_orchestrator_project(base_dir, explicit_dir=explicit_dir)
             if proj_dirs_for_review:
                 scan_dirs = proj_dirs_for_review
-            elif is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
+            elif is_orch_rev:
                 ws_root_rev = resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
                 scan_dirs = [p_dir for _, p_dir in resolve_workspace_chain_projects(base_dir, ws_root_rev)] or [base_dir]
             else:
                 scan_dirs = [base_dir]
 
             if wants_review_batch:
+                base_proj_dir = _project_dir_path(base_dir)
+                base_act_res = active_task_path(base_dir).resolve()
+                label_rev_dirs = (
+                    is_orch_rev
+                    or len(scan_dirs) > 1
+                    or any(
+                        _project_dir_path(d) != base_proj_dir
+                        or active_task_path(d).resolve() != base_act_res
+                        for d in scan_dirs
+                    )
+                )
+                ws_rev_err = (
+                    resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
+                    if label_rev_dirs
+                    else None
+                )
+                rev_errs: list[str] = []
                 for s_dir in scan_dirs:
                     unparsed_rev = scan_unparsed_task_file_errors(s_dir)
                     if unparsed_rev:
-                        for e in unparsed_rev:
-                            sys.stderr.write(f"ERROR: {e}\n")
-                        return 1
+                        if label_rev_dirs and ws_rev_err is not None:
+                            plabel = project_display_name(s_dir, ws_rev_err, base_dir)
+                            rev_errs.extend(f"[{plabel}] {e}" for e in unparsed_rev)
+                        else:
+                            rev_errs.extend(unparsed_rev)
+                if rev_errs:
+                    for e in rev_errs:
+                        sys.stderr.write(f"ERROR: {e}\n")
+                    return 1
             targets: list[tuple[Path, str]] = []
             if wants_review_batch and not explicit_refs:
                 for s_dir in scan_dirs:

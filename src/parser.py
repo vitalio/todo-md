@@ -826,6 +826,25 @@ def validate_task_section_markdown(
                             f"(use '####' or deeper for body subheadings): {line.strip()}"
                         )
                         continue
+                    if HR_DIVIDER_RE.match(line):
+                        errors.append(
+                            f"{fname}:{lineno}: task {tid} has disallowed '{line.strip()}' card divider in task body "
+                            f"('---' terminates task cards; wrap literal dividers in a fenced code block): {line.strip()}"
+                        )
+                        continue
+                    cm_body = COMPACT_ARCHIVE_LINE_RE.match(line)
+                    if cm_body:
+                        errors.append(
+                            f"{fname}:{lineno}: task {tid} has disallowed compact task entry {cm_body.group(3)} in task body "
+                            f"('- <emoji> [<STATUS>] <ID>: <title>' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"
+                        )
+                        continue
+                    if is_malformed_task_heading_candidate(line, allow_compact=True, at_top_level=False):
+                        errors.append(
+                            f"{fname}:{lineno}: task {tid} has disallowed archive-heading bullet in task body "
+                            f"('- <emoji> [<STATUS>] ...' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"
+                        )
+                        continue
                 check_text = line
             non_fence_lines.append((offset, lineno, check_text))
 
@@ -879,7 +898,11 @@ def validate_task_section_markdown(
 
 
 _HEADING_DIAG_EB_RE = re.compile(
-    rf"^(?:({STATUS_EMOJI_PAT})\s+|([^\x00-\x7f]+)\s+|())(?:`?\[([^\]\r\n]*)\]`?)(?:\s*(.*))?\Z"
+    rf"^(?:(?P<known_emoji>{STATUS_EMOJI_PAT})(?P<ws_emoji>\s*)"
+    rf"|(?P<unknown_emoji>[^\x00-\x7f]+)(?P<ws_unknown>\s*)"
+    rf"|())"
+    rf"(?P<status_tok>`?\[(?P<status>[^\]\r\n]*)\]`?)"
+    rf"(?:(?P<ws_status>\s*)(?P<tail>.*))?\Z"
 )
 
 
@@ -899,83 +922,130 @@ def diagnose_malformed_task_heading(
     is_archive: bool = False,
 ) -> str:
     loc = f"{fname}:{lineno}"
-    raw = line.strip()
-    is_bullet = line.lstrip().startswith("-")
+    raw_rstrip = line.rstrip("\r\n")
+    stripped = raw_rstrip.lstrip()
+    lead_ws = raw_rstrip[: len(raw_rstrip) - len(stripped)]
+    has_indent = bool(lead_ws)
+    display_line = raw_rstrip if has_indent else raw_rstrip.strip()
+    is_bullet = stripped.startswith("-")
     if is_bullet and not is_archive:
-        mb_act = _ARCHIVE_LINE_CAND_RE.match(line)
-        rest_act = mb_act.group(1) if mb_act else ""
+        mb_act = _TOP_ARCHIVE_LINE_CAND_RE.match(raw_rstrip)
+        rest_act = mb_act.group(2) if mb_act else ""
         m_act_eb = _HEADING_DIAG_EB_RE.match(rest_act)
-        if m_act_eb and m_act_eb.group(5) and ":" in m_act_eb.group(5):
-            id_cand_act = m_act_eb.group(5).split(":", 1)[0].strip()
-            if id_cand_act and not re.fullmatch(r"[A-Z]\d+", id_cand_act):
-                ex_act = _example_task_id_from_token(id_cand_act)
-                return (
-                    f"{loc}: invalid task heading format: compact single-line entry and unsupported task ID "
-                    f"{id_cand_act!r} in {fname} (expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching "
-                    f"<A-Z><number>, e.g. {ex_act}): {raw}"
-                )
+        ind_note_act = f" and leading indentation ({lead_ws!r})" if has_indent else ""
+        if m_act_eb:
+            act_tail = (m_act_eb.group("tail") or "").strip()
+            if ":" in act_tail:
+                id_cand_act = act_tail.split(":", 1)[0].strip()
+                if id_cand_act and not re.fullmatch(r"[A-Z]\d+", id_cand_act):
+                    ex_act = _example_task_id_from_token(id_cand_act)
+                    return (
+                        f"{loc}: invalid task heading format: compact single-line entry and unsupported task ID "
+                        f"{id_cand_act!r}{ind_note_act} in {fname} (expected '### <emoji> [<STATUS>] <ID>: <title>' "
+                        f"with <ID> matching <A-Z><number>, e.g. {ex_act}): {display_line}"
+                    )
         return (
-            f"{loc}: invalid task heading format: compact single-line task entry is not allowed in {fname} "
-            f"(use '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+            f"{loc}: invalid task heading format: compact single-line task entry{ind_note_act} is not allowed in {fname} "
+            f"(use '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
         )
 
     if is_bullet:
-        mb = _ARCHIVE_LINE_CAND_RE.match(line)
+        mb = _TOP_ARCHIVE_LINE_CAND_RE.match(raw_rstrip)
         lead_tok = "-"
-        rest = mb.group(1) if mb else ""
+        actual_prefix = "-"
+        lead_gap = (mb.group(1) or "") if mb else ""
+        rest = (mb.group(2) or "").strip() if mb else ""
     else:
-        mh = _TOP_HEADING_PREFIX_RE.match(line)
+        mh = _TOP_HEADING_PREFIX_RE.match(raw_rstrip)
         hashes = mh.group(1) if mh else "###"
-        rest = (mh.group(2) or "").strip() if mh else ""
+        actual_prefix = hashes
+        lead_gap = (mh.group(2) or "") if mh else " "
+        rest = (mh.group(3) or "").strip() if mh else ""
         if hashes not in ("#", "###"):
+            ind_note_h = f" and leading indentation ({lead_ws!r})" if has_indent else ""
             return (
-                f"{loc}: invalid task heading format: unsupported '{hashes}' heading level "
-                f"(expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+                f"{loc}: invalid task heading format: unsupported '{hashes}' heading level{ind_note_h} "
+                f"(expected '### <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
             )
         lead_tok = "###"
 
     if not rest:
+        if has_indent:
+            return (
+                f"{loc}: invalid task heading format: leading indentation ({lead_ws!r}) before '{actual_prefix}' "
+                f"(task headings must start at column 0; expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' "
+                f"with <ID> matching <A-Z><number>): {display_line}"
+            )
         return (
             f"{loc}: invalid task heading format "
-            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
         )
 
     m_eb = _HEADING_DIAG_EB_RE.match(rest)
     if m_eb:
-        known_emoji, unknown_emoji, _, raw_status, raw_tail = m_eb.groups()
-        tail = (raw_tail or "").strip()
+        known_emoji = m_eb.group("known_emoji")
+        ws_emoji = m_eb.group("ws_emoji") or ""
+        unknown_emoji = m_eb.group("unknown_emoji")
+        ws_unknown = m_eb.group("ws_unknown") or ""
+        raw_status = m_eb.group("status") or ""
+        ws_status = m_eb.group("ws_status") or ""
+        raw_tail = m_eb.group("tail") or ""
+        tail = raw_tail.strip()
         st_clean = raw_status.strip()
         st_up = st_clean.upper()
         if st_up not in VALID_STATUSES:
             return (
                 f"{loc}: invalid task heading format: unknown status [{st_clean}] "
-                f"(expected one of {', '.join(VALID_STATUSES)}): {raw}"
+                f"(expected one of {', '.join(VALID_STATUSES)}): {display_line}"
             )
         if st_clean != st_up:
             return (
-                f"{loc}: invalid task heading format: status [{st_clean}] must be uppercase [{st_up}]: {raw}"
+                f"{loc}: invalid task heading format: status [{st_clean}] must be uppercase [{st_up}]: {display_line}"
+            )
+        if raw_status != st_clean:
+            return (
+                f"{loc}: invalid task heading format: unexpected whitespace inside [{raw_status}] "
+                f"(expected [{st_up}]): {display_line}"
             )
         exp_emoji = VALID_STATUSES[st_up]
         if unknown_emoji:
+            ws_u_note = f" and missing space between {unknown_emoji} and [{st_up}]" if not ws_unknown else ""
             return (
-                f"{loc}: invalid task heading format: invalid status emoji {unknown_emoji} for [{st_up}] "
-                f"(expected {exp_emoji}): {raw}"
+                f"{loc}: invalid task heading format: invalid status emoji {unknown_emoji} for [{st_up}]{ws_u_note} "
+                f"(expected {exp_emoji}): {display_line}"
             )
         if not known_emoji:
             return (
                 f"{loc}: invalid task heading format: missing status emoji {exp_emoji} before [{st_up}] "
-                f"(expected '{lead_tok} {exp_emoji} [{st_up}] <ID>: <title>'): {raw}"
+                f"(expected '{lead_tok} {exp_emoji} [{st_up}] <ID>: <title>'): {display_line}"
             )
         norm_em = "⏸️" if known_emoji.startswith("⏸") else known_emoji
-        emoji_note = (
-            f" and mismatched emoji {known_emoji} for status [{st_up}] (expected {exp_emoji})"
+        emoji_msg = (
+            f"mismatched emoji {known_emoji} for status [{st_up}] (expected {exp_emoji})"
             if norm_em != exp_emoji
             else ""
         )
+        ws_issues: list[str] = []
+        if has_indent:
+            ws_issues.append(
+                f"leading indentation ({lead_ws!r}) before '{actual_prefix}' (task headings must start at column 0)"
+            )
+        if not lead_gap:
+            ws_issues.append(f"missing space after '{actual_prefix}'")
+        needs_ws_after_status = bool(tail) and not tail.startswith(":") and not ws_status
+        if not ws_emoji and needs_ws_after_status:
+            ws_issues.append(f"missing space between {known_emoji} and [{st_up}] and after [{st_up}]")
+        elif not ws_emoji:
+            ws_issues.append(f"missing space between {known_emoji} and [{st_up}]")
+        elif needs_ws_after_status:
+            ws_issues.append(f"missing space after [{st_up}]")
+        extra_parts = [*ws_issues, *([emoji_msg] if emoji_msg else [])]
+        extra_note = (" and " + " and ".join(extra_parts)) if extra_parts else ""
+
         if not tail:
             return (
-                f"{loc}: invalid task heading format: missing '<ID>: <title>' after [{st_up}]{emoji_note} "
-                f"(expected <A-Z><number>: <title>, e.g. F1: Task title): {raw}"
+                f"{loc}: invalid task heading format: missing '<ID>: <title>' after [{st_up}]{extra_note} "
+                f"(expected <A-Z><number>: <title>, e.g. F1: Task title): {display_line}"
             )
         if ":" in tail:
             id_part, title_part = tail.split(":", 1)
@@ -983,41 +1053,57 @@ def diagnose_malformed_task_heading(
             title_cand = title_part.strip()
             if not id_cand:
                 return (
-                    f"{loc}: invalid task heading format: missing task ID before ':'{emoji_note} "
-                    f"(expected <A-Z><number>, e.g. F1): {raw}"
+                    f"{loc}: invalid task heading format: missing task ID before ':'{extra_note} "
+                    f"(expected <A-Z><number>, e.g. F1): {display_line}"
                 )
             if not re.fullmatch(r"[A-Z]\d+", id_cand):
                 ex_id = _example_task_id_from_token(id_cand)
                 return (
-                    f"{loc}: invalid task heading format: unsupported task ID {id_cand!r}{emoji_note} "
-                    f"(expected <A-Z><number>, e.g. {ex_id}): {raw}"
+                    f"{loc}: invalid task heading format: unsupported task ID {id_cand!r}{extra_note} "
+                    f"(expected <A-Z><number>, e.g. {ex_id}): {display_line}"
                 )
             if not title_cand:
                 return (
-                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {id_cand}{emoji_note} "
-                    f"(expected '{id_cand}: <title>'): {raw}"
+                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {id_cand}{extra_note} "
+                    f"(expected '{id_cand}: <title>'): {display_line}"
                 )
-        else:
-            first_tok = tail.split()[0]
-            if re.fullmatch(r"[A-Z]\d+", first_tok):
+            if extra_parts:
+                reasons = " and ".join(extra_parts)
                 return (
-                    f"{loc}: invalid task heading format: missing ': <title>' after task ID {first_tok}{emoji_note} "
-                    f"(expected '{first_tok}: <title>'): {raw}"
+                    f"{loc}: invalid task heading format: {reasons} "
+                    f"(expected '{lead_tok} {exp_emoji} [{st_up}] {id_cand}: <title>'): {display_line}"
                 )
-            ex_id = _example_task_id_from_token(first_tok)
             return (
-                f"{loc}: invalid task heading format: unsupported task ID {first_tok!r} and missing ': <title>'{emoji_note} "
-                f"(expected <A-Z><number>: <title>, e.g. {ex_id}: Task title): {raw}"
+                f"{loc}: invalid task heading format "
+                f"(expected '{lead_tok} {exp_emoji} [{st_up}] {id_cand}: <title>'): {display_line}"
             )
+        first_tok = tail.split()[0]
+        if re.fullmatch(r"[A-Z]\d+", first_tok):
+            return (
+                f"{loc}: invalid task heading format: missing ': <title>' after task ID {first_tok}{extra_note} "
+                f"(expected '{first_tok}: <title>'): {display_line}"
+            )
+        ex_id = _example_task_id_from_token(first_tok)
+        return (
+            f"{loc}: invalid task heading format: unsupported task ID {first_tok!r} and missing ': <title>'{extra_note} "
+            f"(expected <A-Z><number>: <title>, e.g. {ex_id}: Task title): {display_line}"
+        )
 
     if re.match(rf"^{STATUS_EMOJI_PAT}(?:\s|\Z)", rest):
+        ind_note_m = f" and leading indentation ({lead_ws!r})" if has_indent else ""
         return (
-            f"{loc}: invalid task heading format: missing [<STATUS>] token "
-            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+            f"{loc}: invalid task heading format: missing [<STATUS>] token{ind_note_m} "
+            f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
+        )
+    if has_indent:
+        return (
+            f"{loc}: invalid task heading format: leading indentation ({lead_ws!r}) before '{actual_prefix}' "
+            f"(task headings must start at column 0; expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' "
+            f"with <ID> matching <A-Z><number>): {display_line}"
         )
     return (
         f"{loc}: invalid task heading format "
-        f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {raw}"
+        f"(expected '{lead_tok} <emoji> [<STATUS>] <ID>: <title>' with <ID> matching <A-Z><number>): {display_line}"
     )
 
 
@@ -1109,6 +1195,10 @@ def scan_unparsed_task_file_errors(base_dir: Path) -> list[str]:
 
 def scan_read_view_task_file_errors(base_dir: Path) -> list[str]:
     todo_path, arch_path = task_file_pair_for_dir(base_dir)
+    cache = _ACTIVE_DISCOVERY
+    cache_key = (todo_path.resolve(), arch_path.resolve()) if cache is not None else None
+    if cache is not None and cache_key in cache.read_view_errors:
+        return list(cache.read_view_errors[cache_key])
     errors: list[str] = []
     for p, is_arch in ((todo_path, False), (arch_path, True)):
         if not p.is_file():
@@ -1128,6 +1218,8 @@ def scan_read_view_task_file_errors(base_dir: Path) -> list[str]:
                 errors.append(ev[4])
             elif kind in ("malformed_heading", "orphan_line"):
                 errors.append(ev[2])
+    if cache is not None and cache_key is not None:
+        cache.read_view_errors[cache_key] = list(errors)
     return errors
 
 
@@ -1169,6 +1261,7 @@ def validate_all(
         elif fname == arch_fname and status not in ("DONE", "CANCELED"):
             errors.append(f"{loc}: non-archived status [{status}] on task {tid} in {arch_fname}")
 
+    compact_in_active_prefixes: set[str] = set()
     for p, is_arch in ((todo_path, False), (arch_path, True)):
         if not p.is_file():
             continue
@@ -1184,6 +1277,7 @@ def validate_all(
                 raw_head, base_title, note_val, _, _ = _split_compact_tail_parts(raw_tail)
                 _record_header(fname, lineno, emoji, status, tid, raw_tail, base_title, note_val, True, raw_head=raw_head)
             elif kind == "compact_in_active":
+                compact_in_active_prefixes.add(f"{fname}:{ev[1]}: ")
                 errors.append(ev[4])
             elif kind in ("malformed_heading", "orphan_line"):
                 errors.append(ev[2])
@@ -1225,7 +1319,12 @@ def validate_all(
                             f"{fname}:{lineno + offset}: active task {tid} [{t_status}] retains completion date note "
                             f"'> - **Note:** {meta_note}' (move it back to {arch_fname} or clear the stale note)"
                         )
-            errors.extend(validate_task_section_markdown(sec.splitlines(), tid=tid, fname=fname, start_lineno=lineno))
+            for md_err in validate_task_section_markdown(sec.splitlines(), tid=tid, fname=fname, start_lineno=lineno):
+                if "has disallowed compact task entry " in md_err and any(
+                    md_err.startswith(pref) for pref in compact_in_active_prefixes
+                ):
+                    continue
+                errors.append(md_err)
 
     errors.extend(_validate_task_dependency_graph(
         base_dir, todo_path, arch_path, parsed_by_path, set(seen_ids.keys()), explicit_dir=explicit_dir,

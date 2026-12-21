@@ -1247,6 +1247,39 @@ class TestCommands(TodoMdTestCase):
         self.assertIn("### ⚪ [NEW] F1: Mismatched emoji card", todo_p.read_text(encoding="utf-8"))
         self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
 
+        # 4. Card-terminating '---' and archive-entry bullets inside bodies are rejected across --add, --edit, --append
+        #    on both TODO.md and TODO_ARCHIVE.md without silent body truncation, while fenced blocks round-trip intact.
+        self._run([str(SCRIPT), "--add", "D", "Archived target", "-b", "Original archive prose."], cwd=str(repo), check=True)
+        self._run([str(SCRIPT), "--done", "D1", "-m", "archived"], cwd=str(repo), check=True)
+        todo_snap = todo_p.read_bytes()
+        arch_snap = arch_p.read_bytes()
+        bad_bodies = [
+            ("Before.\n\n---\n\nDropped tail.", "card divider in task body"),
+            ("Before.\n- ✅ [DONE] F99: Compact bullet\nDropped tail.", "disallowed compact task entry F99 in task body"),
+            ("Before.\n- ✅ [DONE] F27 (Phase 1a): Malformed bullet\nDropped tail.", "disallowed archive-heading bullet in task body"),
+        ]
+        for bad_b, exp_sub in bad_bodies:
+            for mut in (
+                ["--add", "F", "Bad body add", "-b", bad_b],
+                ["--edit", "F1", "-b", bad_b],
+                ["--append", "F1", "-b", bad_b],
+                ["--edit", "D1", "-b", bad_b],
+                ["--append", "D1", "-b", bad_b],
+            ):
+                with self.subTest(mut=mut[:2], target=mut[2], exp=exp_sub):
+                    r_bad = self._run([str(SCRIPT), *mut], cwd=str(repo))
+                    self.assertEqual(r_bad.returncode, 1, msg=r_bad.stdout)
+                    self.assertEqual(r_bad.stdout, "")
+                    self.assertIn(exp_sub, r_bad.stderr)
+                    self.assertEqual(todo_p.read_bytes(), todo_snap)
+                    self.assertEqual(arch_p.read_bytes(), arch_snap)
+
+        fence = chr(96) * 3
+        fenced_body = f"Keep intro.\n\n{fence}markdown\n---\n- ✅ [DONE] F27 (Phase 1a): Sample\n{fence}\n\nKeep outro."
+        self._run([str(SCRIPT), "--edit", "D1", "-b", fenced_body], cwd=str(repo), check=True)
+        self.assertIn("Keep outro.", arch_p.read_text(encoding="utf-8"))
+        self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -275,6 +275,7 @@ class _DiscoveryCache:
         self.file_tasks = {}
         self.task_maps = {}
         self.chain_dags = {}
+        self.read_view_errors = {}
         self.git_blob_tasks = {}
         self.git_recovered_bodies = {}
 

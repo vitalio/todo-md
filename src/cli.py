@@ -624,21 +624,45 @@ def _dispatch(argv: list[str] | None = None) -> int:
                     else:
                         explicit_refs.append(tok)
 
+            is_orch_rev = is_orchestrator_project(base_dir, explicit_dir=explicit_dir)
             if proj_dirs_for_review:
                 scan_dirs = proj_dirs_for_review
-            elif is_orchestrator_project(base_dir, explicit_dir=explicit_dir):
+            elif is_orch_rev:
                 ws_root_rev = resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
                 scan_dirs = [p_dir for _, p_dir in resolve_workspace_chain_projects(base_dir, ws_root_rev)] or [base_dir]
             else:
                 scan_dirs = [base_dir]
 
             if wants_review_batch:
+                base_proj_dir = _project_dir_path(base_dir)
+                base_act_res = active_task_path(base_dir).resolve()
+                label_rev_dirs = (
+                    is_orch_rev
+                    or len(scan_dirs) > 1
+                    or any(
+                        _project_dir_path(d) != base_proj_dir
+                        or active_task_path(d).resolve() != base_act_res
+                        for d in scan_dirs
+                    )
+                )
+                ws_rev_err = (
+                    resolve_workspace_root(base_dir, explicit_dir=explicit_dir).resolve()
+                    if label_rev_dirs
+                    else None
+                )
+                rev_errs: list[str] = []
                 for s_dir in scan_dirs:
                     unparsed_rev = scan_unparsed_task_file_errors(s_dir)
                     if unparsed_rev:
-                        for e in unparsed_rev:
-                            sys.stderr.write(f"ERROR: {e}\n")
-                        return 1
+                        if label_rev_dirs and ws_rev_err is not None:
+                            plabel = project_display_name(s_dir, ws_rev_err, base_dir)
+                            rev_errs.extend(f"[{plabel}] {e}" for e in unparsed_rev)
+                        else:
+                            rev_errs.extend(unparsed_rev)
+                if rev_errs:
+                    for e in rev_errs:
+                        sys.stderr.write(f"ERROR: {e}\n")
+                    return 1
             targets: list[tuple[Path, str]] = []
             if wants_review_batch and not explicit_refs:
                 for s_dir in scan_dirs:

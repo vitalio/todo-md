@@ -67,23 +67,24 @@ COMPACT_ARCHIVE_LINE_RE = re.compile(
 CANDIDATE_HEADING_MARKER_RE = re.compile(
     rf"^(?:"
     rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
-    rf"|(?:[^\x00-\x7f]+\s+)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|\Z)"
-    rf"|[^\x00-\x7f]+\s+`?\[[^\]\r\n]+\]`?(?:\s|:|\Z)"
-    rf"|`?\[[A-Za-z][A-Za-z0-9_ -]*\]`?\s+[^:\r\n]{{1,40}}:"
+    rf"|(?:[^\x00-\x7f]+\s*)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|[^\x00-\x7f]+\s*`?\[[^\]\r\n]+\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|`?\[[A-Za-z][A-Za-z0-9_ -]*\]`?\s*[^:\r\n]{{1,40}}:"
     rf"|[^\x00-\x7f]+\s+[A-Za-z]+\d+(?:\s*\([^)\r\n]*\))?\s*:"
     rf")"
 )
 CANDIDATE_ARCHIVE_MARKER_RE = re.compile(
     rf"^(?:"
     rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
-    rf"|(?:[^\x00-\x7f]+\s+)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|\Z)"
-    rf"|[^\x00-\x7f]+\s+`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?(?:\s|:|\Z)"
-    rf"|`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?\s+[A-Za-z0-9][^\r\n:]{{0,40}}:"
+    rf"|(?:[^\x00-\x7f]+\s*)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|[^\x00-\x7f]+\s*`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?\s*[A-Za-z0-9][^\r\n:]{{0,40}}:"
     rf")"
 )
-_TOP_HEADING_PREFIX_RE = re.compile(r"^\s*(#+)(?:\s+(.*?))?\s*\Z")
-_CARD_HEADING_CAND_RE = re.compile(r"^\s*(#{1,3})\s+(.*?)\s*\Z")
-_ARCHIVE_LINE_CAND_RE = re.compile(r"^-\s+(.*?)\s*\Z")
+_TOP_HEADING_PREFIX_RE = re.compile(r"^\s*(#+)(?:(\s*)(.*?))?\s*\Z")
+_CARD_HEADING_CAND_RE = re.compile(r"^\s*(#{1,3})(?:\s+|(?=[^\x00-\x7f]|`?\[))(.*?)\s*\Z")
+_ARCHIVE_LINE_CAND_RE = re.compile(r"^-(?:\s+|(?=[^\x00-\x7f]|`?\[))(.*?)\s*\Z")
+_TOP_ARCHIVE_LINE_CAND_RE = re.compile(r"^\s*-(?:(\s+)|(?=[^\x00-\x7f]|`?\[))(.*?)\s*\Z")
 
 
 def is_malformed_task_heading_candidate(
@@ -99,11 +100,14 @@ def is_malformed_task_heading_candidate(
     if at_top_level:
         if _TOP_HEADING_PREFIX_RE.match(line):
             return True
-    else:
-        mh = _CARD_HEADING_CAND_RE.match(line)
-        if mh and CANDIDATE_HEADING_MARKER_RE.match(mh.group(2)):
+        mtb = _TOP_ARCHIVE_LINE_CAND_RE.match(line)
+        if mtb and CANDIDATE_ARCHIVE_MARKER_RE.match(mtb.group(2)):
             return True
-    if allow_compact or at_top_level:
+        return False
+    mh = _CARD_HEADING_CAND_RE.match(line)
+    if mh and CANDIDATE_HEADING_MARKER_RE.match(mh.group(2)):
+        return True
+    if allow_compact:
         mb = _ARCHIVE_LINE_CAND_RE.match(line)
         if mb and CANDIDATE_ARCHIVE_MARKER_RE.match(mb.group(1)):
             return True

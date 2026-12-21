@@ -514,8 +514,17 @@ def cmd_show(
     p_res = base_dir.resolve()
     struct_errs = scan_read_view_task_file_errors(p_res)
     if struct_errs:
+        need_lbl = (
+            project_label is not None
+            and context_dir is not None
+            and (
+                _project_dir_path(base_dir) != _project_dir_path(context_dir)
+                or active_task_path(base_dir).resolve() != active_task_path(context_dir).resolve()
+            )
+        )
+        lbl_pref = f"[{project_label}] " if need_lbl else ""
         for e in struct_errs:
-            sys.stderr.write(f"ERROR: {e}\n")
+            sys.stderr.write(f"ERROR: {lbl_pref}{e}\n")
         return 1
     shared = _ACTIVE_DISCOVERY
     task_cache: dict[Path, dict[str, dict[str, object]]] = (

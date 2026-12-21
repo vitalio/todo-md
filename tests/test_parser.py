@@ -1084,6 +1084,15 @@ class TestParser(TodoMdTestCase):
             ("### ⚪ [NEW] F27\n", "missing ': <title>' after task ID F27"),
             ("### ⚪ [NEW] F27:\n", "missing ': <title>' after task ID F27"),
             ("### ⚪ [NEW]\n", "missing '<ID>: <title>' after [NEW]"),
+            ("  ### 🎯 [NEXT] F27: Indented heading\n", "leading indentation ('  ') before '###'"),
+            ("  ### ❌ [NEXT] F27: Indented mismatched\n", "leading indentation ('  ') before '###'"),
+            ("### 🎯 [NEXT]F27: Missing space after status\n", "missing space after [NEXT]"),
+            ("### ❌ [NEXT]F27: Missing space and mismatched\n", "missing space after [NEXT] and mismatched emoji ❌"),
+            ("### 🎯[NEXT] F27: Missing space after emoji\n", "missing space between 🎯 and [NEXT]"),
+            ("### ❌[NEXT] F27: Missing space and mismatched emoji\n", "missing space between ❌ and [NEXT] and mismatched emoji ❌"),
+            ("### 🎯[NEXT]F27: Missing space both sides\n", "missing space between 🎯 and [NEXT] and after [NEXT]"),
+            ("###🎯 [NEXT] F27: Missing space after hashes\n", "missing space after '###'"),
+            ("### 🎯 [ NEXT ] F27: Whitespace inside status\n", "unexpected whitespace inside [ NEXT ]"),
         ]
         for pos_mode in ("top", "after_valid"):
             for bad_line, expected_msg in diag_cases:
@@ -1096,6 +1105,74 @@ class TestParser(TodoMdTestCase):
                     self.assertIn(f"TODO.md:{exp_lineno}:", res.stderr)
                     self.assertIn(expected_msg, res.stderr)
                     self.assertNotIn("task F1 ", res.stderr)
+                    if "[NEXT]" in bad_line or "[NEW]" in bad_line:
+                        self.assertNotIn("missing [<STATUS>] token", res.stderr)
+                    if bad_line.startswith("  "):
+                        self.assertIn(":   ###", res.stderr)
+                    if "❌ [NEXT]" in bad_line or "❌[NEXT]" in bad_line:
+                        self.assertIn("mismatched emoji ❌ for status [NEXT] (expected 🎯)", res.stderr)
+
+        # Archive compact whitespace/indentation diagnostics
+        (proj / "TODO.md").write_text("### 🎯 [NEXT] F1: Clean active\n\nBody.\n", encoding="utf-8")
+        arch_diag_cases = [
+            ("- ✅ [DONE]F27: Compact missing space\n", "missing space after [DONE]"),
+            ("- ❌ [DONE]F27: Compact missing space mismatched\n", "missing space after [DONE] and mismatched emoji ❌"),
+            ("- ✅[DONE] F27: Compact missing space after emoji\n", "missing space between ✅ and [DONE]"),
+            ("  - ✅ [DONE] F27: Indented compact\n", "leading indentation ('  ') before '-'"),
+        ]
+        for bad_arch, exp_arch_msg in arch_diag_cases:
+            with self.subTest(bad_arch=bad_arch.strip()):
+                (proj / "TODO_ARCHIVE.md").write_text(bad_arch, encoding="utf-8")
+                r_arch = self._run([str(SCRIPT), "--check"], cwd=str(proj))
+                self.assertEqual(r_arch.returncode, 1, msg=r_arch.stdout)
+                self.assertIn("TODO_ARCHIVE.md:1:", r_arch.stderr)
+                self.assertIn(exp_arch_msg, r_arch.stderr)
+                self.assertNotIn("missing [<STATUS>] token", r_arch.stderr)
+                if bad_arch.startswith("  "):
+                    self.assertIn(":   - ✅ [DONE] F27: Indented compact", r_arch.stderr)
+
+        # Body card-boundary validation (unfenced '---' and compact/malformed archive bullets) & discovery caching
+        (proj / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        for bad_body_line, exp_body_err in (
+            ("---", "disallowed '---' card divider in task body"),
+            ("- ✅ [DONE] F99: Compact entry", "disallowed compact task entry F99 in task body"),
+            ("- ✅ [DONE] F27 (Phase 1a): Malformed entry", "disallowed archive-heading bullet in task body"),
+        ):
+            sec = ["### 🎯 [NEXT] F1: Card boundary test", "", "Intro.", bad_body_line, "After."]
+            sec_errs = mod.validate_task_section_markdown(sec, tid="F1", fname="TODO.md", start_lineno=1)
+            self.assertTrue(any(exp_body_err in e for e in sec_errs), msg=sec_errs)
+
+        # Hand-edited TODO.md with malformed archive-heading bullet in body fails todo --check
+        (proj / "TODO.md").write_text(
+            "### 🎯 [NEXT] F1: Active with archive marker\n\nIntro.\n- ✅ [DONE] F27 (Phase 1a): Bad bullet\nTail.\n",
+            encoding="utf-8",
+        )
+        r_body_chk = self._run([str(SCRIPT), "--check"], cwd=str(proj))
+        self.assertEqual(r_body_chk.returncode, 1)
+        self.assertIn("TODO.md:4: task F1 has disallowed archive-heading bullet in task body", r_body_chk.stderr)
+
+        # Fenced '---' and fenced archive bullets plus indented nested bullets remain valid
+        (proj / "TODO.md").write_text(
+            "### 🎯 [NEXT] F1: Fenced examples\n\n"
+            "- [x] Checklist ok\n"
+            "  - Nested bullet ok\n\n"
+            + fence + "markdown\n---\n- ✅ [DONE] F27 (Phase 1a): Fenced sample\n" + fence + "\n",
+            encoding="utf-8",
+        )
+        self._run([str(SCRIPT), "--check"], cwd=str(proj), check=True)
+
+        # scan_read_view_task_file_errors caches per directory within discovery_session and clears on write
+        from unittest import mock
+        with mod.discovery_session():
+            with mock.patch.object(mod, "_iter_task_text_events", wraps=mod._iter_task_text_events) as m_scan:
+                self.assertEqual(mod.scan_read_view_task_file_errors(proj), [])
+                first_calls = m_scan.call_count
+                self.assertGreaterEqual(first_calls, 1)
+                self.assertEqual(mod.scan_read_view_task_file_errors(proj.resolve()), [])
+                self.assertEqual(m_scan.call_count, first_calls)
+                mod._clear_active_discovery_task_caches()
+                self.assertEqual(mod.scan_read_view_task_file_errors(proj), [])
+                self.assertEqual(m_scan.call_count, first_calls * 2)
 
 
 if __name__ == "__main__":

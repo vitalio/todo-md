@@ -1,6 +1,6 @@
-### 🎯 [NEXT] F106: Validate mutating writes transactionally and diagnose malformed task headings cleanly
+### 🔎 [REVIEW] F106: Validate mutating writes transactionally and diagnose malformed task headings cleanly
 
-> - **Note:** changes requested: prevent silent body truncation on archive writes, fix false heading diagnostics, guard --projects and multi-project error labels, and clean up transaction/cache paths
+> - **Note:** guard archive body card boundaries, diagnose heading whitespace/indentation, add --projects read parity and multi-project error labels, and deduplicate transaction sorts and discovery scans
 
 #### Context & problem
 

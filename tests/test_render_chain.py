@@ -837,6 +837,7 @@ class TestRenderChain(TodoMdTestCase):
             ["-r"],
             ["-l"],
             ["--overview"],
+            ["--projects"],
             ["--full"],
             ["F28"],
             ["--show", "F28"],
@@ -861,7 +862,7 @@ class TestRenderChain(TodoMdTestCase):
                     self.assertNotEqual(proc.returncode, 0, msg=f"cmd={cmd} stdout={proc.stdout}")
                     self.assertIn(expected_diag, proc.stderr)
                     self.assertNotIn("F28: invalid dependency reference", proc.stderr)
-            for orch_cmd in ([], ["-t"], ["-l"], ["--overview"], ["--next-id"]):
+            for orch_cmd in ([], ["-t"], ["-l"], ["--overview"], ["--projects"], ["--next-id"], ["child:F28"], ["-B", "child:F28"]):
                 with self.subTest(scenario=scen_name, orch_cmd=orch_cmd):
                     proc_o = self._run([str(SCRIPT), *orch_cmd], cwd=str(orch))
                     self.assertNotEqual(proc_o.returncode, 0, msg=proc_o.stdout)

@@ -342,15 +342,24 @@ def _show_tasks(
             )
         matched: list[tuple[Path, dict[str, object]]] = []
         pat = compile_search_pattern(search) if search is not None else None
-        for ref in refs:
-            tdir, tid = resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir)
+        resolved_refs = [
+            resolve_project_task_ref(base_dir, ref, explicit_dir=explicit_dir) for ref in refs
+        ]
+        multi_bundle_dirs = len({_project_dir_path(td) for td, _ in resolved_refs}) > 1
+        for tdir, tid in resolved_refs:
             p_res = tdir.resolve()
-            struct_errs = scan_read_view_task_file_errors(p_res)
-            if struct_errs:
-                for e in struct_errs:
-                    sys.stderr.write(f"ERROR: {e}\n")
-                return 1
             plabel = project_display_name(p_res, ws_root, ctx_res)
+            struct_errs = scan_read_view_task_file_errors(tdir)
+            if struct_errs:
+                need_lbl = (
+                    multi_bundle_dirs
+                    or _project_dir_path(tdir) != _project_dir_path(ctx_res)
+                    or active_task_path(tdir).resolve() != active_task_path(ctx_res).resolve()
+                )
+                lbl_pref = f"[{plabel}] " if need_lbl else ""
+                for e in struct_errs:
+                    sys.stderr.write(f"ERROR: {lbl_pref}{e}\n")
+                return 1
             t_map = {str(t["id"]).upper(): t for t in collect_all_tasks(p_res)}
             t = t_map.get(tid.strip().upper())
             if t is None:

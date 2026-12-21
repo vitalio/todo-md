@@ -4,13 +4,20 @@ from __future__ import annotations
 def _order_active_tasks(
     active_tasks: list[dict[str, object]],
     base_dir: Path | None = None,
-    promote_id: str | None = None,
+    promote_id: str | list[str] | tuple[str, ...] | None = None,
     ready_statuses: frozenset[str] | None = None,
     explicit_dir: str | None = None,
 ) -> list[dict[str, object]]:
     if not active_tasks:
         return []
-    target = promote_id.strip().upper() if promote_id else None
+    if isinstance(promote_id, str):
+        prom_list = [promote_id.strip().upper()] if promote_id.strip() else []
+    elif promote_id:
+        prom_list = [str(x).strip().upper() for x in promote_id if str(x).strip()]
+    else:
+        prom_list = []
+    prom_rank = {tid: rank for rank, tid in enumerate(prom_list)}
+    unpromoted_rank = len(prom_list)
     task_by_id: dict[str, int] = {}
     for idx, t in enumerate(active_tasks):
         tid = str(t["id"]).upper()
@@ -68,7 +75,7 @@ def _order_active_tasks(
 
         def _key(idx: int) -> tuple[int, int, int]:
             is_blk = 1 if (use_ready and blocked_flags[idx]) else 0
-            prom = 0 if (target and str(active_tasks[idx]["id"]).upper() == target) else 1
+            prom = prom_rank.get(str(active_tasks[idx]["id"]).upper(), unpromoted_rank)
             return (is_blk, prom, idx)
 
         avail = [_key(idx) for idx in bucket_indices if in_degree[idx] == 0]

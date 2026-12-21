@@ -1244,6 +1244,89 @@ class TestTransitions(TodoMdTestCase):
         self.assertIn("missing task 'child_a:F99'", r_sl_bad.stderr)
         self.assertEqual(shortlist.read_bytes(), shortlist_orig)
 
+        # 4. --done --archive and _insert_task_section reject archive-splitting bodies without silent truncation
+        mod = self.todo_md_mod
+        self.assertFalse(hasattr(mod, "_finalize_mutation"))
+        hand_bad_todo = (
+            "### 🎯 [NEXT] F1: Hand-edited active\n\n"
+            "Keep before.\n- ✅ [DONE] F27 (Phase 1a): Archive marker in active\nKeep after.\n"
+        ).encode("utf-8")
+        (child_a / "TODO.md").write_bytes(hand_bad_todo)
+        child_a_arch_orig = (child_a / "TODO_ARCHIVE.md").read_bytes()
+        r_arch_trunc = self._run([str(SCRIPT), "-C", str(child_a), "--done", "--archive", "F1"])
+        self.assertEqual(r_arch_trunc.returncode, 1, msg=r_arch_trunc.stdout)
+        self.assertEqual(r_arch_trunc.stdout, "")
+        self.assertIn("TODO.md:4: task F1 has disallowed archive-heading bullet in task body", r_arch_trunc.stderr)
+        self.assertEqual((child_a / "TODO.md").read_bytes(), hand_bad_todo)
+        self.assertEqual((child_a / "TODO_ARCHIVE.md").read_bytes(), child_a_arch_orig)
+        with self.assertRaises(ValueError):
+            mod._insert_task_section(
+                child_a / "TODO_ARCHIVE.md",
+                ["### ✅ [DONE] F9: Direct call", "", "Before.", "---", "After."],
+                prepend=True,
+            )
+        (child_a / "TODO.md").write_bytes(child_a_orig)
+
+        # 5. Multi-project / orchestrator [project] error context on --done REVIEW, pre-scan, and post-write validation
+        (orch / ".todo_projects").write_text("orch\nchild_a\nchild_b\n", encoding="utf-8")
+        self._run([str(SCRIPT), "-C", str(orch), "--add", "F", "Orch local one"], check=True)
+        orch_clean = (orch / "TODO.md").read_bytes()
+        child_b_clean = (child_b / "TODO.md").read_bytes()
+        malformed_child_b = (
+            "### 🔎 [REVIEW] F1: Valid review\n\nBody.\n\n"
+            "### ⚪ [NEW] F27 (Phase 1a): Broken child heading\n"
+        ).encode("utf-8")
+        (child_b / "TODO.md").write_bytes(malformed_child_b)
+        for orch_mut in (
+            ["--done", "REVIEW"],
+            ["--done", "child_b:REVIEW"],
+            ["--status", "child_b:F1", "WIP"],
+            ["--edit", "child_b:F1", "-m", "note"],
+            ["--append", "child_b:F1", "-b", "extra"],
+            ["--rename", "child_b:F1", "F9"],
+            ["--add", "child_b", "F", "New child task"],
+            ["--status", "F1,child_b:F1", "WIP"],
+        ):
+            with self.subTest(orch_mut=orch_mut):
+                rm = self._run([str(SCRIPT), *orch_mut], cwd=str(orch))
+                self.assertEqual(rm.returncode, 1, msg=rm.stdout)
+                self.assertEqual(rm.stdout, "")
+                self.assertIn("[child_b] TODO.md:5:", rm.stderr)
+                self.assertEqual((orch / "TODO.md").read_bytes(), orch_clean)
+                self.assertEqual((child_b / "TODO.md").read_bytes(), malformed_child_b)
+        (child_b / "TODO.md").write_bytes(child_b_clean)
+
+        # Post-write validate_all failures carry [project] labels for external child and multi-project batches
+        r_ext_val = self._run([str(SCRIPT), "--edit", "child_a:F1", "--depends", "F99"], cwd=str(orch))
+        self.assertEqual(r_ext_val.returncode, 1)
+        self.assertIn("[child_a] TODO.md:", r_ext_val.stderr)
+        self.assertIn("missing task 'F99'", r_ext_val.stderr)
+        self.assertEqual((child_a / "TODO.md").read_bytes(), child_a_orig)
+
+        r_multi_val = self._run([str(SCRIPT), "--edit", "F1,child_a:F1", "--depends", "F99"], cwd=str(orch))
+        self.assertEqual(r_multi_val.returncode, 1)
+        self.assertIn("[orch] TODO.md:", r_multi_val.stderr)
+        self.assertIn("[child_a] TODO.md:", r_multi_val.stderr)
+        self.assertEqual((orch / "TODO.md").read_bytes(), orch_clean)
+        self.assertEqual((child_a / "TODO.md").read_bytes(), child_a_orig)
+
+        # 6. Transactions sort each target TODO.md once in finalize() while preserving multi-task/multi-project promotions
+        self._run([str(SCRIPT), "-C", str(child_a), "--add", "F", "Child A two"], check=True)
+        self._run([str(SCRIPT), "-C", str(child_a), "--add", "F", "Child A three"], check=True)
+        self._run([str(SCRIPT), "-C", str(child_b), "--add", "F", "Child B two"], check=True)
+        from unittest import mock
+        with mock.patch.object(mod, "_sort_todo_file", wraps=mod._sort_todo_file) as m_sort:
+            self._run([str(SCRIPT), "-C", str(child_a), "--edit", "F3,F2", "--next"], check=True)
+            self.assertEqual(m_sort.call_count, 1)
+            ordered_ids = [t["id"] for t in mod.parse_task_file(child_a / "TODO.md")]
+            self.assertEqual(ordered_ids[:2], ["F3", "F2"])
+
+            m_sort.reset_mock()
+            self._run([str(SCRIPT), "--promote", "child_a:F1", "child_b:F2"], cwd=str(orch), check=True)
+            self.assertEqual(m_sort.call_count, 2)
+            self.assertEqual(mod.parse_task_file(child_a / "TODO.md")[0]["id"], "F1")
+            self.assertEqual(mod.parse_task_file(child_b / "TODO.md")[0]["id"], "F2")
+
 
 if __name__ == "__main__":
     unittest.main()

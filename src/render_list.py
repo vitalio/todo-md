@@ -426,7 +426,8 @@ def cmd_workspace_list(
 @_discovery_scoped
 def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
     b_res = base_dir.resolve()
-    if has_todo_projects_config(b_res, explicit_dir=explicit_dir):
+    is_ws = has_todo_projects_config(b_res, explicit_dir=explicit_dir)
+    if is_ws:
         ws_root = _workspace_root_cached(b_res, explicit_dir=explicit_dir)
         ws_res = ws_root.resolve()
         projects = resolve_workspace_chain_projects(b_res, ws_res)
@@ -437,6 +438,21 @@ def cmd_projects(base_dir: Path, explicit_dir: str | None = None) -> int:
     if not projects:
         sys.stdout.write(f"No todo projects found under {header_root}\n")
         return 0
+    if is_ws:
+        ws_struct_errs: list[tuple[str, str]] = []
+        for name, proj_dir in projects:
+            for e in scan_read_view_task_file_errors(proj_dir.resolve()):
+                ws_struct_errs.append((name, e))
+        if ws_struct_errs:
+            for name, e in ws_struct_errs:
+                sys.stderr.write(f"ERROR [{name}]: {e}\n")
+            return 1
+    else:
+        struct_errs = scan_read_view_task_file_errors(b_res)
+        if struct_errs:
+            for e in struct_errs:
+                sys.stderr.write(f"ERROR: {e}\n")
+            return 1
     sys.stdout.write(f"Workspace: {header_root} ({len(projects)} project(s))\n")
     term_width = _get_terminal_columns()
     for name, proj_dir in projects:
