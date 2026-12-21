@@ -5,7 +5,7 @@ EMPTY_DEPENDS_LINE_RE = re.compile(rf"^\s*(?:>\s*)?[-*]\s*{_DEP_KEY_PAT}\s*$", r
 NOTE_META_LINE_RE = re.compile(r"^\s*>\s*[-*]\s*(?:\*\*Note:\*\*|\*\*Note\*\*:|Note:)\s*(.*?)\s*$", re.IGNORECASE)
 META_BLOCKQUOTE_LINE_RE = re.compile(r"^\s*>\s*[-*](?:\s|$)")
 HR_DIVIDER_RE = re.compile(r"^\s*---+\s*$")
-_BODY_FORBIDDEN_HEADING_RE = re.compile(r"^\s*(#{1,3})(?:\s|$)")
+_BODY_FORBIDDEN_HEADING_RE = re.compile(r"^\s*(#{1,3})(?!#)(?:\s|$|(?=[^\x00-\x7f]|`?\[))")
 _SINGLE_LINE_BLOCK_RE = re.compile(r"^\s*(?:#+(?:\s|$)|>|---+\s*$)")
 _COMPACT_NOTE_AND_DEPS_RE = re.compile(
     r"^(.*)\s+—\s+\*((?:\\.|[^*\\])+)\*(?:\s+·\s+depends:(.*))?$",
@@ -839,7 +839,9 @@ def validate_task_section_markdown(
                             f"('- <emoji> [<STATUS>] <ID>: <title>' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"
                         )
                         continue
-                    if is_malformed_task_heading_candidate(line, allow_compact=True, at_top_level=False):
+                    if stripped.startswith("-") and is_malformed_task_heading_candidate(
+                        line, allow_compact=True, at_top_level=False
+                    ):
                         errors.append(
                             f"{fname}:{lineno}: task {tid} has disallowed archive-heading bullet in task body "
                             f"('- <emoji> [<STATUS>] ...' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"

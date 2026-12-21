@@ -1035,17 +1035,53 @@ class TestParser(TodoMdTestCase):
         parsed_top = mod.parse_tasks_in_text(top_malformed, "TODO.md")
         self.assertEqual([t["id"] for t in parsed_top], ["F28"])
 
-        # Archive file: malformed '- ' task entry terminates preceding full v2 card while keeping checklists/bold bullets
-        arch_mixed = (
-            "### ✅ [DONE] F40: Full archive card\n\n"
-            "- [x] Checklist stays inside F40\n"
-            "- **Note:** [WIP] prose stays inside F40\n"
-            "- ✅ [DONE] F27 (Phase 1a): Malformed compact entry\n"
+        # Archive file: legitimate prose bullets stay inside full v2 archive cards without splitting or orphan errors,
+        # while genuine malformed compact task-heading shapes still terminate the card.
+        legit_prose_bullets = [
+            "- [x] Checklist stays inside F40",
+            "- **Note:** [WIP] prose stays inside F40",
+            "- ✅ All unit tests pass",
+            "- ❌ Never force-push",
+            "- `[REVIEW]` tasks sit ahead of `NEXT`",
+            "- [WIP] active work item",
+            "- [WIP] note: handle empty input",
+            "- [Stage 1] gate: verify passing checks",
+            "- `[CLI]` option: prints help",
+            "- [Note] edge case: handle empty input",
+            "- [Note] F1: prose cross-reference",
+            "- `[DONE]` F27: inline-code doc reference",
+            "- ✅ Step 1: verify passing checks",
+            "- ✅ [Documentation](https://example.com)",
+            "- 日本語 `[REVIEW]` token in prose",
+            "- → `[REVIEW]` transition prose",
+            "- [WIP] 2",
+        ]
+        for prose_b in legit_prose_bullets:
+            with self.subTest(prose_bullet=prose_b):
+                self.assertFalse(
+                    mod.is_malformed_task_heading_candidate(prose_b, allow_compact=True, at_top_level=False)
+                )
+                self.assertFalse(
+                    mod.is_malformed_task_heading_candidate(prose_b, allow_compact=True, at_top_level=True)
+                )
+        arch_clean_v2 = "### ✅ [DONE] F40: Full archive card\n\n" + "\n".join(legit_prose_bullets) + "\n"
+        parsed_clean_arch = mod.parse_tasks_in_text(arch_clean_v2, "TODO_ARCHIVE.md")
+        self.assertEqual([t["id"] for t in parsed_clean_arch], ["F40"])
+        for prose_b in legit_prose_bullets:
+            self.assertIn(prose_b, str(parsed_clean_arch[0]["body"]))
+        self.assertEqual(mod.scan_unparsed_text_errors(arch_clean_v2, "TODO_ARCHIVE.md", is_archive=True), [])
+        self.assertEqual(
+            mod.validate_task_section_markdown(
+                arch_clean_v2.splitlines(), tid="F40", fname="TODO_ARCHIVE.md", start_lineno=1
+            ),
+            [],
         )
+
+        arch_mixed = arch_clean_v2 + "- ✅ [DONE] F27 (Phase 1a): Malformed compact entry\n"
         parsed_arch = mod.parse_tasks_in_text(arch_mixed, "TODO_ARCHIVE.md")
         self.assertEqual([t["id"] for t in parsed_arch], ["F40"])
-        self.assertIn("- [x] Checklist stays inside F40", str(parsed_arch[0]["body"]))
-        self.assertIn("- **Note:** [WIP] prose stays inside F40", str(parsed_arch[0]["body"]))
+        for prose_b in legit_prose_bullets:
+            self.assertIn(prose_b, str(parsed_arch[0]["body"]))
         self.assertNotIn("F27 (Phase 1a)", str(parsed_arch[0]["section"]))
 
         # 2. todo --check reports explicit file:line diagnostics without blaming F28's dependencies or body subheadings
@@ -1137,10 +1173,39 @@ class TestParser(TodoMdTestCase):
             ("---", "disallowed '---' card divider in task body"),
             ("- ✅ [DONE] F99: Compact entry", "disallowed compact task entry F99 in task body"),
             ("- ✅ [DONE] F27 (Phase 1a): Malformed entry", "disallowed archive-heading bullet in task body"),
+            ("- ✅ F27: Missing status bracket", "disallowed archive-heading bullet in task body"),
+            ("- 🔥 [DONE] F27: Unknown emoji", "disallowed archive-heading bullet in task body"),
+            ("- [DONE] F27: Missing emoji", "disallowed archive-heading bullet in task body"),
+            ("- [DONE] F27", "disallowed archive-heading bullet in task body"),
+            ("- [DONE] 27: Missing prefix and emoji", "disallowed archive-heading bullet in task body"),
+            ("- [DONE]: Missing emoji and ID", "disallowed archive-heading bullet in task body"),
+            ("###🎯 [NEXT] F27: No space", "disallowed '###' heading in task body"),
+            ("##[WIP] F2: No space", "disallowed '##' heading in task body"),
+            ("#🎯 [NEW] F3: No space", "disallowed '#' heading in task body"),
+            ("###`[NEXT]` F27: Backticked spaceless", "disallowed '###' heading in task body"),
+            ("##[Section] Spaceless prose heading", "disallowed '##' heading in task body"),
         ):
-            sec = ["### 🎯 [NEXT] F1: Card boundary test", "", "Intro.", bad_body_line, "After."]
-            sec_errs = mod.validate_task_section_markdown(sec, tid="F1", fname="TODO.md", start_lineno=1)
-            self.assertTrue(any(exp_body_err in e for e in sec_errs), msg=sec_errs)
+            with self.subTest(bad_body_line=bad_body_line):
+                sec = ["### 🎯 [NEXT] F1: Card boundary test", "", "Intro.", bad_body_line, "After."]
+                sec_errs = mod.validate_task_section_markdown(sec, tid="F1", fname="TODO.md", start_lineno=1)
+                self.assertTrue(any(exp_body_err in e for e in sec_errs), msg=sec_errs)
+                if bad_body_line.lstrip().startswith("#"):
+                    self.assertFalse(
+                        any("archive-heading bullet" in e for e in sec_errs),
+                        msg=sec_errs,
+                    )
+
+        allowed_h4_sec = [
+            "### 🎯 [NEXT] F1: Deep headings allowed",
+            "",
+            "####🎯 Valid H4 emoji subheading",
+            "####[Stage 1] Valid H4 bracket subheading",
+            "#123 issue reference at column 0",
+        ]
+        self.assertEqual(
+            mod.validate_task_section_markdown(allowed_h4_sec, tid="F1", fname="TODO.md", start_lineno=1),
+            [],
+        )
 
         # Hand-edited TODO.md with malformed archive-heading bullet in body fails todo --check
         (proj / "TODO.md").write_text(

@@ -73,12 +73,13 @@ CANDIDATE_HEADING_MARKER_RE = re.compile(
     rf"|[^\x00-\x7f]+\s+[A-Za-z]+\d+(?:\s*\([^)\r\n]*\))?\s*:"
     rf")"
 )
+_UNKNOWN_EMOJI_PAT = r"[^\x00-\x7f\w—–•·→←«»“”‘’]+"
 CANDIDATE_ARCHIVE_MARKER_RE = re.compile(
     rf"^(?:"
-    rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
-    rf"|(?:[^\x00-\x7f]+\s*)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
-    rf"|[^\x00-\x7f]+\s*`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
-    rf"|`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?\s*[A-Za-z0-9][^\r\n:]{{0,40}}:"
+    rf"{STATUS_EMOJI_PAT}\s*`?\[[^\]\r\n]*\]`?(?!\()"
+    rf"|{STATUS_EMOJI_PAT}\s*[A-Za-z]+[_-]?\d+[A-Za-z0-9_-]*(?:\s*\([^)\r\n]*\))?\s*:"
+    rf"|{_UNKNOWN_EMOJI_PAT}\s*`?\[\s*{_STATUS_NAME_CI_PAT}\s*\]`?(?!\()(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|\[\s*{_STATUS_NAME_CI_PAT}\s*\](?:\s*:|\s*[A-Za-z]+[_-]?\d+[A-Za-z0-9_-]*(?:\s*\([^)\r\n]*\))?\s*(?::|\Z)|\s*\d+[A-Za-z0-9_-]*\s*:)"
     rf")"
 )
 _TOP_HEADING_PREFIX_RE = re.compile(r"^\s*(#+)(?:(\s*)(.*?))?\s*\Z")
@@ -577,6 +578,13 @@ def task_filenames_for_dir(directory: Path) -> tuple[str, str]:
 
 def active_task_path(directory: Path) -> Path:
     return task_file_pair_for_dir(directory)[0]
+
+
+def _is_external_project_target(target_dir: Path, context_dir: Path) -> bool:
+    return (
+        _project_dir_path(target_dir) != _project_dir_path(context_dir)
+        or active_task_path(target_dir).resolve() != active_task_path(context_dir).resolve()
+    )
 
 
 def archive_task_path(directory: Path) -> Path:
@@ -1222,7 +1230,7 @@ EMPTY_DEPENDS_LINE_RE = re.compile(rf"^\s*(?:>\s*)?[-*]\s*{_DEP_KEY_PAT}\s*$", r
 NOTE_META_LINE_RE = re.compile(r"^\s*>\s*[-*]\s*(?:\*\*Note:\*\*|\*\*Note\*\*:|Note:)\s*(.*?)\s*$", re.IGNORECASE)
 META_BLOCKQUOTE_LINE_RE = re.compile(r"^\s*>\s*[-*](?:\s|$)")
 HR_DIVIDER_RE = re.compile(r"^\s*---+\s*$")
-_BODY_FORBIDDEN_HEADING_RE = re.compile(r"^\s*(#{1,3})(?:\s|$)")
+_BODY_FORBIDDEN_HEADING_RE = re.compile(r"^\s*(#{1,3})(?!#)(?:\s|$|(?=[^\x00-\x7f]|`?\[))")
 _SINGLE_LINE_BLOCK_RE = re.compile(r"^\s*(?:#+(?:\s|$)|>|---+\s*$)")
 _COMPACT_NOTE_AND_DEPS_RE = re.compile(
     r"^(.*)\s+—\s+\*((?:\\.|[^*\\])+)\*(?:\s+·\s+depends:(.*))?$",
@@ -2056,7 +2064,9 @@ def validate_task_section_markdown(
                             f"('- <emoji> [<STATUS>] <ID>: <title>' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"
                         )
                         continue
-                    if is_malformed_task_heading_candidate(line, allow_compact=True, at_top_level=False):
+                    if stripped.startswith("-") and is_malformed_task_heading_candidate(
+                        line, allow_compact=True, at_top_level=False
+                    ):
                         errors.append(
                             f"{fname}:{lineno}: task {tid} has disallowed archive-heading bullet in task body "
                             f"('- <emoji> [<STATUS>] ...' terminates archive cards; wrap examples in a fenced code block): {line.strip()}"
@@ -5711,6 +5721,7 @@ def cmd_summary(
     targets: list[tuple[Path, str]] | None = None,
     limit: int | None = None,
     project_label: str | None = None,
+    context_dir: Path | None = None,
 ) -> int:
     todo_path, arch_path = task_file_pair_for_dir(base_dir)
     act_fname, arch_fname = todo_path.name, arch_path.name
@@ -5719,8 +5730,14 @@ def cmd_summary(
         return 1
     struct_errs = scan_read_view_task_file_errors(base_dir)
     if struct_errs:
+        need_lbl = (
+            project_label is not None
+            and context_dir is not None
+            and _is_external_project_target(base_dir, context_dir)
+        )
+        err_head = f"ERROR [{project_label}]" if need_lbl else "ERROR"
         for e in struct_errs:
-            sys.stderr.write(f"ERROR: {e}\n")
+            sys.stderr.write(f"{err_head}: {e}\n")
         return 1
     active_tasks = parse_task_file(todo_path) if todo_path.is_file() else []
     arch_tasks = parse_task_file(arch_path) if arch_path.is_file() else []
@@ -6090,10 +6107,7 @@ def cmd_show(
         need_lbl = (
             project_label is not None
             and context_dir is not None
-            and (
-                _project_dir_path(base_dir) != _project_dir_path(context_dir)
-                or active_task_path(base_dir).resolve() != active_task_path(context_dir).resolve()
-            )
+            and _is_external_project_target(base_dir, context_dir)
         )
         lbl_pref = f"[{project_label}] " if need_lbl else ""
         for e in struct_errs:
@@ -6535,14 +6549,21 @@ def cmd_list(
     search: str | None = None,
     focused: bool = False,
     project_label: str | None = None,
+    context_dir: Path | None = None,
 ) -> int:
     mode = (filt or "active").strip().lower()
     if mode not in ("active", "open", "archive", "all") and mode.upper() not in VALID_STATUSES:
         raise SystemExit(f"{prog_name()}: unknown list filter {filt!r}; expected active, archive, all, or a status name")
     struct_errs = scan_read_view_task_file_errors(base_dir)
     if struct_errs:
+        need_lbl = (
+            project_label is not None
+            and context_dir is not None
+            and _is_external_project_target(base_dir, context_dir)
+        )
+        err_head = f"ERROR [{project_label}]" if need_lbl else "ERROR"
         for e in struct_errs:
-            sys.stderr.write(f"ERROR: {e}\n")
+            sys.stderr.write(f"{err_head}: {e}\n")
         return 1
     tasks = collect_all_tasks(base_dir)
     if _ACTIVE_DISCOVERY is not None:
@@ -10828,11 +10849,7 @@ def _show_tasks(
             plabel = project_display_name(p_res, ws_root, ctx_res)
             struct_errs = scan_read_view_task_file_errors(tdir)
             if struct_errs:
-                need_lbl = (
-                    multi_bundle_dirs
-                    or _project_dir_path(tdir) != _project_dir_path(ctx_res)
-                    or active_task_path(tdir).resolve() != active_task_path(ctx_res).resolve()
-                )
+                need_lbl = multi_bundle_dirs or _is_external_project_target(tdir, ctx_res)
                 lbl_pref = f"[{plabel}] " if need_lbl else ""
                 for e in struct_errs:
                     sys.stderr.write(f"ERROR: {lbl_pref}{e}\n")
@@ -11081,7 +11098,17 @@ def _quest_log(
         b_res_chk = base_dir.resolve()
         is_orch_chk = is_orchestrator_project(b_res_chk, explicit_dir=explicit_dir)
         if not focused and proj_filters:
-            chk_dirs = [(None, p.resolve()) for p in proj_filters]
+            ws_chk = _workspace_root_cached(b_res_chk, explicit_dir=explicit_dir).resolve()
+            multi_proj_chk = len(proj_filters) > 1
+            chk_dirs = [
+                (
+                    project_display_name(p_res, ws_chk, b_res_chk)
+                    if (multi_proj_chk or _is_external_project_target(p_res, b_res_chk))
+                    else None,
+                    p_res,
+                )
+                for p_res in (p.resolve() for p in proj_filters)
+            ]
         elif is_orch_chk:
             ws_chk = _workspace_root_cached(b_res_chk, explicit_dir=explicit_dir).resolve()
             chk_dirs = [(nm, pd.resolve()) for nm, pd in resolve_workspace_chain_projects(b_res_chk, ws_chk)]
@@ -11264,6 +11291,7 @@ def _quest_log(
                     targets=filter_refs,
                     limit=limit,
                     project_label=project_display_name(ov_single_proj.resolve(), ws_res, b_res),
+                    context_dir=b_res,
                 )
             if ov_multi:
                 return cmd_workspace_summary(
@@ -11294,6 +11322,7 @@ def _quest_log(
                 targets=filter_refs,
                 limit=limit,
                 project_label=project_display_name(b_res, ws_res, b_res),
+                context_dir=b_res,
             )
 
         if active_bundle.enabled:
@@ -11353,6 +11382,7 @@ def _quest_log(
                     search=search,
                     focused=False,
                     project_label=project_display_name(lst_single_proj.resolve(), ws_res, b_res),
+                    context_dir=b_res,
                 )
             if lst_multi:
                 return cmd_workspace_list(
@@ -11381,6 +11411,7 @@ def _quest_log(
                 search=search,
                 focused=focused,
                 project_label=project_display_name(b_res, ws_res, b_res),
+                context_dir=b_res,
             )
 
         if active_bundle.enabled:

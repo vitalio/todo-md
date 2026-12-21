@@ -1,7 +1,7 @@
-### 🎯 [NEXT] F106: Validate mutating writes transactionally and diagnose malformed task headings cleanly
+### 🔎 [REVIEW] F106: Validate mutating writes transactionally and diagnose malformed task headings cleanly
 
 > - **Depends on:** `F104`
-> - **Note:** changes requested: tighten archive-bullet candidate matching so valid prose bullets do not fail or split archive cards, fix spaceless body heading diagnostics, and label positional-project read errors
+> - **Note:** tightened archive-bullet candidate matching, fixed spaceless #..### body heading diagnostics, and labeled positional-project read errors
 
 #### Context & problem
 

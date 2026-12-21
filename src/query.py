@@ -351,11 +351,7 @@ def _show_tasks(
             plabel = project_display_name(p_res, ws_root, ctx_res)
             struct_errs = scan_read_view_task_file_errors(tdir)
             if struct_errs:
-                need_lbl = (
-                    multi_bundle_dirs
-                    or _project_dir_path(tdir) != _project_dir_path(ctx_res)
-                    or active_task_path(tdir).resolve() != active_task_path(ctx_res).resolve()
-                )
+                need_lbl = multi_bundle_dirs or _is_external_project_target(tdir, ctx_res)
                 lbl_pref = f"[{plabel}] " if need_lbl else ""
                 for e in struct_errs:
                     sys.stderr.write(f"ERROR: {lbl_pref}{e}\n")
@@ -604,7 +600,17 @@ def _quest_log(
         b_res_chk = base_dir.resolve()
         is_orch_chk = is_orchestrator_project(b_res_chk, explicit_dir=explicit_dir)
         if not focused and proj_filters:
-            chk_dirs = [(None, p.resolve()) for p in proj_filters]
+            ws_chk = _workspace_root_cached(b_res_chk, explicit_dir=explicit_dir).resolve()
+            multi_proj_chk = len(proj_filters) > 1
+            chk_dirs = [
+                (
+                    project_display_name(p_res, ws_chk, b_res_chk)
+                    if (multi_proj_chk or _is_external_project_target(p_res, b_res_chk))
+                    else None,
+                    p_res,
+                )
+                for p_res in (p.resolve() for p in proj_filters)
+            ]
         elif is_orch_chk:
             ws_chk = _workspace_root_cached(b_res_chk, explicit_dir=explicit_dir).resolve()
             chk_dirs = [(nm, pd.resolve()) for nm, pd in resolve_workspace_chain_projects(b_res_chk, ws_chk)]
@@ -787,6 +793,7 @@ def _quest_log(
                     targets=filter_refs,
                     limit=limit,
                     project_label=project_display_name(ov_single_proj.resolve(), ws_res, b_res),
+                    context_dir=b_res,
                 )
             if ov_multi:
                 return cmd_workspace_summary(
@@ -817,6 +824,7 @@ def _quest_log(
                 targets=filter_refs,
                 limit=limit,
                 project_label=project_display_name(b_res, ws_res, b_res),
+                context_dir=b_res,
             )
 
         if active_bundle.enabled:
@@ -876,6 +884,7 @@ def _quest_log(
                     search=search,
                     focused=False,
                     project_label=project_display_name(lst_single_proj.resolve(), ws_res, b_res),
+                    context_dir=b_res,
                 )
             if lst_multi:
                 return cmd_workspace_list(
@@ -904,6 +913,7 @@ def _quest_log(
                 search=search,
                 focused=focused,
                 project_label=project_display_name(b_res, ws_res, b_res),
+                context_dir=b_res,
             )
 
         if active_bundle.enabled:

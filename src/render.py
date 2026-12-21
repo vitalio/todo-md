@@ -138,6 +138,7 @@ def cmd_summary(
     targets: list[tuple[Path, str]] | None = None,
     limit: int | None = None,
     project_label: str | None = None,
+    context_dir: Path | None = None,
 ) -> int:
     todo_path, arch_path = task_file_pair_for_dir(base_dir)
     act_fname, arch_fname = todo_path.name, arch_path.name
@@ -146,8 +147,14 @@ def cmd_summary(
         return 1
     struct_errs = scan_read_view_task_file_errors(base_dir)
     if struct_errs:
+        need_lbl = (
+            project_label is not None
+            and context_dir is not None
+            and _is_external_project_target(base_dir, context_dir)
+        )
+        err_head = f"ERROR [{project_label}]" if need_lbl else "ERROR"
         for e in struct_errs:
-            sys.stderr.write(f"ERROR: {e}\n")
+            sys.stderr.write(f"{err_head}: {e}\n")
         return 1
     active_tasks = parse_task_file(todo_path) if todo_path.is_file() else []
     arch_tasks = parse_task_file(arch_path) if arch_path.is_file() else []
@@ -517,10 +524,7 @@ def cmd_show(
         need_lbl = (
             project_label is not None
             and context_dir is not None
-            and (
-                _project_dir_path(base_dir) != _project_dir_path(context_dir)
-                or active_task_path(base_dir).resolve() != active_task_path(context_dir).resolve()
-            )
+            and _is_external_project_target(base_dir, context_dir)
         )
         lbl_pref = f"[{project_label}] " if need_lbl else ""
         for e in struct_errs:

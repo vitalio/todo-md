@@ -73,12 +73,13 @@ CANDIDATE_HEADING_MARKER_RE = re.compile(
     rf"|[^\x00-\x7f]+\s+[A-Za-z]+\d+(?:\s*\([^)\r\n]*\))?\s*:"
     rf")"
 )
+_UNKNOWN_EMOJI_PAT = r"[^\x00-\x7f\w—–•·→←«»“”‘’]+"
 CANDIDATE_ARCHIVE_MARKER_RE = re.compile(
     rf"^(?:"
-    rf"{STATUS_EMOJI_PAT}(?:\s|`?\[|:|\Z)"
-    rf"|(?:[^\x00-\x7f]+\s*)?`?\[{_STATUS_NAME_CI_PAT}\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
-    rf"|[^\x00-\x7f]+\s*`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?(?:\s|:|[A-Za-z0-9]|\Z)"
-    rf"|`?\[[A-Za-z]{{2,}}[A-Za-z0-9_ -]*\]`?\s*[A-Za-z0-9][^\r\n:]{{0,40}}:"
+    rf"{STATUS_EMOJI_PAT}\s*`?\[[^\]\r\n]*\]`?(?!\()"
+    rf"|{STATUS_EMOJI_PAT}\s*[A-Za-z]+[_-]?\d+[A-Za-z0-9_-]*(?:\s*\([^)\r\n]*\))?\s*:"
+    rf"|{_UNKNOWN_EMOJI_PAT}\s*`?\[\s*{_STATUS_NAME_CI_PAT}\s*\]`?(?!\()(?:\s|:|[A-Za-z0-9]|\Z)"
+    rf"|\[\s*{_STATUS_NAME_CI_PAT}\s*\](?:\s*:|\s*[A-Za-z]+[_-]?\d+[A-Za-z0-9_-]*(?:\s*\([^)\r\n]*\))?\s*(?::|\Z)|\s*\d+[A-Za-z0-9_-]*\s*:)"
     rf")"
 )
 _TOP_HEADING_PREFIX_RE = re.compile(r"^\s*(#+)(?:(\s*)(.*?))?\s*\Z")

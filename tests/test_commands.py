@@ -1257,6 +1257,7 @@ class TestCommands(TodoMdTestCase):
             ("Before.\n\n---\n\nDropped tail.", "card divider in task body"),
             ("Before.\n- ✅ [DONE] F99: Compact bullet\nDropped tail.", "disallowed compact task entry F99 in task body"),
             ("Before.\n- ✅ [DONE] F27 (Phase 1a): Malformed bullet\nDropped tail.", "disallowed archive-heading bullet in task body"),
+            ("Before.\n###🎯 [NEXT] F27: Spaceless heading\nDropped tail.", "disallowed '###' heading in task body"),
         ]
         for bad_b, exp_sub in bad_bodies:
             for mut in (
@@ -1278,6 +1279,36 @@ class TestCommands(TodoMdTestCase):
         fenced_body = f"Keep intro.\n\n{fence}markdown\n---\n- ✅ [DONE] F27 (Phase 1a): Sample\n{fence}\n\nKeep outro."
         self._run([str(SCRIPT), "--edit", "D1", "-b", fenced_body], cwd=str(repo), check=True)
         self.assertIn("Keep outro.", arch_p.read_text(encoding="utf-8"))
+        self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
+
+        prose_bullets_body = (
+            "- ✅ All unit tests pass\n"
+            "- ❌ Never force-push\n"
+            "- `[REVIEW]` tasks sit ahead of `NEXT`\n"
+            "- [WIP] active work item\n"
+            "- [Stage 1] gate: verify passing checks\n"
+            "- `[CLI]` option: prints help\n"
+            "- [Note] edge case: handle empty input"
+        )
+        self._run(
+            [str(SCRIPT), "--add", "F", "Prose bullets task", "-b", prose_bullets_body],
+            cwd=str(repo),
+            check=True,
+        )
+        self._run(
+            [str(SCRIPT), "--append", "F2", "-b", "- [Note] F1: follow-up cross-ref"],
+            cwd=str(repo),
+            check=True,
+        )
+        self._run([str(SCRIPT), "--done", "F2", "--archive", "-m", "shipped"], cwd=str(repo), check=True)
+        self._run(
+            [str(SCRIPT), "--edit", "F2", "-b", prose_bullets_body + "\n- ✅ Step 1: final check"],
+            cwd=str(repo),
+            check=True,
+        )
+        arch_txt_after = arch_p.read_text(encoding="utf-8")
+        self.assertIn("- [Note] edge case: handle empty input", arch_txt_after)
+        self.assertIn("- ✅ Step 1: final check", arch_txt_after)
         self._run([str(SCRIPT), "--check"], cwd=str(repo), check=True)
 
 

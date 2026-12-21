@@ -14,14 +14,21 @@ def cmd_list(
     search: str | None = None,
     focused: bool = False,
     project_label: str | None = None,
+    context_dir: Path | None = None,
 ) -> int:
     mode = (filt or "active").strip().lower()
     if mode not in ("active", "open", "archive", "all") and mode.upper() not in VALID_STATUSES:
         raise SystemExit(f"{prog_name()}: unknown list filter {filt!r}; expected active, archive, all, or a status name")
     struct_errs = scan_read_view_task_file_errors(base_dir)
     if struct_errs:
+        need_lbl = (
+            project_label is not None
+            and context_dir is not None
+            and _is_external_project_target(base_dir, context_dir)
+        )
+        err_head = f"ERROR [{project_label}]" if need_lbl else "ERROR"
         for e in struct_errs:
-            sys.stderr.write(f"ERROR: {e}\n")
+            sys.stderr.write(f"{err_head}: {e}\n")
         return 1
     tasks = collect_all_tasks(base_dir)
     if _ACTIVE_DISCOVERY is not None:

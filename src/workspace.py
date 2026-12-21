@@ -121,6 +121,13 @@ def active_task_path(directory: Path) -> Path:
     return task_file_pair_for_dir(directory)[0]
 
 
+def _is_external_project_target(target_dir: Path, context_dir: Path) -> bool:
+    return (
+        _project_dir_path(target_dir) != _project_dir_path(context_dir)
+        or active_task_path(target_dir).resolve() != active_task_path(context_dir).resolve()
+    )
+
+
 def archive_task_path(directory: Path) -> Path:
     return task_file_pair_for_dir(directory)[1]
 

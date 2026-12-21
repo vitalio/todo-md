@@ -795,12 +795,16 @@ class TestRenderChain(TodoMdTestCase):
         ws = self.tmp / "malformed_views_ws"
         orch = ws / "orch"
         child = ws / "child"
+        child2 = ws / "child2"
         orch.mkdir(parents=True)
         child.mkdir(parents=True)
+        child2.mkdir(parents=True)
         (orch / "TODO.md").write_text("### 🎯 [NEXT] F1: Orch root\n\n> - **Depends on:** `child:F28`\n", encoding="utf-8")
         (orch / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
-        (orch / ".todo_projects").write_text("child\n", encoding="utf-8")
+        (orch / ".todo_projects").write_text("child\nchild2\n", encoding="utf-8")
         (child / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
+        (child2 / "TODO.md").write_text("### 🎯 [NEXT] F1: Clean sibling\n\nBody.\n", encoding="utf-8")
+        (child2 / "TODO_ARCHIVE.md").write_text("", encoding="utf-8")
 
         scenarios = [
             (
@@ -862,12 +866,63 @@ class TestRenderChain(TodoMdTestCase):
                     self.assertNotEqual(proc.returncode, 0, msg=f"cmd={cmd} stdout={proc.stdout}")
                     self.assertIn(expected_diag, proc.stderr)
                     self.assertNotIn("F28: invalid dependency reference", proc.stderr)
-            for orch_cmd in ([], ["-t"], ["-l"], ["--overview"], ["--projects"], ["--next-id"], ["child:F28"], ["-B", "child:F28"]):
+            orch_cmds = [
+                [],
+                ["-t"],
+                ["-l"],
+                ["--overview"],
+                ["--projects"],
+                ["--next-id"],
+                ["child:F28"],
+                ["-B", "child:F28"],
+                ["child"],
+                ["child", "-l"],
+                ["child", "REVIEW"],
+                ["child", "--overview"],
+                ["child", "--last"],
+                ["child", "child2", "--last"],
+                ["child", "--last-id"],
+                ["child", "REVIEW", "-B"],
+                ["child", "HOLD", "-B"],
+                ["child", "-s", "Phase"],
+                ["child", "child2", "-s", "Phase"],
+                ["child", "--full", "-s", "Phase"],
+                ["child", "-B"],
+                ["child", "-l", "-B"],
+                ["child", "--overview", "-B"],
+                ["child", "F28"],
+            ]
+            for orch_cmd in orch_cmds:
                 with self.subTest(scenario=scen_name, orch_cmd=orch_cmd):
                     proc_o = self._run([str(SCRIPT), *orch_cmd], cwd=str(orch))
                     self.assertNotEqual(proc_o.returncode, 0, msg=proc_o.stdout)
-                    self.assertIn("child", proc_o.stderr)
+                    self.assertIn("[child]", proc_o.stderr)
                     self.assertIn(expected_diag, proc_o.stderr)
+            for local_sel in (["-C", str(child)], ["-p", "child"]):
+                for local_view in (["--last"], ["--last-id"], ["REVIEW", "-B"], ["-s", "Phase"], ["--full", "-s", "Phase"], ["-l"], ["REVIEW"], ["--overview"]):
+                    with self.subTest(scenario=scen_name, sel=local_sel[0], view=local_view):
+                        proc_l = self._run([str(SCRIPT), *local_sel, *local_view], cwd=str(orch))
+                        self.assertNotEqual(proc_l.returncode, 0, msg=proc_l.stdout)
+                        self.assertIn(expected_diag, proc_l.stderr)
+                        self.assertNotIn("[child]", proc_l.stderr)
+
+        # Multi-project positional filters report [project] labels for every failing project
+        (child / "TODO.md").write_text("### ⚪ [NEW] F27 (Phase 1a): Bad one\n", encoding="utf-8")
+        (child2 / "TODO.md").write_text("### ⚪ [NEW] F27 (Phase 2): Bad two\n", encoding="utf-8")
+        for multi_cmd in (
+            ["child", "child2", "--last"],
+            ["child", "child2", "--last-id"],
+            ["child", "child2", "REVIEW", "-B"],
+            ["child", "child2", "-s", "Phase"],
+            ["child", "child2", "--full", "-s", "Phase"],
+            ["child", "child2", "-l"],
+            ["child", "child2", "--overview"],
+        ):
+            with self.subTest(multi_cmd=multi_cmd):
+                proc_m = self._run([str(SCRIPT), *multi_cmd], cwd=str(orch))
+                self.assertNotEqual(proc_m.returncode, 0, msg=proc_m.stdout)
+                self.assertIn("[child]", proc_m.stderr)
+                self.assertIn("[child2]", proc_m.stderr)
 
 
 if __name__ == "__main__":
