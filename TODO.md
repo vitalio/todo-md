@@ -1,4 +1,6 @@
-### 🎯 [NEXT] F107: Run CI on ubuntu-latest only
+### 🔎 [REVIEW] F107: Run CI on ubuntu-latest only
+
+> - **Note:** CI runs on ubuntu-latest only
 
 - Bump: `PATCH`
 - Affected files/symbols: `.github/workflows/ci.yml` (`jobs.test.strategy.matrix.os`, `jobs.test.runs-on`), `AGENTS.md` / `README.md` only if they state macOS CI coverage.
