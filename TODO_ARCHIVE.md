@@ -1,3 +1,18 @@
+### ✅ [DONE] F107: Run CI on ubuntu-latest only
+
+> - **Note:** 2026-12-25, review passed: ci.yml runs only on ubuntu-latest; release job unchanged; checks pass; no release, CI-only change ships no artifact
+
+- Bump: `PATCH`
+- Affected files/symbols: `.github/workflows/ci.yml` (`jobs.test.strategy.matrix.os`, `jobs.test.runs-on`), `AGENTS.md` / `README.md` only if they state macOS CI coverage.
+- Problem: the `test` job runs on `[ubuntu-latest, macos-latest]`. macOS arm64 runners are frequently not acquired (job waits 15 minutes and fails with "The job was not acquired by Runner"), and a failure on either OS cancels the other and skips the tag-gated `release` job, so releases are blocked by runner capacity rather than by code.
+- Change: run the `test` job on `ubuntu-latest` only (drop the matrix or reduce it to the single Linux entry). The tag-versus-`VERSION` check and the `release` job stay unchanged.
+- Acceptance criteria:
+  - `.github/workflows/ci.yml` contains no `macos-*` runner; the `release` job still has `needs: test` and the `refs/tags/v*` condition.
+  - No documentation claims macOS CI coverage.
+  - Local verification commands of the project pass.
+
+---
+
 ### ✅ [DONE] F106: Validate mutating writes transactionally and diagnose malformed task headings cleanly
 
 > - **Depends on:** `F104`
@@ -428,26 +443,7 @@ Add dual-read parsing, structural validation, and overview/card rendering for th
 
 ---
 
-### ✅ [DONE] F92: Implement reverse dependency visibility (Blocks: ...) and explicit HOLD review workflow
-
-> - **Depends on:** `D3`, `F88 -> B15 -> F90 -> F95`
-> - **Note:** 2026-11-30, verified reverse dependency Blocks summary and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing
-
-- Bump: `MINOR`
-- Implement reverse dependency visibility (`Blocks: ...`) and explicit `HOLD` review support across `src/dag.py`, `src/render.py`, `src/bundle.py`, `src/header.py`, `agents/todo.md`, and `README.md`:
-  - **Reverse dependency summary (`src/dag.py`, `src/render.py`)**:
-    - Add `format_blocked_dependents_summary(base_dir, task_id, explicit_dir=...)` backed by the cached `build_execution_chain_dag()` in `discovery_session()`.
-    - Collect open downstream dependents (excluding archived/terminal `DONE` and `CANCELED` tasks) both locally and across `.todo_projects` when invoked from an orchestrator (preserving the strict one-way boundary where child repositories never scan parent directories).
-    - In task cards (`--show` / `todo <ID>`, `--overview`, and full-card `-B` prompts), render `Blocks (<N> open): <ref> <emoji> [<STATUS>], ...` (or `Blocks (<N> direct, <M> transitive): <ref> <emoji> [<STATUS>], ...` when transitive open dependents exceed direct open dependents) immediately below `Dependencies (...):` (or standalone when the task has no prerequisites of its own).
-    - In flat table views (`-l` / `--list`, e.g. `todo HOLD -l`), append a compact `[blocks: <ref1>, <ref2>]` suffix on `HOLD` rows that block open tasks.
-  - **Explicit `HOLD` review bundle & workflow (`src/bundle.py`, `agents/todo.md`)**:
-    - In `src/bundle.py`, include `HOLD` filter bundles (`todo HOLD -B`, `todo <project> HOLD -B`) among full-card bundle modes (alongside `<ID>...`, `REVIEW`, `--next`, `--last`) so `todo HOLD -B` emits every held task's full Markdown section, waiting note, `Dependencies:`, and `Blocks:` summary in the bundle prompt.
-    - Document the explicit `HOLD` review contract and transition rules in `agents/todo.md` and `README.md`: promote satisfied, fully scoped tasks to `🎯 [NEXT]` (`--promote <ID> -m ...`), move satisfied unscoped tasks to `⚪ [NEW]` (`--status <ID> NEW -m ...`), or update waiting notes in place (`--status <ID> HOLD -m ...`).
-- Add unit tests in `tests/test_deps.py`, `tests/test_commands.py`, and `tests/test_bundle.py`.
-- Record the implemented `Blocks: ...` and `todo HOLD -B` full-card bundle behavior concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget (without adding role workflow instructions to `agents/todo.md`).
-
----
-
+- ✅ [DONE] F92: Implement reverse dependency visibility (Blocks: ...) and explicit HOLD review workflow — *2026-11-30, verified reverse dependency Blocks summary and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing* · depends: `D3`, `F88 -> B15 -> F90 -> F95`
 - ✅ [DONE] F94: Emit Bundle-Workdir, Dir, and Cmd headers in bundle mode, preserve {cmd:<prog>} in embedded rule, and enforce in-place task file writes — *2026-11-30, Emit Bundle-Workdir, Dir, and Cmd headers, preserve {cmd:<prog>}, and enforce in-place task file writes* · depends: `F91`
 - ✅ [DONE] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add — *2026-11-30, Verified same-directory -f project TODO.md isolation, bundle Workdir/task headers, in-place transitions, git auto-commit, unblock notifications, and missing -C dir creation on -f --init/--add* · depends: `F91`
 - ✅ [DONE] F95: Make DONE the sole dependency-satisfying status and surface REVIEW tasks in Quest-Log chains and --next-id — *2026-11-29* · depends: `F88 -> B15 -> F90`
