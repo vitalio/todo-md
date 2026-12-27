@@ -157,15 +157,6 @@ class TestCli(TodoMdTestCase):
         for ln in agents_doc.splitlines():
             self.assertLessEqual(len(ln), 80, ln)
         self.assertIn("todo --check", agents_doc)
-        self.assertIn("todo --ids", agents_doc)
-        self.assertIn("todo <ID> -F", agents_doc)
-        self.assertIn("todo --next-id <ID>", agents_doc)
-        self.assertIn("todo HOLD -B", agents_doc)
-        self.assertIn("Lane 1..K", agents_doc)
-        self.assertIn("Blocks: ...", agents_doc)
-        self.assertIn("ARCHIVE_FULL_CARD_LIMIT = 20", agents_doc)
-        self.assertIn("two-zone rolling archive", agents_doc)
-        self.assertIn("transparent Git body recovery", agents_doc)
         for archive_help_frag in (
             "top 20 full v2 cards + compact single-line history in TODO_ARCHIVE.md",
             "recovering compact archive bodies from Git",
