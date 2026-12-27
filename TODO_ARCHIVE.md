@@ -1,3 +1,18 @@
+### ✅ [DONE] L2: Review AGENTS.md: remove implementation details
+
+> - **Note:** 2026-12-27, review passed: AGENTS.md holds only philosophy, invariants, boundaries and verification; no release (non-shipped files only)
+
+Problem: AGENTS.md of this repository contains implementation details (source files, modules, functions, step-by-step behavior) that go stale on refactors and duplicate code, README and help text.
+
+Outcome: AGENTS.md holds only what belongs in project agent guidance under the current authoring rules for such files: philosophy, invariants, negative constraints, boundaries and verification. Rationale that is removed stays available elsewhere in the repository in the form the project planner chooses, and no invariant is lost.
+
+Acceptance criteria:
+- AGENTS.md has no implementation inventories or walk-throughs.
+- Nothing needed to work correctly on the project is lost.
+- The repository verification commands and todo --check pass.
+
+---
+
 ### ✅ [DONE] F107: Run CI on ubuntu-latest only
 
 > - **Note:** 2026-12-25, review passed: ci.yml runs only on ubuntu-latest; release job unchanged; checks pass; no release, CI-only change ships no artifact
@@ -422,27 +437,7 @@ Add dual-read parsing, structural validation, and overview/card rendering for th
 
 ---
 
-### ✅ [DONE] F93: Implement repo-exclusive parallel execution lanes and critical-path metrics in Quest-Log
-
-> - **Depends on:** `D6`, `F88 -> B15 -> F90 -> F95`
-> - **Note:** 2026-11-30, verified reverse dependency Blocks summary and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing
-
-- Bump: `MINOR`
-- Implement repo-exclusive parallel execution lanes (`Lane 1..K`, `threads: K`) and chain critical-path step metrics (`steps = max(dag_depth, max_repo_open_count)`) in `src/chains.py`, `src/render_chain.py`, and `src/render.py`:
-  - **Repo-exclusive lane model (`src/chains.py`)**:
-    - Group active ready tasks (and active `WIP` tasks) by resolved repository path (`proj_dir.resolve()`) in global `plan_execution_chains()` rank order.
-    - Assign the top-ranked actionable task per repository (or the repository's active `WIP` task) to parallel execution lane `Lane 1..K` (`wavefront_threads = K`), and assign subsequent ready tasks in the same repository their per-repository queue position (`repo_queue_pos = 2, 3, ...`).
-    - For each execution chain `comp_open`, compute `dag_depth` (longest directed open-node path length along `act_prereqs` within `comp_open`), `max_repo_open_count` (maximum open tasks belonging to a single repository in `comp_open`), and `critical_path_steps = max(dag_depth, max_repo_open_count)`.
-  - **Progressive Quest-Log rendering (`src/render_chain.py`, `src/render.py`)**:
-    - Overall progress header: when `wavefront_threads > 1` (multi-repository workspace/orchestrator views with parallel ready lanes), surface `🧵 <K> lanes` inside the `🟢 <ready> ready (...)` segment.
-    - Chain headers: when `critical_path_steps < open_count` (indicating parallel compression within the chain), render `<pct>% · <done>/<total> · ⚡ <steps> steps · Chain <N> -> <root_ref>: <root_title>:` (omitting redundant step counts in single-lane linear chains where `steps == open_count`).
-    - Ready view (`todo -r` / `--ready`): annotate each repository's primary lane task with `[🧵 Lane <1..K>]` and same-repository queued ready tasks with `[⏳ repo #<pos>]` when multiple ready tasks or multiple lanes exist.
-- Update `agents/todo.md`, `README.md`, and add unit tests in `tests/test_chain.py`.
-
-- Record the implemented repo-exclusive parallel lane (`Lane 1..K`) and critical-path step invariant concisely in `AGENTS.md` while keeping `agents/todo.md` within its ~25-30 line CLI-contract budget.
-
----
-
+- ✅ [DONE] F93: Implement repo-exclusive parallel execution lanes and critical-path metrics in Quest-Log — *2026-11-30, verified reverse dependency Blocks summary and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing* · depends: `D6`, `F88 -> B15 -> F90 -> F95`
 - ✅ [DONE] F92: Implement reverse dependency visibility (Blocks: ...) and explicit HOLD review workflow — *2026-11-30, verified reverse dependency Blocks summary and HOLD review bundles, repo-exclusive parallel execution lanes and critical-path step metrics, and uniform comma/semicolon linear dependency branch parsing* · depends: `D3`, `F88 -> B15 -> F90 -> F95`
 - ✅ [DONE] F94: Emit Bundle-Workdir, Dir, and Cmd headers in bundle mode, preserve {cmd:<prog>} in embedded rule, and enforce in-place task file writes — *2026-11-30, Emit Bundle-Workdir, Dir, and Cmd headers, preserve {cmd:<prog>}, and enforce in-place task file writes* · depends: `F91`
 - ✅ [DONE] B16: Isolate same-directory -f task files from project TODO.md resolution and allow missing -C dir on -f --init/--add — *2026-11-30, Verified same-directory -f project TODO.md isolation, bundle Workdir/task headers, in-place transitions, git auto-commit, unblock notifications, and missing -C dir creation on -f --init/--add* · depends: `F91`
